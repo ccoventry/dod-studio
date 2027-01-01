@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBatchCatchUp } from './batch_catch_up.js';
 import { CURRENT_SCHEMA } from './project_migrations.js';
 import { streakUid } from './take_index.js';
+import { projectOpened } from './batch_marks.js';
 import { STRINGS } from './strings.js';
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
@@ -31,10 +32,10 @@ beforeEach(() => {
 
 const offer = vi.fn();
 /** One start of Studio that the backend hands `batches`. */
-async function start(batches, { open = null, demos = [], save } = {}) {
+async function start(batches, { open = null, demos = [], takes = {}, save } = {}) {
   offer.mockClear();
   await createBatchCatchUp({
-    getDemos: () => demos, getTakeIndex: () => ({}), getSessionPath: () => open, onStatusChange() {}, resume: { offer },
+    getDemos: () => demos, getTakeIndex: () => takes, getSessionPath: () => open, onStatusChange() {}, resume: { offer },
     ...(save && { saveIfOnlyChange: save }), io: { ...io, catchUp: async () => ({ batches, waiting_for_game: false }) },
   }).start();
 }
@@ -60,6 +61,26 @@ describe('in a project that is not open', () => {
     expect(io.settleMarks.mock.calls).toEqual([[['s']]]);
   });
 
+  it('of some clips, with the others on a drive that is away, wait the same way', async () => {
+    locked = true;
+    await start([batch({ unchecked: 1 })]);
+    expect(io.settleMarks).not.toHaveBeenCalled();
+    locked = false;
+    await start([batch({ unchecked: 1 })]);
+    expect(statusInFile()).toBe('Captured');
+  });
+
+  it('are given up, and said once, when the file holds no project', async () => {
+    for (const text of ['{"demos": [', 'null']) {
+      files[PROJECT] = text;
+      io.settleMarks.mockClear();
+      io.toast.mockClear();
+      await start([batch({ marks_lost: true, watched: true })]);
+      expect(io.settleMarks.mock.calls).toEqual([[['s']]]);
+      expect(toasts()[0]).not.toContain(STRINGS.BATCH_CATCH_UP.TRIES_AGAIN);
+    }
+  });
+
   it('are given up when the project is gone', async () => {
     files = {};
     await start([batch({ marks_lost: true, watched: true })]);
@@ -83,6 +104,46 @@ describe('in a project that is not open', () => {
     expect(toasts()).toEqual([]);
     expect(io.settleMarks.mock.calls).toEqual([[['s']]]);
   });
+});
+
+it('are made as the project is opened, before the user works in it', async () => {
+  const demos = [{ path: 'a.dem', name: 'a.dem', streaks: [streak()] }];
+  io.unsavedMarks = vi.fn(async (path) => (path === PROJECT ? [batch({ marks_lost: true, watched: true })] : []));
+  await start([], { open: PROJECT, demos });
+  await projectOpened('C:/p/other.dodstudio');
+  expect(io.markedInProject).not.toHaveBeenCalled();
+  await projectOpened(PROJECT);
+  expect(demos[0].streaks[0]).toMatchObject({ status: 'Captured', selected: false });
+  expect(io.markedInProject.mock.calls).toEqual([['s']]);
+});
+
+it('that the open project turns out to have are no news', async () => {
+  const demos = [{ path: 'a.dem', name: 'a.dem', streaks: [streak()] }];
+  const takes = {};
+  const again = () => start([batch({ marks_lost: true, watched: true })], { open: PROJECT, demos, takes });
+  await again();
+  io.toast.mockClear();
+  io.markedInProject.mockClear();
+  await again();
+  expect(toasts()).toEqual([]);
+  expect(io.markedInProject.mock.calls).toEqual([['s']]);
+});
+
+it("a clip the next batch captured isn't offered again after both batches' marks were lost", async () => {
+  const second = { ...streak(), start_tick: 30, end_tick: 40, kills: [[30], [40]] };
+  const uids = [streakUid('a.dem', streak()), streakUid('a.dem', second)];
+  const block = (key, captured, index) => ({ take_key: key, captured, source_streak_indices: [index] });
+  const cutOff = batch({ marks_lost: true, streak_uids: uids, blocks: [block('s/b0', true, 0), block('s/b1', false, 1)] });
+  const rest = batch({ marks_lost: true, watched: true, session_id: 't', streak_uids: uids, blocks: [block('t/b0', true, 1)] });
+  const demos = [{ path: 'a.dem', name: 'a.dem', streaks: [streak(), second] }];
+  await start([cutOff, rest], { open: PROJECT, demos });
+  expect(offer).not.toHaveBeenCalled();
+  await start([cutOff], { open: PROJECT, demos });
+  expect(offer).toHaveBeenCalledTimes(1);
+});
+
+it('a batch whose highlights all had their status says so without a count of 0', () => {
+  expect(STRINGS.BATCH_CATCH_UP.marksMade(0)).not.toContain('0');
 });
 
 it('in the open project are left to its save', async () => {

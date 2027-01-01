@@ -370,6 +370,7 @@ pub fn run() {
             catch_up_forget::forget_waiting_clips,
             batch_project::set_batch_project,
             batch_marks::batch_marks_saved,
+            batch_marks::unsaved_batch_marks,
             batch_close::wait_for_batch_start,
             kill_engine_processes,
             game_process_manager::check_running_game,

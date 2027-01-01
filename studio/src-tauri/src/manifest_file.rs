@@ -143,13 +143,18 @@ pub(crate) fn write_ended_in(
     outcome: &str,
     verified: &[VerifiedBlock],
 ) -> Option<PathBuf> {
-    // Without a project there is no file for them, and the queue that holds
-    // them goes with Studio.
-    let has_marks = manifest.project_path.is_some()
-        && can_be_caught_up(manifest)
-        && verified.iter().any(|clip| clip.captured);
+    let marks = has_marks(manifest, verified);
     let _one_write = lock_or_recover(&WRITING);
-    write_locked(dir, manifest, outcome, Some(verified), None, has_marks)
+    write_locked(dir, manifest, outcome, Some(verified), None, marks)
+}
+
+/// Whether `verified` marks anything in a project's file. Without a project
+/// there is no file for the marks, and the queue that holds them goes with
+/// Studio.
+fn has_marks(manifest: &CaptureManifest, verified: &[VerifiedBlock]) -> bool {
+    manifest.project_path.is_some()
+        && can_be_caught_up(manifest)
+        && verified.iter().any(|clip| clip.captured)
 }
 
 /// Writes (or rewrites) this batch's manifest file. Logs and returns on error.
@@ -198,6 +203,7 @@ pub(crate) fn write_waiting_in(
     waiting: &Waiting,
     verified: &[VerifiedBlock],
 ) {
+    let marks = has_marks(manifest, verified);
     let _one_write = lock_or_recover(&WRITING);
     write_locked(
         dir,
@@ -205,7 +211,7 @@ pub(crate) fn write_waiting_in(
         "planned",
         Some(verified),
         Some(waiting),
-        false,
+        marks,
     );
 }
 
@@ -300,11 +306,23 @@ pub(crate) fn set_marks_saved_in(dir: &Path, session_id: &str) -> std::io::Resul
 
 /// Whether the marks of the batch `session_id` are still to be saved.
 pub(crate) fn marks_unsaved_in(dir: &Path, session_id: &str) -> bool {
+    unsaved_record_in(dir, session_id).is_some()
+}
+
+/// What an earlier start found of the batch `session_id`, whose other clips
+/// waited for a drive, when those marks are still to be saved.
+pub(crate) fn unsaved_verdicts_in(dir: &Path, session_id: &str) -> Vec<VerifiedBlock> {
+    unsaved_record_in(dir, session_id)
+        .map(|record| record.verdicts())
+        .unwrap_or_default()
+}
+
+fn unsaved_record_in(dir: &Path, session_id: &str) -> Option<ManifestRecord> {
     let _one_write = lock_or_recover(&WRITING);
-    std::fs::read(path_in(dir, session_id))
+    let file = std::fs::read(path_in(dir, session_id)).ok()?;
+    serde_json::from_slice::<ManifestRecord>(&file)
         .ok()
-        .and_then(|file| serde_json::from_slice::<ManifestRecord>(&file).ok())
-        .is_some_and(|record| record.marks_unsaved)
+        .filter(|record| record.marks_unsaved)
 }
 
 /// Puts `body` in place of the batch `session_id`'s file, whole or not at all,
@@ -326,15 +344,34 @@ struct ManifestRecord {
     waiting: Option<Waiting>,
     #[serde(default)]
     marks_unsaved: bool,
-    /// Read into its own type only where it is used, so a verdict from
-    /// another version never costs the rest of the file.
+    /// Read into their own type one by one, so a verdict from another version
+    /// never costs the others or the rest of the file.
     #[serde(default)]
-    verified: Option<serde_json::Value>,
+    verified: Option<Vec<serde_json::Value>>,
     #[serde(flatten)]
     manifest: CaptureManifest,
 }
 
-/// A batch that ended, with what the check of its takes found.
+impl ManifestRecord {
+    /// The verdicts this version can read; the log counts any other.
+    fn verdicts(&self) -> Vec<VerifiedBlock> {
+        let all = self.verified.as_deref().unwrap_or_default();
+        let read: Vec<VerifiedBlock> = all
+            .iter()
+            .filter_map(|clip| serde_json::from_value(clip.clone()).ok())
+            .collect();
+        if read.len() < all.len() {
+            native::log_markdown(&crate::messages::catch_up::verdicts_not_read(
+                &self.manifest.session_id,
+                all.len() - read.len(),
+            ));
+        }
+        read
+    }
+}
+
+/// A batch that ended, with what the check of its takes found. Clips that
+/// still wait for a drive aren't in it.
 pub(crate) struct EndedBatch {
     pub(crate) manifest: CaptureManifest,
     /// Whether Studio watched it to its end, rather than caught up on it.
@@ -345,14 +382,19 @@ pub(crate) struct EndedBatch {
 /// The batches in `dir` whose marks are still to be saved, oldest first.
 pub(crate) fn read_unsaved_marks_in(dir: &Path) -> Vec<EndedBatch> {
     let mut ended: Vec<EndedBatch> = records_in(dir)
-        .filter(|r| r.marks_unsaved && r.outcome != "planned")
-        .filter_map(|r| {
-            Some(EndedBatch {
-                watched: r.outcome != crate::batch_catch_up::OUTCOME_UNWATCHED,
-                verified: serde_json::from_value(r.verified?).ok()?,
-                manifest: r.manifest,
-            })
+        .filter(|r| r.marks_unsaved)
+        .map(|r| EndedBatch {
+            // Only a batch caught up on has clips that wait, or given up.
+            watched: ![
+                crate::batch_catch_up::OUTCOME_UNWATCHED,
+                crate::catch_up_forget::OUTCOME_FORGOTTEN,
+                "planned",
+            ]
+            .contains(&r.outcome.as_str()),
+            verified: r.verdicts(),
+            manifest: r.manifest,
         })
+        .filter(|batch| !batch.verified.is_empty())
         .collect();
     ended.sort_by(|a, b| a.manifest.session_id.cmp(&b.manifest.session_id));
     ended
@@ -398,8 +440,9 @@ pub(crate) fn can_be_caught_up(manifest: &CaptureManifest) -> bool {
 }
 
 /// Whether the manifest file `read` may hold clips still to be checked, now or
-/// once their drive is back, or marks still to be saved. A file that can't be read just now may; one that
-/// does not parse holds none a start could read either.
+/// once their drive is back, or marks still to be saved. A file that can't be
+/// read just now may; one that does not parse holds none a start could read
+/// either.
 fn may_wait(read: std::io::Result<Vec<u8>>) -> bool {
     let Ok(file) = read else { return true };
     serde_json::from_slice::<ManifestRecord>(&file).is_ok_and(|record| {

@@ -26,6 +26,17 @@ describe('a batch marked in the open project', () => {
     expect(settled()).toEqual(['session_a']);
   });
 
+  it('and marked once more waits for the save with the later marks', () => {
+    project = { changes: 4, saved: false };
+    batchMarkedInProject('session_a');
+    project = { changes: 6, saved: false };
+    batchMarkedInProject('session_a');
+    projectSavedWith(5);
+    expect(settled()).toEqual([]);
+    projectSavedWith(6);
+    expect(settled()).toEqual(['session_a']);
+  });
+
   it('is settled at once when the file already has everything', () => {
     project = { changes: 4, saved: true };
     batchMarkedInProject('session_a');

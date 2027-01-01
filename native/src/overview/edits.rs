@@ -14,6 +14,37 @@ pub fn edits_path(map: &str) -> PathBuf {
         .join(format!("{}.json", safe(map)))
 }
 
+/// A file of edits that couldn't be read, written or removed.
+#[derive(Debug)]
+pub struct EditsError {
+    path: PathBuf,
+    source: std::io::Error,
+}
+
+impl EditsError {
+    fn at(path: &Path) -> impl FnOnce(std::io::Error) -> Self {
+        move |source| Self {
+            path: path.to_path_buf(),
+            source,
+        }
+    }
+}
+
+impl std::fmt::Display for EditsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&crate::messages::path_failed(
+            self.path.display(),
+            &self.source,
+        ))
+    }
+}
+
+impl std::error::Error for EditsError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
 /// A map's edits, and what stood in the way of them.
 #[derive(Debug, Default, Serialize, PartialEq)]
 pub struct LoadedEdits {
@@ -28,15 +59,14 @@ pub struct LoadedEdits {
 /// the install's overview ([`sidecar_path`]). An error when this PC's file is
 /// there and can't be opened now: the page must not start from nothing then,
 /// or its next edit would replace them all.
-pub fn load(install: Option<&Path>, map: &str) -> Result<LoadedEdits, String> {
+pub fn load(install: Option<&Path>, map: &str) -> Result<LoadedEdits, EditsError> {
     load_from(
         &edits_path(map),
         install.map(|i| sidecar_path(i, map)).as_deref(),
     )
 }
 
-fn load_from(own: &Path, sidecar: Option<&Path>) -> Result<LoadedEdits, String> {
-    let failed = |e| crate::messages::path_failed(own.display(), e);
+fn load_from(own: &Path, sidecar: Option<&Path>) -> Result<LoadedEdits, EditsError> {
     let mut set_aside = None;
     match std::fs::read(own) {
         Ok(file) => match serde_json::from_slice(&file) {
@@ -46,10 +76,10 @@ fn load_from(own: &Path, sidecar: Option<&Path>) -> Result<LoadedEdits, String> 
                     set_aside,
                 });
             }
-            Err(_) => set_aside = Some(put_aside(own).map_err(failed)?),
+            Err(_) => set_aside = Some(put_aside(own).map_err(EditsError::at(own))?),
         },
         Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) => return Err(failed(e)),
+        Err(e) => return Err(EditsError::at(own)(e)),
     }
     let edits = sidecar
         .and_then(|path| std::fs::read(path).ok())
@@ -73,25 +103,26 @@ fn put_aside(path: &Path) -> std::io::Result<String> {
 }
 
 /// Forgets the page's edits for `map`. Nothing saved is not an error.
-pub fn remove(map: &str) -> Result<(), String> {
-    match std::fs::remove_file(edits_path(map)) {
-        Err(e) if e.kind() != ErrorKind::NotFound => Err(e.to_string()),
+pub fn remove(map: &str) -> Result<(), EditsError> {
+    let path = edits_path(map);
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(EditsError::at(&path)(e)),
         _ => Ok(()),
     }
 }
 
 /// Keeps `edits` as this PC's own for `map`.
-pub fn save(map: &str, edits: &serde_json::Value) -> Result<(), String> {
+pub fn save(map: &str, edits: &serde_json::Value) -> Result<(), EditsError> {
     save_to(&edits_path(map), edits)
 }
 
-fn save_to(path: &Path, edits: &serde_json::Value) -> Result<(), String> {
+fn save_to(path: &Path, edits: &serde_json::Value) -> Result<(), EditsError> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| crate::messages::path_failed(dir.display(), e))?;
+        std::fs::create_dir_all(dir).map_err(EditsError::at(dir))?;
     }
-    let text = serde_json::to_string_pretty(edits).map_err(|e| e.to_string())?;
-    crate::utils::file_replace::replace(path, &text)
-        .map_err(|e| crate::messages::path_failed(path.display(), e))
+    let text = serde_json::to_string_pretty(edits)
+        .map_err(|e| EditsError::at(path)(std::io::Error::other(e)))?;
+    crate::utils::file_replace::replace(path, &text).map_err(EditsError::at(path))
 }
 
 #[cfg(test)]
@@ -104,7 +135,7 @@ mod tests {
     fn edits_come_back_as_they_were_saved() {
         let dir = Scratch::new("overview_edits_saved");
         let own = dir.path().join("overviews").join("dod_x.json");
-        assert_eq!(load_from(&own, None), Ok(LoadedEdits::default()));
+        assert_eq!(load_from(&own, None).unwrap(), LoadedEdits::default());
         save_to(&own, &json!({"theme": "a", "labels": [1, 2, 3]})).unwrap();
         save_to(&own, &json!({"theme": "b"})).unwrap();
         let loaded = load_from(&own, None).unwrap();
@@ -133,7 +164,7 @@ mod tests {
         }
         assert!(dir.path().join("dod_x.json.unreadable-2").is_file());
         // The next start has nothing to say about it.
-        assert_eq!(load_from(&own, None), Ok(LoadedEdits::default()));
+        assert_eq!(load_from(&own, None).unwrap(), LoadedEdits::default());
     }
 
     #[test]
@@ -142,7 +173,8 @@ mod tests {
         // A folder at its name: there, and not readable as a file.
         let own = dir.path().join("dod_x.json");
         std::fs::create_dir(&own).unwrap();
-        assert!(load_from(&own, None).unwrap_err().contains("dod_x.json"));
+        let refused = load_from(&own, None).unwrap_err().to_string();
+        assert!(refused.contains("dod_x.json"), "{refused}");
         assert!(own.is_dir());
     }
 }

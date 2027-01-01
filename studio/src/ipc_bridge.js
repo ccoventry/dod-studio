@@ -1921,6 +1921,17 @@ export async function batchMarksSaved(sessionIds) {
     });
 }
 
+/** The batches whose marks never reached the project file at `projectPath`,
+ *  as catchUpUnwatchedBatches gives them. */
+export async function unsavedBatchMarks(projectPath) {
+  return invoke("unsaved_batch_marks", { projectPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (unsaved_batch_marks):", err);
+      logFrontendEvent(STRINGS.BATCH_CATCH_UP.unsavedNotReadLog(err));
+      return [];
+    });
+}
+
 /** Where the running batch's start stands once it is no longer on its way
  *  to the game, or `timeoutMs` has passed (#545): 'preparing', 'pending',
  *  'sent', 'not_needed', 'needs_studio' (an OBS batch, at once: it can't go

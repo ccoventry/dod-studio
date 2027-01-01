@@ -36,7 +36,7 @@ const controls = { '#unsaved-changes-modal': modal, [DISCARD]: control(DISCARD) 
 globalThis.document = { querySelector: (selector) => controls[selector] ?? null };
 
 const { createProjectSession } = await import('./project_session.js');
-const { batchMarkedInProject } = await import('./batch_marks.js');
+const { batchMarkedInProject, watchOpenedProjects } = await import('./batch_marks.js');
 const { batchMarksSaved } = await import('./ipc_bridge.js');
 
 const A = 'D:/p/a.dodstudio';
@@ -96,6 +96,21 @@ describe('the marks of a batch in the open project', () => {
     await dontSave();
     expect(await answer).toBe('discard');
     expect(settled()).toEqual([]); // close_guard.js gives them up as Studio ends
+  });
+
+  it('go with a new session', async () => {
+    session.newSession();
+    await dontSave();
+    await vi.waitFor(() => expect(settled()).toEqual(['session_a']));
+  });
+
+  it('of an earlier batch are asked for once the project is the queue', async () => {
+    const opened = vi.fn(async () => expect(session.isLoading()).toBe(false));
+    watchOpenedProjects(opened);
+    await session.loadProjectFile(B);
+    await session.loadProjectFile(A, { quiet: true });
+    watchOpenedProjects(async () => {});
+    expect(opened.mock.calls).toEqual([[B]]);
   });
 
   it("stay when the project that would take its place can't be opened", async () => {

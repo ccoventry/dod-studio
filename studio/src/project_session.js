@@ -33,7 +33,7 @@ import { createProjectOpenProgress } from './project_open_progress.js';
 import { fileNameOf } from './path_display.js';
 import { allHighlights } from './set_aside.js';
 import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
-import { projectLeft, projectSavedWith, watchProjectState } from './batch_marks.js';
+import { projectLeft, projectOpened, projectSavedWith, watchProjectState } from './batch_marks.js';
 import { unsavedTargetLine } from './unsaved_target.js';
 import { fillUnsavedPrompt } from './unsaved_prompt_dom.js';
 import { drawOverQuestion } from './themed_confirm.js';
@@ -663,6 +663,7 @@ export function createProjectSession({
       loadDemos(data.demos);
       loaded();
       if (!quiet) {
+        projectOpened(selected);
         showToast(STRINGS.MAIN.loadedDemosToast(data.demos.length), 'success');
         const onSearch = openProgress.searching();
         await checkMissingDemos(selected, data.scanPaths || [], { onSearch, onSearched: () => openProgress.searched() });

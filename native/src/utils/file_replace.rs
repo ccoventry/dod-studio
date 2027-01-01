@@ -50,3 +50,99 @@ pub fn replace(path: &Path, contents: &str) -> std::io::Result<()> {
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::Scratch;
+
+    fn names(dir: &Scratch) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_new_file_is_created_with_no_temp_left() {
+        let dir = Scratch::new("file_replace_new");
+        let path = dir.path().join("a.dodstudio");
+        replace(&path, "text").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "text");
+        assert_eq!(names(&dir), ["a.dodstudio"]);
+    }
+
+    #[test]
+    fn an_existing_file_is_replaced_whole_even_by_shorter_text() {
+        let dir = Scratch::new("file_replace_replace");
+        let path = dir.path().join("a.dodstudio");
+        std::fs::write(&path, "a much longer old file").unwrap();
+        replace(&path, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        assert_eq!(names(&dir), ["a.dodstudio"]);
+    }
+
+    #[test]
+    fn a_read_only_target_is_refused_and_keeps_its_text_and_attribute() {
+        let dir = Scratch::new("file_replace_read_only");
+        let path = dir.path().join("a.dodstudio");
+        std::fs::write(&path, "old").unwrap();
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&path, perms.clone()).unwrap();
+
+        let err = replace(&path, "new").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        assert!(std::fs::metadata(&path).unwrap().permissions().readonly());
+        assert_eq!(names(&dir), ["a.dodstudio"]);
+
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "writable again, so the test's folder can be removed"
+        )]
+        perms.set_readonly(false);
+        std::fs::set_permissions(&path, perms).unwrap();
+    }
+
+    #[test]
+    fn a_failed_rename_leaves_the_target_alone_and_cleans_up_the_temp() {
+        // A folder at the target's name: the temp writes, the rename can't land.
+        let dir = Scratch::new("file_replace_rename_fails");
+        let path = dir.path().join("a.dodstudio");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("inside.txt"), "kept").unwrap();
+
+        assert!(replace(&path, "new").is_err());
+        assert_eq!(
+            std::fs::read_to_string(path.join("inside.txt")).unwrap(),
+            "kept"
+        );
+        assert_eq!(names(&dir), ["a.dodstudio"]);
+    }
+
+    #[test]
+    fn a_target_held_open_without_delete_sharing_keeps_its_text() {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let dir = Scratch::new("file_replace_held_open");
+            let path = dir.path().join("a.dodstudio");
+            std::fs::write(&path, "old").unwrap();
+            // What a sync client or a virus scanner does: read, sharing reads only.
+            const FILE_SHARE_READ: u32 = 1;
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .open(&path)
+                .unwrap();
+
+            assert!(replace(&path, "new").is_err());
+            drop(held);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+            assert_eq!(names(&dir), ["a.dodstudio"]);
+        }
+    }
+}

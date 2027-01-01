@@ -206,6 +206,12 @@ fn catch_up_one(
         }
         record_capture_settings(&manifest, &blocks);
     }
+    // The other clips' marks from an earlier start that never reached the
+    // project's file go along, or this write would lose them.
+    let nothing_new = blocks.is_empty();
+    let earlier = crate::manifest_file::unsaved_verdicts_in(dir, &manifest.session_id);
+    let others_checked = others_checked && earlier.is_empty();
+    let blocks: Vec<VerifiedBlock> = earlier.into_iter().chain(blocks).collect();
     let missing_folders: Vec<String> = away
         .folders
         .iter()
@@ -218,7 +224,7 @@ fn catch_up_one(
             missing_folders.join(", "),
         ));
         // As it was when nothing could be checked now either.
-        if waiting.is_none() || !blocks.is_empty() {
+        if waiting.is_none() || !nothing_new {
             crate::manifest_file::write_waiting_in(dir, &left, kept, &blocks);
         }
     } else {
@@ -259,7 +265,7 @@ fn catch_up_in(dir: &Path, sessions: Option<&[String]>, log_path: &Path) -> Vec<
         .into_iter()
         .filter(|(m, _)| named(&m.session_id))
         .filter_map(|(m, _)| {
-            let owner = crate::batch_owner::claim(dir, &m.session_id);
+            let owner = crate::batch_marks::claim(dir, &m.session_id);
             if owner.is_none() {
                 log_markdown(&crate::messages::catch_up::another_studio_has_it(
                     &m.session_id,
@@ -321,7 +327,6 @@ pub async fn catch_up_unwatched_batches(app: tauri::AppHandle) -> Result<CatchUp
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let dir = crate::manifest_file::manifests_dir();
         let log_path = console_log_of(&app);
-        let unsaved = crate::batch_marks::unsaved_in(&dir);
         let running = crate::game_process_manager::running_game_pids().len();
         let capturing = games_that_may_be_capturing().len();
         if capturing < running {
@@ -330,8 +335,12 @@ pub async fn catch_up_unwatched_batches(app: tauri::AppHandle) -> Result<CatchUp
             ));
         }
         if capturing == 0 {
-            let mut batches = unsaved;
-            batches.extend(catch_up_in(&dir, None, &log_path));
+            let mut batches = catch_up_in(&dir, None, &log_path);
+            // One with clips that wait for a drive has its unsaved marks in it.
+            let mut unsaved = crate::batch_marks::unsaved_in(&dir, None);
+            unsaved.retain(|one| batches.iter().all(|b| b.session_id != one.session_id));
+            batches.extend(unsaved);
+            batches.sort_by(|a, b| a.session_id.cmp(&b.session_id));
             return Ok(CatchUpStart {
                 batches,
                 waiting_for_game: false,
@@ -343,11 +352,12 @@ pub async fn catch_up_unwatched_batches(app: tauri::AppHandle) -> Result<CatchUp
             .collect();
         if ids.is_empty() {
             return Ok(CatchUpStart {
-                batches: unsaved,
+                batches: crate::batch_marks::unsaved_in(&dir, None),
                 waiting_for_game: false,
             });
         }
         log_markdown(&crate::messages::catch_up::checking_batches_once_game_closes(ids.len()));
+        let unsaved = crate::batch_marks::unsaved_in(&dir, None);
         std::thread::spawn(move || {
             while !games_that_may_be_capturing().is_empty() {
                 std::thread::sleep(GAME_POLL);
@@ -523,6 +533,8 @@ mod tests {
         assert_eq!((first.unchecked, first.missing_folders.len()), (1, 1));
         assert!(!first.others_checked);
 
+        crate::manifest_file::set_marks_saved_in(&manifests, "session_a").unwrap();
+
         // The user deletes the take that was there.
         std::fs::remove_dir_all(&done).unwrap();
         let second = &catch_up_in(&manifests, None, &no_log())[0];
@@ -544,6 +556,49 @@ mod tests {
         assert!(third.others_checked);
         assert_eq!(third.unchecked, 0);
         assert!(crate::manifest_file::read_planned_in(&manifests).is_empty());
+    }
+
+    /// The same, when the marks of the clips that were there never reached the
+    /// project's file: each start has them again, with the late clip's too.
+    #[cfg(windows)]
+    #[test]
+    fn a_batch_that_waits_for_a_drive_keeps_its_unsaved_marks() {
+        let manifests = Scratch::new("catch_up_drive_away_unsaved");
+        let takes = Scratch::new("catch_up_drive_away_unsaved_takes");
+        let done = takes.path().join("b0");
+        take_in(&done);
+        let away = missing_drive().join("caps/session_a/b1");
+        let mut m = manifest(
+            "session_a",
+            vec![block(&done, 0, vec![0]), block(&away, 1, vec![1])],
+            &["u0", "u1"],
+        );
+        m.project_path = Some(takes.path().join("m.dodstudio").display().to_string());
+        crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
+
+        for start in 0..2 {
+            let found = &catch_up_in(&manifests, None, &no_log())[0];
+            assert_eq!(captured(found), [("s/chain_01_b0", true)], "{start}");
+            assert_eq!(found.unchecked, 1);
+        }
+        let (left, kept) = crate::manifest_file::read_planned_and_waiting_in(&manifests)
+            .pop()
+            .unwrap();
+        let first = crate::manifest_file::unsaved_verdicts_in(&manifests, "session_a");
+        let back = takes.path().join("b1");
+        take_in(&back);
+        m.blocks = left.blocks;
+        m.blocks[0].take_folder = back;
+        crate::manifest_file::write_waiting_in(&manifests, &m, &kept.unwrap(), &first);
+        for found in [
+            catch_up_in(&manifests, None, &no_log()),
+            crate::batch_marks::unsaved_in(&manifests, None),
+        ] {
+            assert_eq!(
+                captured(&found[0]),
+                [("s/chain_01_b0", true), ("s/chain_01_b1", true)]
+            );
+        }
     }
 
     #[cfg(windows)]

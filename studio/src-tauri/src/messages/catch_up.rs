@@ -22,6 +22,14 @@ pub fn marks_wait_for_project(session: impl Display, folder: impl Display) -> St
     )
 }
 
+/// Verdicts of another DoD Studio version.
+pub fn verdicts_not_read(session: impl Display, clips: usize) -> String {
+    format!(
+        "[batch-marks] session {session}: this version can't read what was found of {}",
+        counted(clips, "clip", "clips")
+    )
+}
+
 /// The manifest that says a batch's marks are saved could not be written.
 pub fn marks_saved_not_noted(session: impl Display, err: impl Display) -> String {
     format!(

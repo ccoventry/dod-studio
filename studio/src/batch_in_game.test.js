@@ -17,7 +17,8 @@ const ipc = vi.hoisted(() => ({
 vi.mock('./ipc_bridge.js', async (original) => ({ ...(await original()), ...ipc }));
 vi.mock('./capture_pane.js', async (original) => ({ ...(await original()), isCaptureBusy: () => state.busy }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
-vi.mock('./steam_guard.js', () => ({ ensureSteamReady: vi.fn(async () => true) }));
+const steam = vi.hoisted(() => ({ ensureSteamReady: vi.fn(async () => true) }));
+vi.mock('./steam_guard.js', () => steam);
 vi.mock('./analyzer_pane.js', () => ({ openAnalyzerDemo: vi.fn() }));
 vi.mock('./nav.js', () => ({ switchNavTab: vi.fn() }));
 const guard = vi.hoisted(() => ({ closeGameWithOtherSettings: vi.fn(async () => true) }));
@@ -58,6 +59,9 @@ beforeEach(async () => {
   state.busy = false;
   Object.values(ipc).forEach((fn) => fn.mockClear());
   showToast.mockClear();
+  steam.ensureSteamReady.mockReset().mockResolvedValue(true);
+  ipc.checkEngineProcesses.mockResolvedValue(true);
+  ipc.checkRunningGame.mockResolvedValue({ state: 'match', pid: 7 });
   guard.closeGameWithOtherSettings.mockReset().mockResolvedValue(true);
   elements = {
     '#btn-launch-preview': element(), '#review-highlights-btn': element(),
@@ -117,6 +121,21 @@ describe('with this Studio running a batch', () => {
     await preview();
     expect(ipc.sendPreviewToRunningGame).not.toHaveBeenCalled();
     expect(toasts()).toEqual([STRINGS.BATCH_IN_GAME.preview.CAPTURE_RUNNING]);
+  });
+
+  it('nothing starts when a batch does during the wait for Steam', async () => {
+    await start({ waiting: false });
+    ipc.checkEngineProcesses.mockResolvedValue(false);
+    ipc.checkRunningGame.mockResolvedValue({ state: 'none' });
+    const startsBatch = async () => { state.busy = true; return true; };
+    steam.ensureSteamReady.mockImplementation(startsBatch);
+    await preview();
+    expect(ipc.launchDemoPreview).not.toHaveBeenCalled();
+    state.busy = false;
+    const why = await review.startReview([DEMO.path], { covers: 'all' });
+    expect(steam.ensureSteamReady).toHaveBeenCalledTimes(2);
+    expect(why).toBe(STRINGS.BATCH_IN_GAME.review.CAPTURE_RUNNING);
+    expect(ipc.startHighlightReview).not.toHaveBeenCalled();
   });
 });
 

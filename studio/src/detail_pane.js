@@ -310,7 +310,7 @@ window.addEventListener("DOMContentLoaded", () => {
         return;
       }
 
-      if (!(await ensureSteamReady())) return;
+      if (!(await ensureSteamReady()) || refuseWhileBatchInGame('preview')) return;
       await performLaunchPreview(hlaePath, hlPath, highlights);
     });
   }

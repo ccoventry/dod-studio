@@ -1175,7 +1175,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         // Both tables read status, and neither re-renders on its own.
         if (currentOnStatusChange) currentOnStatusChange();
       }
-      batchMarkedInProject(payload.session_id); // until saved, the next start makes the marks again
+      // Until saved, the next start makes the marks again. A batch this page
+      // didn't send has none yet.
+      if (dispatch) batchMarkedInProject(payload.session_id);
 
       const marked = batchMarkedText(dispatch);
       if (captured < total) {

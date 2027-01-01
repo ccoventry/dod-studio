@@ -24,10 +24,23 @@ use std::sync::Mutex;
 struct Held {
     dir: PathBuf,
     session_id: String,
-    _owner: BatchOwner,
+    owner: BatchOwner,
 }
 
 static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+
+/// Takes the batch `session_id` in hand, also one this Studio holds for its
+/// unsaved marks. `None` while another Studio has it.
+pub(crate) fn claim(dir: &Path, session_id: &str) -> Option<BatchOwner> {
+    let mut held = lock_or_recover(&HELD);
+    match held
+        .iter()
+        .position(|h| h.dir == dir && h.session_id == session_id)
+    {
+        Some(at) => Some(held.swap_remove(at).owner),
+        None => crate::batch_owner::claim(dir, session_id),
+    }
+}
 
 /// Keeps the batch `session_id`, whose manifest is in `dir`, in hand while its
 /// marks are to be saved, and lets go of it otherwise.
@@ -39,7 +52,7 @@ pub(crate) fn hold_while_unsaved(dir: &Path, session_id: String, owner: BatchOwn
         held.push(Held {
             dir: dir.to_path_buf(),
             session_id,
-            _owner: owner,
+            owner,
         });
     }
 }
@@ -73,20 +86,24 @@ impl Drop for BatchInHand {
 }
 
 /// The batches whose marks never reached their project's file, for the page to
-/// mark again, and held until it says how that went. One in another window's
+/// mark again, and held until it says how that went; with `project`, just those
+/// of the project file it names. One in another window's
 /// hands is left out, and so is one whose project is on a drive that isn't
 /// there: a later start finds it.
-pub(crate) fn unsaved_in(dir: &Path) -> Vec<CaughtUpBatch> {
+pub(crate) fn unsaved_in(dir: &Path, project: Option<&str>) -> Vec<CaughtUpBatch> {
     crate::manifest_file::read_unsaved_marks_in(dir)
         .into_iter()
         .filter_map(|ended| {
             let session_id = ended.manifest.session_id.clone();
-            let project = ended
+            let file = ended
                 .manifest
                 .project_path
                 .clone()
                 .map(crate::batch_project::project_file_now);
-            let away = crate::catch_up_drives::out_of_reach(&[], project.as_deref());
+            if project.is_some() && project != file.as_deref() {
+                return None;
+            }
+            let away = crate::catch_up_drives::out_of_reach(&[], file.as_deref());
             if !away.folders.is_empty() {
                 log_markdown(&crate::messages::catch_up::marks_wait_for_project(
                     &session_id,
@@ -110,9 +127,17 @@ pub(crate) fn unsaved_in(dir: &Path) -> Vec<CaughtUpBatch> {
                 }
             }
             log_markdown(&crate::messages::catch_up::marks_never_saved(&session_id));
-            Some(CaughtUpBatch::again(ended, project))
+            Some(CaughtUpBatch::again(ended, file))
         })
         .collect()
+}
+
+/// The batches whose marks never reached `project_path`, for the page that has
+/// just opened it: it may have been out of reach at the start, and what the
+/// user does in it next must come after them.
+#[tauri::command(async)]
+pub fn unsaved_batch_marks(project_path: String) -> Vec<CaughtUpBatch> {
+    unsaved_in(&crate::manifest_file::manifests_dir(), Some(&project_path))
 }
 
 /// Settles the batches `session_ids`: their marks are in the project's file,
@@ -203,7 +228,7 @@ mod tests {
         end_watched(&dir, &batch(&dir, "s"), &[clip(0, true), clip(1, false)]);
         crash(&dir);
 
-        let found = unsaved_in(&dir);
+        let found = unsaved_in(&dir, None);
         assert_eq!(found.len(), 1);
         assert!(found[0].marks_lost && found[0].watched);
         assert_eq!(found[0].streak_uids.len(), 2);
@@ -212,7 +237,7 @@ mod tests {
 
         // Not saved this time either: the start after that finds it again.
         crash(&dir);
-        assert_eq!(unsaved_in(&dir).len(), 1);
+        assert_eq!(unsaved_in(&dir, None).len(), 1);
     }
 
     #[test]
@@ -220,7 +245,7 @@ mod tests {
         let dir = Scratch::new("batch_marks_saved");
         end_watched(&dir, &batch(&dir, "s"), &[clip(0, true)]);
         marks_saved_in(&dir, &["s".to_string()]);
-        assert!(unsaved_in(&dir).is_empty());
+        assert!(unsaved_in(&dir, None).is_empty());
         // And nothing holds the batch any more.
         assert!(crate::batch_owner::claim(&dir, "s").is_some());
     }
@@ -234,12 +259,57 @@ mod tests {
             "the first window holds it until its project is saved"
         );
         // The first window's own page, loaded again, does get it.
-        assert_eq!(unsaved_in(&dir).len(), 1);
+        assert_eq!(unsaved_in(&dir, None).len(), 1);
 
         crash(&dir);
         let other = crate::batch_owner::claim(&dir, "s").unwrap();
-        assert!(unsaved_in(&dir).is_empty());
+        assert!(unsaved_in(&dir, None).is_empty());
         drop(other);
+    }
+
+    /// Some of a batch's clips wait for a drive, and the others' marks were
+    /// never saved. Once they are, only the waiting clips are left.
+    #[test]
+    fn the_checked_clips_of_a_batch_that_waits_come_back_until_they_are_saved() {
+        let dir = Scratch::new("batch_marks_waiting");
+        let mut left = batch(&dir, "s");
+        left.blocks.remove(0);
+        let waiting = crate::manifest_file::Waiting::default();
+        crate::manifest_file::write_waiting_in(&dir, &left, &waiting, &[clip(0, true)]);
+
+        let found = unsaved_in(&dir, None);
+        assert_eq!(found.len(), 1);
+        assert!(!found[0].watched);
+        assert_eq!(found[0].blocks[0].take_key, "s/chain_01_b0");
+        assert_eq!(found[0].blocks.len(), 1);
+
+        marks_saved_in(&dir, &["s".to_string()]);
+        assert!(unsaved_in(&dir, None).is_empty());
+        assert!(crate::manifest_file::unsaved_verdicts_in(&dir, "s").is_empty());
+        assert_eq!(crate::manifest_file::read_planned_in(&dir).len(), 1);
+    }
+
+    #[test]
+    fn a_project_that_is_opened_asks_for_its_own() {
+        let dir = Scratch::new("batch_marks_project");
+        end_watched(&dir, &batch(&dir, "s"), &[clip(0, true)]);
+        let own = batch(&dir, "s").project_path.unwrap();
+        assert_eq!(unsaved_in(&dir, Some(&own)).len(), 1);
+        assert!(unsaved_in(&dir, Some("other.dodstudio")).is_empty());
+    }
+
+    #[test]
+    fn a_verdict_of_another_version_costs_only_itself() {
+        let dir = Scratch::new("batch_marks_newer");
+        end_watched(&dir, &batch(&dir, "s"), &[clip(0, true), clip(1, true)]);
+        let path = crate::manifest_file::path_in(&dir, "s");
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        file["verified"][1]["cut_by"] = "a_later_reason".into();
+        std::fs::write(&path, file.to_string()).unwrap();
+        let found = unsaved_in(&dir, None);
+        assert_eq!(found[0].blocks.len(), 1);
+        assert_eq!(found[0].blocks[0].take_key, "s/chain_01_b0");
     }
 
     /// With nothing captured, no project, or a test's clip there is no mark to
@@ -256,7 +326,7 @@ mod tests {
         let test = batch(&dir, "test_capture_1");
         assert!(crate::test_capture::is_test_session(&test.session_id));
         end_watched(&dir, &test, &[clip(0, true)]);
-        assert!(unsaved_in(&dir).is_empty());
+        assert!(unsaved_in(&dir, None).is_empty());
         assert!(!lock_or_recover(&HELD).iter().any(|h| h.dir == *dir));
     }
 }

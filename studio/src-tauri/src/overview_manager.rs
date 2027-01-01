@@ -131,18 +131,21 @@ pub fn overview_load_edits(map: String, install: Option<String>) -> Result<Loade
             }
         })
         .inspect_err(|e| native::log_markdown(&crate::messages::overview::edits_not_read(&map, e)))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
 pub fn overview_save_edits(map: String, edits: serde_json::Value) -> Result<(), String> {
     edits::save(&map, &edits)
         .inspect(|_| native::log_markdown(&crate::messages::overview::edits_saved(&map)))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
 pub fn overview_reset_edits(map: String) -> Result<(), String> {
     edits::remove(&map)
         .inspect(|_| native::log_markdown(&crate::messages::overview::edits_reset(&map)))
+        .map_err(|e| e.to_string())
 }
 
 /// Writes the high-quality copy (`<map>_hd.tga`). The pixels come as the raw

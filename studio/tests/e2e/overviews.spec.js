@@ -159,6 +159,34 @@ test('saved edits come back when the map is opened', async ({ page }) => {
   await expect(page.locator('#ov-format')).toHaveValue('bmp');
 });
 
+test("a map whose edits can't be opened now stays closed, so a click can't replace them", async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    window.__loadEdits = window.__mockInvokeHandlers.overview_load_edits;
+    window.__mockInvokeHandlers.overview_load_edits = () => Promise.reject('in use');
+  });
+  await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();
+  await expect(page.locator('.toast', { hasText: "dod_test wasn't opened" })).toBeVisible();
+  await expect(page.locator('#ov-building')).toBeHidden();
+  await page.locator('#ov-canvas').click({ position: { x: 200, y: 200 } });
+  await page.waitForTimeout(600); // longer than a change waits before it saves
+  expect(await calls(page, 'overview_save_edits')).toHaveLength(0);
+
+  await page.evaluate(() => { window.__mockInvokeHandlers.overview_load_edits = window.__loadEdits; });
+  await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();
+  await page.selectOption('#ov-theme', 'grey');
+  await expect.poll(() => page.evaluate(() => window.__savedEdits?.dod_test?.theme)).toBe('grey');
+});
+
+test('edits that were put aside are said, with where they are now', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.overview_load_edits = () => ({ edits: null, set_aside: 'C:/data/dod_test.json.unreadable' });
+  });
+  await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();
+  await expect(page.locator('.toast', { hasText: 'dod_test.json.unreadable' })).toContainText('starts without edits');
+});
+
 test('save hands the backend the 1024x768 drawing and format, for dod/overviews', async ({ page }) => {
   await loadHarness(page);
   await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();
