@@ -220,3 +220,38 @@ fn a_gone_clips_history_is_its_kept_record_alone() {
     assert_eq!(read_kept_history(&block), clip.renders);
     assert_eq!(read_kept_history(&block.join("take0000")), clip.renders);
 }
+
+/// The file is there and can't be read: no fresh one takes its place.
+#[test]
+fn a_file_that_cannot_be_read_is_never_started_afresh() {
+    let (_root, block, take) = block_with_take("unreadable");
+    std::fs::create_dir(block.join(TAKE_FILE)).unwrap();
+    assert!(history_file(&take, &search_path(&take)).is_none());
+    let batch_end = write_keeping_renders(&block, SessionMeta::new("session_x", 120));
+    assert!(batch_end.is_err());
+    assert!(!block.join(TAKE_FILE_PARTIAL).exists());
+}
+
+/// A backup that holds the file for a moment, letting nothing else read it:
+/// the save waits and keeps what the file says.
+#[cfg(windows)]
+#[test]
+fn a_save_waits_for_a_program_that_lets_nobody_read() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_root, block, take) = block_with_take("held_unread");
+    write(&block, &SessionMeta::new("session_x", 120)).expect("write");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(block.join(TAKE_FILE))
+        .unwrap();
+    let letting_go = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        drop(held);
+    });
+    let saved = record_render_start(&take, &attempt_at(1, "all"));
+    letting_go.join().unwrap();
+    assert!(saved.is_ok(), "{saved:?}");
+    assert_eq!(read_history(&take).len(), 1);
+    assert_eq!(recorded_fps(&take), Some(120));
+}

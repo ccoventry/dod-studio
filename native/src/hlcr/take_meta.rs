@@ -27,7 +27,7 @@
 //! and the walk stops two folders up, so it describes the frames beside it,
 //! and a fixed 300 made every take captured at another rate the wrong speed.
 
-use crate::sys::file_in_use::rename_over;
+use crate::sys::file_in_use::{rename_over, retry_while_in_use};
 use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};
 
@@ -213,9 +213,11 @@ pub struct RenderAttempt {
 /// Writes a take's capture settings into its block folder at the batch's end,
 /// keeping the renders its file already lists: a take can be rendered while
 /// the batch runs (#861). Only its own file's: one further up is another
-/// take's. One step to the file's other writers and readers.
+/// take's. One step to the file's other writers and readers. Fails, leaving
+/// the file, when it is there and can't be read.
 pub fn write_keeping_renders(block_folder: &Path, meta: SessionMeta) -> std::io::Result<()> {
     with_file_lock(|| {
+        read_file_if_there(&block_folder.join(TAKE_FILE))?;
         let renders = read_in(&[block_folder.to_path_buf()])
             .map(|(_, on_disk)| on_disk)
             .or_else(|| super::take_record::read_for_take(block_folder))
@@ -257,14 +259,25 @@ fn save(path: &Path, meta: &SessionMeta) -> std::io::Result<()> {
 }
 
 /// The bytes of the take file `path`, or its [`whole_partial`]'s when it is
-/// missing.
+/// missing. Waited for, about 2 s, while another program lets nobody read it,
+/// a backup or sync program say.
 fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
-    std::fs::read(path).or_else(|e| {
+    retry_while_in_use(|| std::fs::read(path)).or_else(|e| {
         if e.kind() != std::io::ErrorKind::NotFound {
             return Err(e);
         }
         whole_partial(path).ok_or(e)
     })
+}
+
+/// [`read_file`], with `None` for a file that isn't there. An error is then
+/// one that is there and can't be read, which a write must leave as it is.
+fn read_file_if_there(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match read_file(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// The bytes of the partial beside the take file `path`, when it is whole: it
@@ -420,8 +433,10 @@ enum HistoryTarget {
 fn history_file(take_folder: &Path, dirs: &[PathBuf]) -> Option<(HistoryTarget, SessionMeta)> {
     for dir in dirs {
         let candidate = dir.join(TAKE_FILE);
-        let Ok(bytes) = read_file(&candidate) else {
-            continue;
+        let bytes = match read_file_if_there(&candidate) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => continue,
+            Err(_) => return None,
         };
         return match serde_json::from_slice::<SessionMeta>(&bytes) {
             Ok(meta) if (OLDEST_FORMAT..=FORMAT).contains(&meta.format) => {
