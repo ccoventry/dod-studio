@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use tauri::{AppHandle, Emitter};
 
+use crate::auditor_capture::refuse_while_capturing;
 use crate::messages::demo_rename as messages;
 
 /// Progress events at most this often (CLAUDE.md's ~30fps).
@@ -211,6 +212,7 @@ pub async fn demo_rename_apply(
     renames: Vec<ListedRename>,
 ) -> Result<RenameOutcome, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+        refuse_while_capturing(&app_handle, messages::rename_refused)?;
         let started = std::time::Instant::now();
         native::log_markdown(&messages::rename_started(renames.len()));
         let outcome = demo_rename::apply_listed(
@@ -246,6 +248,7 @@ fn log_failures(outcome: &RenameOutcome) {
 #[tauri::command]
 pub async fn demo_rename_undo(app_handle: AppHandle) -> Result<RenameOutcome, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+        refuse_while_capturing(&app_handle, messages::rename_refused)?;
         let started = std::time::Instant::now();
         native::log_markdown(messages::UNDO_STARTED);
         let outcome = demo_rename::undo_last_reporting(

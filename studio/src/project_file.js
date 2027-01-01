@@ -14,8 +14,9 @@
 import { filesExist, readProjectFile, writeProjectFile, logFrontendEvent } from './ipc_bridge.js';
 import { CURRENT_SCHEMA, migrateProject } from './project_migrations.js';
 import { PROJECT_EXTENSION } from './project_file_type.js';
-import { projectBackupStartedLine, projectBackedUpLine } from './project_log.js';
+import { projectBackupStartedLine, projectBackedUpLine, projectChangedOutsideLine } from './project_log.js';
 import { fileNameOf, folderOf } from './path_display.js';
+import { inFileTurn, isOwnText, keptBackup, noteKept, noteOwnWrite, textMark } from './project_file_writes.js';
 import { STRINGS } from './strings.js';
 
 /** This build's level: it may save over a file whose `saveNeeds` is this or lower. */
@@ -40,6 +41,11 @@ const RETIRED_KEYS = new Set(['hlaePath', 'hlPath']);
  *  when none is free, so this is far past what a day of moving a project
  *  between builds can use. */
 const BACKUP_TRIES = 99;
+
+/** What a backup of a file changed outside this window is named by:
+ *  `<name>.before-save-<date>-<time>.dodstudio`. The time, as two windows that
+ *  save in turn need one for each save, and a day's names would run out. */
+const OTHER_VERSION_LABEL = 'save';
 
 /** A save or backup that didn't happen, with the sentence to show for it. */
 export class ProjectFileError extends Error {}
@@ -77,6 +83,15 @@ export function openProjectText(text) {
   return { data, schema, saveNeeds: saveNeedsOf(data), unknownKeys: unknownKeysOf(data) };
 }
 
+/** Whether `data`, a parsed file, is a project: every build has written a list
+ *  of demos, each with its path, and a take index, where it has one, by take.
+ *  Open Project offers every `.json`, so the file picked can be anyone's. */
+export function isProjectData(data) {
+  const isDemo = (demo) => typeof demo?.path === 'string' && Array.isArray(demo.streaks ?? []);
+  const takes = data?.takeIndex ?? {};
+  return Array.isArray(data?.demos) && data.demos.every(isDemo) && typeof takes === 'object' && !Array.isArray(takes);
+}
+
 /** Whether `opened` (from openProjectText) came from a newer build's format. */
 export function isNewerProject(opened) {
   return !!opened && opened.schema > CURRENT_SCHEMA;
@@ -108,6 +123,11 @@ export function buildProjectFile(fields, opened = null) {
 export function localDate(d = new Date()) {
   const pad = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** "153042", in local time. */
+function localTime(d) {
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join('');
 }
 
 /** Where try `n` (1 first) of a project's backup goes: beside it, named
@@ -164,12 +184,28 @@ function headerOf(text) {
   }
 }
 
-/** Backs up the file at `path` when saving `schema` over it raises its format.
- *  Resolves `{ backup, fromSchema }`, or null when no backup was needed. A
- *  file already past `schema` was saved by a newer build after this window
- *  opened it: writing would erase what that build added, so it's refused and
- *  the file stays as it is. */
-async function backupBeforeRaising(path, schema, io) {
+/** The text on disk, `onDisk` with its `mark`, in a backup beside `path`, and
+ *  resolves where. `label` names it. */
+async function keepText(path, { onDisk, mark, label, date, startedAt }, io) {
+  try {
+    const backup = await writeProjectBackup(path, onDisk, { label, extension: PROJECT_EXTENSION }, { ...io, date });
+    noteKept(path, mark, backup);
+    io.log(projectBackedUpLine(backup, io.now() - startedAt));
+    return backup;
+  } catch (err) {
+    throw new ProjectFileError(STRINGS.PROJECT_FILE.backupFailed(path, err?.message || err));
+  }
+}
+
+/** Backs up the file at `path` when saving `schema` over it raises its format,
+ *  or when it isn't the text this save goes back to (`knownMark`, textMark of
+ *  what its writer read or wrote there; null for a file it doesn't know):
+ *  another window, or something else, has saved it since, and that work would be
+ *  gone. Resolves `{ backed, mark }`: what saveProjectFile resolves, and the
+ *  mark of the text it is about to replace. A file already past `schema` was
+ *  saved by a newer build after this window opened it: writing would erase what
+ *  that build added, so it's refused and the file stays as it is. */
+async function backupBeforeWriting(path, { schema, knownMark }, io) {
   const S = STRINGS.PROJECT_FILE;
   const startedAt = io.now();
   let onDisk;
@@ -181,37 +217,66 @@ async function backupBeforeRaising(path, schema, io) {
   const header = headerOf(onDisk);
   if (header.saveNeeds > SAVE_LEVEL) throw new ProjectFileError(S.needsNewerBuild(path));
   if (header.schema > schema) throw new ProjectFileError(S.newerOnDisk(path));
-  if (header.schema >= schema) return null;
-  io.log(projectBackupStartedLine(path, header.schema, schema));
-  try {
-    const date = localDate(new Date(startedAt));
-    const name = { label: `v${schema}`, extension: PROJECT_EXTENSION };
-    const backup = await writeProjectBackup(path, onDisk, name, { ...io, date });
-    io.log(projectBackedUpLine(backup, io.now() - startedAt));
-    return { backup, fromSchema: header.schema };
-  } catch (err) {
-    throw new ProjectFileError(S.backupFailed(path, err?.message || err));
-  }
+  const mark = textMark(onDisk);
+  const isRaised = header.schema < schema;
+  const isOther = knownMark !== null && !isOwnText(path, knownMark, mark);
+  if (!isRaised && !isOther) return { backed: null, mark };
+  if (isOther) io.log(projectChangedOutsideLine(path));
+  if (isRaised) io.log(projectBackupStartedLine(path, header.schema, schema));
+  const backed = { fromSchema: header.schema, ...(isOther && { otherVersion: true }) };
+  const earlier = isRaised ? undefined : keptBackup(path, mark);
+  if (earlier && (await io.exists([earlier]))?.[0]) return { backed: { ...backed, backup: earlier }, mark };
+  const day = new Date(startedAt);
+  const name = isRaised
+    ? { label: `v${schema}`, date: localDate(day) }
+    : { label: OTHER_VERSION_LABEL, date: `${localDate(day)}-${localTime(day)}` };
+  return { backed: { ...backed, backup: await keepText(path, { onDisk, mark, ...name, startedAt }, io) }, mark };
 }
 
-/**
- * Writes `built` (from buildProjectFile) to `path`: the one way a project file
- * is saved. The file already there is backed up first when this raises its
- * `schema`, and left alone with an error when it needs a newer build to save
- * over it or a newer build has saved it since. Resolves `{ backup, fromSchema }`
- * when it raised the file, else null. Throws ProjectFileError, saying why, when
- * the file couldn't be saved: the file at `path` is then as it was. `io` swaps
- * the disk out in tests.
- */
-export async function saveProjectFile(path, built, overrides = {}) {
-  const io = { ...defaultIo, ...overrides };
+async function writeInTurn(path, built, knownMark, io) {
   const found = await io.exists([path]);
   if (!Array.isArray(found)) throw new ProjectFileError(STRINGS.PROJECT_FILE.backupFailed(path, STRINGS.PROJECT_FILE.CANT_CHECK));
-  const raised = found[0] ? await backupBeforeRaising(path, built.schema, io) : null;
+  const before = found[0] ? await backupBeforeWriting(path, { schema: built.schema, knownMark }, io) : null;
   try {
     await io.write(path, built.json);
   } catch (err) {
     throw new ProjectFileError(STRINGS.PROJECT_FILE.writeFailed(path, err?.message || err));
   }
-  return raised;
+  const written = textMark(built.json);
+  if (before) noteOwnWrite(path, before.mark, written);
+  // What was on disk may not be the file this save goes back to (changed or
+  // deleted outside): the next save in line goes back to that one too.
+  if (knownMark !== null) noteOwnWrite(path, knownMark, written);
+  return before?.backed ?? null;
+}
+
+/**
+ * Writes `built` (from buildProjectFile) to `path`: the one way a project file
+ * is saved, one save of a file at a time. The file already there is backed up
+ * first when this raises its `schema` or it isn't the one `knownMark` is of
+ * (backupBeforeWriting), and left alone with an error when it needs a newer
+ * build to save over it or a newer build has saved it since. Resolves null when
+ * no backup was needed, else `{ backup, fromSchema }`, with `otherVersion: true`
+ * when the file was changed outside this window. Throws ProjectFileError, saying
+ * why, when the file couldn't be saved: the file at `path` is then as it was.
+ * The rest of `overrides` swaps the disk out in tests.
+ */
+export function saveProjectFile(path, built, { knownMark = null, ...overrides } = {}) {
+  return inFileTurn(path, () => writeInTurn(path, built, knownMark, { ...defaultIo, ...overrides }));
+}
+
+/**
+ * Writes what `change` makes of the project file at `path`: no save of this
+ * window comes between the read and the write, which would lose it, and another
+ * window's is kept as saveProjectFile keeps it.
+ * `change(text)` returns what buildProjectFile does, or null to leave the file.
+ * Resolves and throws as saveProjectFile does; `overrides` likewise.
+ */
+export function changeProjectFile(path, change, overrides = {}) {
+  const io = { ...defaultIo, ...overrides };
+  return inFileTurn(path, async () => {
+    const text = await io.read(path);
+    const built = change(text);
+    return built ? writeInTurn(path, built, textMark(text), io) : null;
+  });
 }

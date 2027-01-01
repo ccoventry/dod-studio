@@ -3,6 +3,7 @@
 
 import { withCommas } from '../number_text.js';
 import { counted, plural } from '../plural.js';
+import { ended } from '../sentence_end.js';
 
 export const HD_STRINGS = {
   // ── hd_pane.js: the HD Textures page (#372) ─────────────────────────────
@@ -13,7 +14,7 @@ export const HD_STRINGS = {
     STATUS_TITLE: "What's built",
     REFRESH_BUTTON: 'Refresh',
     REFRESHING: 'Checking...',
-    checkedAt: (time) => `Checked at ${time}.`,
+    checkedAt: (time) => ended(`Checked at ${time}`),
     TABLE_STYLE: 'Style',
     USE_TITLE: 'Use it in the game',
     USE_HINT: "HD turns itself on when the game finds the dodstudio_hd folder. Put these lines in movie.cfg to pick the style from the first map. The gl_max_size line is the size the game shows textures at: the game's own default is 256, which would shrink every HD file back down.",

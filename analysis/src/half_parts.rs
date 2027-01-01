@@ -17,9 +17,9 @@
 //!   (`svc_time`) restarts at every map load, so a half replayed after a map
 //!   reload, or the next half on a freshly loaded map, starts earlier on the
 //!   clock and is never a continuation. Overlapping parts (two recordings of
-//!   the same stretch) aren't either. A part's start is read from the first
-//!   server time it carried ([`start_clock`]), since a tech pause freezes
-//!   the clock while the recording runs on. After a part that never saw a
+//!   the same stretch) aren't either. A part's start is read from the server
+//!   times it carried ([`start_clock`]), since a tech pause freezes the
+//!   clock while the recording runs on. After a part that never saw a
 //!   score (a warm-up piece) the gap must be short
 //!   ([`WARM_UP_MAX_GAP_SECS`]): nothing else ties it to the next part's
 //!   map load. Copies of one part (the same start) count once, the longest.
@@ -166,30 +166,39 @@ fn was_live(a: &Analysis) -> bool {
     a.state.match_start_witnessed || has_scored(a)
 }
 
-/// The server clock when the recording started, from the first time the
-/// demo carried (the first chat line, team score or round start): that
-/// time's server clock minus how far into the recording it came. The end
-/// clock minus the recording's length is only the fallback: a KTP tech
-/// pause freezes the server clock while the recording runs on, which puts
-/// that start a minute early (#1646 review: 63 s on a KTP season 9 demo).
+/// The server clock when the recording started, from the times the demo
+/// carried ([`AnalyzerState::recording_began`](crate::AnalyzerState)): not
+/// from the first alone, which can be a round replayed from before the
+/// recording, with the clock of then; nor from the end clock minus the
+/// recording's length, which a KTP tech pause puts a minute early, as it
+/// freezes the server clock while the recording runs on (#1646 review: 63 s
+/// on a KTP season 9 demo).
+///
+/// A broken recording whose frames all carry the same time has nothing to tell
+/// it by. There the earliest time is the nearest known: of several as early, a
+/// chat line's before a score's or a round's.
 fn start_clock(f: &Features) -> f64 {
     let s = &f.analysis.state;
-    let times = s
-        .chat_messages
+    let began = s.recording_began();
+    if !began.is_zero() {
+        return began.as_secs_f64();
+    }
+    let rounds = s.rounds.iter().map(|round| match round {
+        crate::Round::Active { start_time, .. } | crate::Round::Completed { start_time, .. } => {
+            start_time
+        }
+    });
+    s.chat_messages
         .iter()
         .map(|m| &m.time)
-        .chain(s.team_scores.iter().map(|(t, _, _)| t))
-        .chain(s.rounds.iter().map(|r| match r {
-            crate::Round::Active { start_time, .. }
-            | crate::Round::Completed { start_time, .. } => start_time,
-        }));
-    // A time read before the first `svc_time` has no server clock yet.
-    times
-        .filter(|t| t.viewdemo_offset.as_secs_f64() > 0.0)
-        .min_by_key(|t| t.real_offset)
-        .map_or(f.clock_start, |t| {
-            t.viewdemo_offset.as_secs_f64() - t.real_offset.as_secs_f64()
-        })
+        .chain(s.team_scores.iter().map(|(time, _, _)| time))
+        .chain(rounds)
+        // A time read before the first `svc_time` has no server clock yet.
+        .filter(|time| !time.viewdemo_offset.is_zero())
+        .min_by_key(|time| time.real_offset)
+        .map(|time| time.viewdemo_offset.saturating_sub(time.real_offset))
+        .unwrap_or_default()
+        .as_secs_f64()
 }
 
 /// "allied-axis" from `score(team)`, `None` unless both sides have one.

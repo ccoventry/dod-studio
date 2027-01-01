@@ -140,7 +140,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised to 1260: a take that never settles is told to the page. And to
     // 1262: it says when a clip has settled, before its render is queued, as a
     // scan leaves out the takes still being captured (takes_recording.rs).
-    ("studio/src-tauri/src/capture_room_manager.rs", 1274),
+    // Raised to 1328, its size (1290) plus 3%: it keeps which takes the game
+    // froze in, as it keeps the late and the salvaged ones
+    // (`clip_verdicts::frozen_take` names them).
+    ("studio/src-tauri/src/capture_room_manager.rs", 1328),
     // Added by #2080 at its size (1003) plus 3%: the Open from Explorer
     // handover, still its one job; the answer (closing, not responding, the
     // flushed reply) took it over the prompt. Its descriptor is in
@@ -165,8 +168,10 @@ const CEILINGS: &[(&str, usize)] = &[
     ("goldsrc-hooks/src/deathmsg/even.rs", 1325),
     // review_keys.rs lowered from 1096 to 928 by #1601, which moved its
     // 32-bit draw to review_keys_draw.rs, and to 902 by the keys' places on the
-    // player's own keyboard (#1799), which are review_key_places.rs's.
-    ("goldsrc-hooks/src/review_keys.rs", 902),
+    // player's own keyboard (#1799), which are review_key_places.rs's. Raised
+    // to 937 for the keys bound to chat, which the same hook keeps from the
+    // game while the review takes keys.
+    ("goldsrc-hooks/src/review_keys.rs", 937),
     // Raised to 1100 by #2265: the notes on the held pause and the lead-in
     // wait say the events pipe can also be missing because another program
     // took its name.
@@ -234,7 +239,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // scene collections and an input's mute, which `obs/borrowed.rs` puts back.
     // Raised to 1325 for one more `ObsError`: an OBS that came back after a
     // dropped connection and couldn't be set up again (`provision.rs`).
-    ("native/src/obs/client.rs", 1325),
+    // Raised to 1367, its size (1328) plus 3%: whether a start was sent to OBS.
+    ("native/src/obs/client.rs", 1367),
     // Raised to 1201 by #2300: a take with no sound passes the input checks
     // and gets its activity-log line (the silent track is in ffmpeg_args.rs).
     // Raised to 1212 by #2067: the job carries its take's kill times and logs
@@ -260,7 +266,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // review's round 3 cases (a journal another program holds open at the
     // batch's end or at Undo, and the log read split by which journals it
     // adds) took it over the prompt.
-    ("native/src/demo_rename.rs", 1050),
+    // Raised by #2273: the folders a batch renamed in, for the Undo tooltip.
+    ("native/src/demo_rename.rs", 1060),
 ];
 
 #[test]

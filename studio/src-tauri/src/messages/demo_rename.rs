@@ -57,6 +57,15 @@ pub fn rename_started(asked: usize) -> String {
     format!("[rename] renaming {}", counted(asked, "demo", "demos"))
 }
 
+/// Why no demo is renamed or converted now: a batch plays the demos it started
+/// with.
+pub const CAPTURE_MAY_BE_RUNNING: &str = "A capture may be running (a batch in this Studio, or the game is open with HLAE), and it may still need these demos. Try again once it ends or the game is closed.";
+
+/// A rename or an Undo did not start.
+pub fn rename_refused(why: &str) -> String {
+    format!("[rename] nothing renamed: {why}")
+}
+
 /// Undo Last Rename starts.
 pub const UNDO_STARTED: &str = "[rename] undoing the last rename";
 

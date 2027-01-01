@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <!--
   Minimal harness for teams_pane.js (#445) — see tests/e2e/README.md for the
-  general shape. teams_pane.js has no Tauri dependency (it imports only
-  strings.js and project_teams.js), so this needs no IPC mocks: the modal
+  general shape. teams_pane.js has no Tauri dependency, nor has
+  anything it imports, so this needs no IPC mocks: the modal
   markup copied from index.html's #teams-modal block, the Master Queue's
   Teams button, and stand-ins for the state main.js owns. `window.__changes`
   counts onChange calls; `window.__readPaths` records what "Read Their

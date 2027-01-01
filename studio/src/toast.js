@@ -1,4 +1,5 @@
 import { logFrontendEvent } from './ipc_bridge.js';
+import { ignoreHeldPress } from './dialog_focus.js';
 import { STRINGS } from './strings.js';
 import { placesNow } from './place_names.js';
 
@@ -42,6 +43,22 @@ export function closingGeneration() {
  *  `textContent` also holds its × button, so it can't be compared (#1835). */
 const toastMessages = new WeakMap();
 
+/** What had the focus before a toast's button, in the page. */
+let beforeToast = null;
+
+/** Gives the focus back from a toast's button about to go, before its work
+ *  runs: a question that opens then hands it back to there as it closes. */
+function leaveToast(container) {
+  const back = beforeToast;
+  beforeToast = null;
+  if (!back?.isConnected || !container.contains(document.activeElement)) return;
+  // A list box opens its list as it gets the focus (searchable_select.js).
+  if (back.getAttribute?.('role') === 'combobox') return;
+  back.focus({ preventScroll: true });
+  // An Enter still held would press it.
+  ignoreHeldPress();
+}
+
 /**
  * `action` ({ label, onClick }) adds a button to the toast, e.g. Undo;
  * `actions` adds several, in order (a question with Yes / Not now / Never,
@@ -70,6 +87,9 @@ export function showToast(text, type = 'info', duration = 3000, { action, action
     container = document.createElement('div');
     container.id = 'toast-container';
     container.style.cssText = 'position: fixed; bottom: 20px; right: 20px; z-index: 9999; display: flex; flex-direction: column; gap: 8px;';
+    container.addEventListener('focusin', (e) => {
+      if (!container.contains(e.relatedTarget)) beforeToast = e.relatedTarget;
+    });
     document.body.appendChild(container);
   }
 
@@ -91,6 +111,7 @@ export function showToast(text, type = 'info', duration = 3000, { action, action
     button.textContent = placesNow(action.label);
     button.style.cssText = 'margin-left: 12px; background: transparent; color: var(--text-strong); border: 1px solid var(--wash-70); border-radius: 3px; padding: 2px 8px; cursor: pointer; font-size: 13px;';
     button.addEventListener('click', () => {
+      leaveToast(container);
       action.onClick();
       if (toast.parentNode === container) container.removeChild(toast);
     });
@@ -106,6 +127,7 @@ export function showToast(text, type = 'info', duration = 3000, { action, action
     close.setAttribute('aria-label', STRINGS.TOAST_DISMISS);
     close.style.cssText = 'margin-left: 8px; background: transparent; color: var(--text-strong); border: none; cursor: pointer; font-size: 15px; line-height: 1;';
     close.addEventListener('click', () => {
+      leaveToast(container);
       if (toast.parentNode === container) container.removeChild(toast);
     });
     toast.appendChild(close);

@@ -256,6 +256,10 @@ pub fn is_studio_demo_filename(filename: &str) -> bool {
     is_chain_demo_filename(&name) || name.strip_suffix(".dem") == Some(PRIMER_DEMO_STEM)
 }
 
+/// The characters Windows refuses in a file name, besides control ones.
+/// `clip_name.js` and `same_highlight.js` refuse the same.
+pub const REFUSED_IN_FILE_NAMES: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
+
 /// Windows device names: no file or folder can carry one, whatever
 /// follows its first dot.
 const RESERVED_NAMES: &[&str] = &[

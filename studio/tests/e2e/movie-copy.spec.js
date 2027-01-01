@@ -102,3 +102,22 @@ test('a failed copy says why and can be tried again', async ({ page }) => {
   await expect(page.locator('#movie-copy-status')).toHaveText("The copy didn't finish: couldn't write maps/x.bsp: disk full; what it had copied was removed.");
   await expect(page.locator('#movie-copy-go')).toBeEnabled();
 });
+
+test('holds the keyboard: Tab stays inside, Esc closes it unless it copies (#2273)', async ({ page }) => {
+  await openDialog(page);
+  await page.locator('#movie-copy-go').focus();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#movie-copy-name')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('#movie-copy-go')).toBeFocused();
+
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#movie-copy-cancel')).toBeVisible();
+  await expect(page.locator('.movie-copy-content')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#movie-copy-modal')).toBeVisible();
+  await page.evaluate(() => window.__finishCopy({ state: 'done', folder: 'dod_movies', target: 'x', files: 40, bytes: 1 }));
+  await expect(page.locator('#movie-copy-go')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#movie-copy-modal')).toBeHidden();
+});

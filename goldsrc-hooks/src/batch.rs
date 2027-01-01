@@ -852,7 +852,7 @@ pub fn poll() {
                     // after a batch Studio stopped watching.
                     end_without_studio(
                         &mut guard,
-                        "Studio is gone while a clip waited for OBS to record: ending the batch here; the clips recorded so far are kept",
+                        "Studio is gone while a clip waited for OBS to record: ending the batch here; the clips captured so far are kept",
                     );
                     return;
                 }
@@ -907,7 +907,7 @@ pub fn poll() {
                     HOLD.store(false, Ordering::Relaxed);
                     end_without_studio(
                         &mut guard,
-                        "Studio is gone while the batch was held for space: ending it here; the clips recorded so far are kept",
+                        "Studio is gone while the batch was held for space: ending it here; the clips captured so far are kept",
                     );
                     return;
                 }

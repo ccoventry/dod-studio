@@ -25,6 +25,7 @@
 //! Only a batch the hook DLL runs (one that seeks) can hold: a patched
 //! batch still renders as it goes, but can't wait.
 
+use crate::capture_manager::Records;
 use crate::render_manager::RenderManager;
 use crate::render_manager::TakeRender;
 use crate::settings_manager::SettingsManager;
@@ -150,6 +151,9 @@ struct State {
     /// Take folders whose OBS stop failed and that were salvaged (#2066):
     /// partial takes too.
     salvaged: Vec<PathBuf>,
+    /// Take folders with a game freeze in them (#2388): whole takes, rendered
+    /// without their kill times.
+    frozen: Vec<PathBuf>,
     /// The hook's summary of each clip so far (#1221): one that came up
     /// short is rendered without its kill times (#2067).
     reports: Vec<ClipSummary>,
@@ -211,6 +215,15 @@ impl State {
 
     fn note_salvaged(&mut self, folder: &Path) {
         self.salvaged.push(folder.to_path_buf());
+    }
+
+    fn note_frozen(&mut self, folder: &Path) {
+        self.frozen.push(folder.to_path_buf());
+    }
+
+    /// Whether the game froze while the take at `folder` recorded (#2388).
+    fn froze_in(&self, folder: &Path) -> bool {
+        self.frozen.iter().any(|f| f == folder)
     }
 
     fn heard(&self, folder: &Path) -> (bool, bool) {
@@ -804,12 +817,16 @@ impl CaptureRoom {
             // before that and needs the plan for the kill times (#2067).
             // Copied out first: the write waits on the drive, and a clip being
             // moved to another one waits on the manifest.
-            let reports = room.lock().reports.clone();
+            let (reports, frozen) = {
+                let state = room.lock();
+                (state.reports.clone(), state.froze_in(&block.folder))
+            };
             let planned = lock_or_recover(&room.manifest)
                 .as_ref()
                 .filter(|m| m.session_id == room.session_id)
                 .map(|m| {
-                    let plan = crate::clip_verdicts::plan_so_far(m, &reports, &block.folder);
+                    let plan =
+                        crate::clip_verdicts::plan_so_far(m, &reports, frozen, &block.folder);
                     (plan, m.settings.clone())
                 });
             if let Some((plan, settings)) = planned {
@@ -842,6 +859,19 @@ impl CaptureRoom {
     /// before the clip's `STOP_RECORD` reaches the room.
     pub(crate) fn clip_salvaged(&self, folder: &Path) {
         self.lock().note_salvaged(folder);
+    }
+
+    /// The game froze. Comes ahead of the `STOP_RECORD` of the clip it froze
+    /// in, if any: the engine prints nothing until it is back.
+    pub(crate) fn game_froze(&self, records: Records) {
+        let folder = lock_or_recover(&self.manifest)
+            .as_ref()
+            .filter(|m| m.session_id == self.session_id)
+            .and_then(|m| crate::clip_verdicts::frozen_take(m, records))
+            .map(Path::to_path_buf);
+        if let Some(folder) = folder {
+            self.lock().note_frozen(&folder);
+        }
     }
 
     /// The hook summed up a clip, as it ended.

@@ -921,4 +921,7 @@ fn a_salvage_the_room_heard_of_is_found_by_its_folder() {
     assert_eq!(state.heard(&salvaged), (false, true));
     assert_eq!(state.heard(&late), (true, false));
     assert_eq!(state.heard(&other), (false, false));
+    state.note_frozen(&other);
+    assert!(state.froze_in(&other) && !state.froze_in(&late));
+    assert_eq!(state.heard(&other), (false, false), "a whole take");
 }

@@ -4,6 +4,7 @@
 import { DEFAULT_AGR_FPS } from '../agr_rate.js';
 import { withCommas } from '../number_text.js';
 import { counted } from '../plural.js';
+import { ended } from '../sentence_end.js';
 
 // Demos Review's left-out line names before "and N more".
 const REVIEW_LEFT_OUT_NAMED = 3;
@@ -286,10 +287,10 @@ export const CAPTURE_CONFIG_STRINGS = {
     // build's "+{n} sec" / "{n} sec" formatting.
     timingDiagramTime: (v) => (v >= 0 ? `+${v.toFixed(1)} s` : `${v.toFixed(1)} s`),
     timingDiagramPreRollEvent: (v) => `Normal speed, Pre-roll starts — Pre-roll is ${v} s`,
-    timingDiagramRecordStartEvent: (v) => `Recording starts — Start Lead is ${v} s`,
+    timingDiagramRecordStartEvent: (v) => `Capturing starts — Start Lead is ${v} s`,
     TIMING_DIAGRAM_FIRST_KILL_EVENT: 'First kill (anchor)',
     TIMING_DIAGRAM_LAST_KILL_EVENT: 'Last kill (anchor — illustrative gap, not a real streak length)',
-    timingDiagramRecordStopEvent: (v) => `Recording stops — Stop Trail is ${v} s`,
+    timingDiagramRecordStopEvent: (v) => `Capturing stops — Stop Trail is ${v} s`,
     timingDiagramPostRollEvent: (v) => `Post-roll ends, on to the next clip — Post-roll is ${v} s`,
     CAPTURE_FPS_LABEL: 'Capture FPS:',
     // Worth stating outright. This used to sit under Timing Options, and the
@@ -297,7 +298,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     // own tickrate is a different number entirely, and conflating the two is
     // how a "3 second" margin turned out to be 0.6.
     CAPTURE_FPS_TITLE:
-      'Frames per second written to the recorded video. Nothing to do with the demo\'s own tickrate, which is a property of how the demo was recorded and is not adjustable here. Not used in OBS mode — see OBS Capture FPS in the OBS Connection section below.',
+      'Frames per second written to the captured video. Nothing to do with the demo\'s own tickrate, which is a property of how the demo was recorded and is not adjustable here. Not used in OBS mode — see OBS Capture FPS in the OBS Connection section below.',
     OUTPUT_DIR_PLACEHOLDER: 'Capture output folder path...',
     // The chip at the end of each Capture Output row (#25).
     OUTPUT_ROW_CHECKING: 'Checking…',
@@ -574,6 +575,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     SETTING_FOR_CVAR: {
       mirv_movie_fps: 'Output Format → Capture FPS',
       r_decals: 'Pipeline → Flush Decals Between Clips',
+      // Its 1 when nothing sets it, a config's own value when only a config does (#2300).
+      mirv_movie_export_sound: 'its sound export rule: 1, or the value a config sets',
     },
     UNKNOWN_SETTING: 'its own setting',
     BANNED_TITLE: 'These commands are not allowed:',
@@ -682,7 +685,7 @@ export const CAPTURE_CONFIG_STRINGS = {
   ROLLS: {
     BANNER_TITLE: 'These timings are shorter than this capture needs:',
     ADVICE:
-      'Playback only returns to real time one pre-roll before recording starts. Anything that has to happen at normal speed — the engine flushing its audio buffers after the fast-forward, the decal sweep, a Scheduled Command — has to fit inside that window, or it happens while the engine is still racing through frames.',
+      'Playback only returns to real time one pre-roll before capturing starts. Anything that has to happen at normal speed — the engine flushing its audio buffers after the fast-forward, the decal sweep, a Scheduled Command — has to fit inside that window, or it happens while the engine is still racing through frames.',
     tooShort: (name, have, need, binding) =>
       `<code>${name} ${have.toFixed(1)} s</code> — needs at least <code>${need.toFixed(1)} s</code> for ${binding}`,
   },
@@ -701,7 +704,7 @@ export const CAPTURE_CONFIG_STRINGS = {
   // ── skipped_demos_line.js: demos the game's batch skipped (#2025) ──────
   SKIPPED_DEMOS: {
     line: (demo, why) => (demo ? `The game skipped ${demo}: ${why}` : `The game's batch: ${why}`),
-    LINE_TITLE: "The hook DLL said so while the batch ran: the clips it had not recorded yet have no takes. The activity log has the hook's own words.",
+    LINE_TITLE: "The hook DLL said so while the batch ran: the clips it had not captured yet have no takes. The activity log has the hook's own words.",
     MORE: 'More demos were skipped: each is listed under the status line on the Capture page.',
   },
   // ── crash_map_warnings.js: maps a session crashed on (#207) ────────────
@@ -709,7 +712,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     title: (count) => `${count} demo${count === 1 ? ' is' : 's are'} on a map the game crashed on`,
     message: (maps) => `A capture on ${maps === 1 ? 'this map' : 'these maps'} ended in a crash before, for a reason the demo file can't show. Start the batch anyway?`,
     demos: (names) => (names.length <= 2 ? names.join(', ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`),
-    seen: (count, date, build) => `Seen ${count === 1 ? 'once' : `${count} times`}, last on ${date}${build ? `, ${build} build` : ''}.`,
+    seen: (count, date, build) => `Seen ${count === 1 ? 'once' : `${count} times`}, last on ${ended(`${date}${build ? `, ${build} build` : ''}`)}`,
     START_ANYWAY: 'Start anyway',
   },
   // ── packet_entity_limit.js: demos over the engine's limit (#207) ───────
