@@ -250,8 +250,7 @@ impl Progress {
 }
 
 fn check_listed_and_idle(render: &RenderManager, folders: &[String]) -> Result<(), String> {
-    for folder in folders {
-        let statuses = render.take_statuses(folder);
+    for (folder, statuses) in folders.iter().zip(render.statuses_of_takes(folders)) {
         let statuses: Vec<&str> = statuses.iter().map(String::as_str).collect();
         if let Some(refusal) = refusal(folder, &statuses) {
             return Err(refusal);
@@ -318,11 +317,10 @@ pub async fn delete_take_folders(
 
     // Read before the rows go: whether each take's clip had rendered, for
     // the Last Batch panel (#2272).
-    let rendered: Vec<bool> = plans
+    let rendered: Vec<bool> = render
+        .statuses_of_takes(&folders)
         .iter()
-        .map(|(folder, _)| {
-            crate::take_cleanup_manager::all_jobs_finished(&render.take_statuses(folder))
-        })
+        .map(|statuses| crate::take_cleanup_manager::all_jobs_finished(statuses))
         .collect();
 
     // Marked leaving before the rows go, so a scan in between doesn't list a

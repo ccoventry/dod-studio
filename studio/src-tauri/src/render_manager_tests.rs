@@ -675,6 +675,9 @@ fn a_takes_rows_are_found_by_any_spelling_of_its_folder() {
         assert_eq!(manager.take_statuses(spelled), ["Rendering"], "{spelled}");
         assert!(manager.drop_idle_take_rows(spelled).is_err(), "{spelled}");
         assert!(manager.drop_take_rows(&[spelled.to_string()]).is_err());
+        let several = ["D:/elsewhere".to_string(), spelled.to_string()];
+        let statuses = manager.statuses_of_takes(&several);
+        assert_eq!(statuses, [vec![], vec!["Rendering".to_string()]]);
     }
 }
 
