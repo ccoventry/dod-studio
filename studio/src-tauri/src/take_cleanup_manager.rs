@@ -37,6 +37,7 @@ use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::capture_room::FREEING_BYTES;
 use native::hlcr::render_locate::own_video_in_place;
+use native::hlcr::scanner::is_take_folder;
 use native::hlcr::take_cleanup::{
     AfterFinish, CleanupPolicy, FAILED_TRIED_LAST_FOR, FailedDeletes, KeptAfterFinish, RoomPlan,
     RoomStep, SpaceNeed, TakesAside, folder_key, format_gb, kept_after_finish, plan_room,
@@ -405,6 +406,27 @@ fn stop_take_readers(app: &AppHandle, take_folder: &Path) {
         );
 }
 
+/// Whether clean-up may delete the take at `take_folder` now, asked right
+/// before it goes (`kept_after_finish`). Logs why one stays.
+fn still_finished(take_folder: &Path, cloud: &mut CloudCheck) -> bool {
+    use crate::messages::take_cleanup as msg;
+    let folder = take_folder.display();
+    let stays = match kept_after_finish(take_folder, |r| own_video_in_place(r, cloud)) {
+        None => return true,
+        Some(KeptAfterFinish::Unfinished) => msg::take_cleanup_stays_unfinished(folder),
+        Some(KeptAfterFinish::Partial(partial)) => msg::take_cleanup_stays_partial(folder, partial),
+        Some(KeptAfterFinish::StopsShort(short)) => {
+            msg::take_cleanup_stays_stops_short(folder, short)
+        }
+        Some(KeptAfterFinish::MayStopShort) => msg::take_cleanup_stays_may_stop_short(folder),
+        Some(KeptAfterFinish::HoldsOtherFile(file)) => {
+            native::messages::take_delete::stays_for_a_file(folder, file.display())
+        }
+    };
+    log_markdown(&stays);
+    false
+}
+
 /// After a render batch: the takes in `finished_takes` (each had a job finish
 /// in that run) go, if the setting says so right after finish. Runs on a
 /// blocking thread; returns at once.
@@ -456,47 +478,8 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
                 );
                 continue;
             }
-            match kept_after_finish(path, |r| own_video_in_place(r, &mut cloud)) {
-                None => {}
-                Some(KeptAfterFinish::Unfinished) => {
-                    log_markdown(
-                        &crate::messages::take_cleanup::take_cleanup_stays_unfinished(
-                            path.display(),
-                        ),
-                    );
-                    continue;
-                }
-                Some(KeptAfterFinish::Partial(partial)) => {
-                    log_markdown(&crate::messages::take_cleanup::take_cleanup_stays_partial(
-                        path.display(),
-                        partial,
-                    ));
-                    continue;
-                }
-                Some(KeptAfterFinish::StopsShort(short)) => {
-                    log_markdown(
-                        &crate::messages::take_cleanup::take_cleanup_stays_stops_short(
-                            path.display(),
-                            short,
-                        ),
-                    );
-                    continue;
-                }
-                Some(KeptAfterFinish::HoldsOtherFile(file)) => {
-                    log_markdown(&native::messages::take_delete::stays_for_a_file(
-                        path.display(),
-                        file.display(),
-                    ));
-                    continue;
-                }
-                Some(KeptAfterFinish::MayStopShort) => {
-                    log_markdown(
-                        &crate::messages::take_cleanup::take_cleanup_stays_may_stop_short(
-                            path.display(),
-                        ),
-                    );
-                    continue;
-                }
+            if !still_finished(path, &mut cloud) {
+                continue;
             }
             // The Delete Take check first, so a take that won't be deleted
             // (say, rendered from outside the Destinations folders) keeps its
@@ -718,13 +701,16 @@ fn deletion_order(chosen: &[TakeDeletion], failed_lately: &HashSet<String>) -> V
 /// the ones that could not be deleted. A take in `failed_lately` that fails
 /// again skips the rest of the plan on its drive, which can't make the room
 /// without it; takes on other drives still go. `go_on(n)` is asked before the
-/// `n`th take tried: false stops there. `take_out` takes its rows out of the
+/// `n`th take tried: false stops there. `still_finished` is asked right before
+/// each one goes, as the plan can be minutes old: false keeps it, not as a
+/// failure. `take_out` takes its rows out of the
 /// Render tab: an `Err` keeps the take (queued again meanwhile), unmarked, so
 /// an open scan still lists it. `delete` deletes it: false when it couldn't.
 fn delete_chosen(
     chosen: &[TakeDeletion],
     failed_lately: &HashSet<String>,
     mut go_on: impl FnMut(usize) -> bool,
+    mut still_finished: impl FnMut(&Path) -> bool,
     mut take_out: impl FnMut(&Path) -> Result<(), String>,
     mut delete: impl FnMut(&Path) -> bool,
 ) -> Vec<PathBuf> {
@@ -739,7 +725,7 @@ fn delete_chosen(
         }
         let folder = &chosen[i].take_folder;
         let drive = volume_of(folder);
-        if stuck_drives.contains(&drive) {
+        if stuck_drives.contains(&drive) || !still_finished(folder) {
             continue;
         }
         let _deleting = Deleting::start(folder);
@@ -867,6 +853,7 @@ pub(crate) fn make_room(
     };
 
     let total = chosen.len();
+    let mut cloud = CloudCheck::new();
     let failed = delete_chosen(
         &chosen,
         &aside.failed_lately,
@@ -884,6 +871,8 @@ pub(crate) fn make_room(
             }
             true
         },
+        // One another clean-up deleted meanwhile has nothing left to keep.
+        |folder| !is_take_folder(folder) || still_finished(folder, &mut cloud),
         |folder| {
             let out = take_out_of_list(app, &render, folder);
             if let Err(e) = &out {
@@ -1110,6 +1099,7 @@ mod tests {
             &takes,
             &failed_lately,
             |_| true,
+            |_| true,
             |_| Ok(()),
             |folder| {
                 tried.push(folder.to_path_buf());
@@ -1134,6 +1124,7 @@ mod tests {
         let failed = delete_chosen(
             &takes,
             &failed_lately,
+            |_| true,
             |_| true,
             |_| Ok(()),
             |folder| {
@@ -1195,6 +1186,7 @@ mod tests {
             &takes,
             &HashSet::new(),
             |_| true,
+            |_| true,
             |folder| {
                 // Marked before its rows go (#2022, review 2 finding 11).
                 assert!(take_leaving(&folder.to_string_lossy()));
@@ -1237,6 +1229,7 @@ mod tests {
             &takes,
             &HashSet::new(),
             |i| i < 1,
+            |_| true,
             |_| Ok(()),
             |_| {
                 tried += 1;
@@ -1244,6 +1237,33 @@ mod tests {
             },
         );
         assert_eq!((failed.len(), tried), (1, 1));
+    }
+
+    /// The plan can be minutes old when a take's turn comes: its video was
+    /// deleted, or a render again failed. It stays, its rows too, and it isn't
+    /// a failed delete; the takes behind it still go.
+    #[test]
+    fn a_take_that_is_not_finished_any_more_stays() {
+        let takes = chosen(&["a", "video gone", "c"]);
+        let (mut taken_out, mut tried) = (Vec::new(), Vec::new());
+        let failed = delete_chosen(
+            &takes,
+            &HashSet::new(),
+            |_| true,
+            |folder| !folder.ends_with("video gone"),
+            |folder| {
+                taken_out.push(folder.to_path_buf());
+                Ok(())
+            },
+            |folder| {
+                tried.push(folder.to_path_buf());
+                true
+            },
+        );
+        let others = [&takes[0], &takes[2]].map(|take| take.take_folder.clone());
+        assert_eq!(taken_out, others);
+        assert_eq!(tried, others);
+        assert!(failed.is_empty());
     }
 
     /// Runs [`once_more_after_a_failed_delete`] over `passes` in turn, not
