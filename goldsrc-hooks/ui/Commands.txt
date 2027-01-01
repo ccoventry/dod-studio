@@ -8,7 +8,7 @@ SPECTATING (HLTV demos; some also in POV demos)
   ds_spec_deathcam 0/1
       When the player you are watching dies, show the death cam their own recording shows (2.4 s behind their body, turning to the killer), then their eyes again.
   ds_spec_grenade_cam 0/1/2/<name>/#<player>
-      Put the view on a thrown grenade and keep it there until it blows up, through every hand that picks it up: 1 the next one by the player you are watching, 2 by anyone, or by a player (part of their name, or # and their number). The view stays at the blast until you set 0. In a POV demo, needs dem_forcehltv 1.
+      Put the view on a thrown grenade and keep it there until it blows up, through every hand that picks it up: 1 the next one by the player you are watching (not in Free Look), 2 by anyone, or by a player (part of their name, or # and their number). The view stays at the blast until you set 0. In a POV demo, needs dem_forcehltv 1.
   ds_spec_target <player>
       Put the camera on a player (number 1-32; ds_hud_deathmsg players lists them).
   ds_spec_hide_bars 0/1

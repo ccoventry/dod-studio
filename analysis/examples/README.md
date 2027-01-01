@@ -145,6 +145,7 @@ is `analysis::repair`, run by `hl-demo-auditor --repair` and Studio (#15);
 | `grenade_pinpull_tell_probe` | Does a demo carry any signal when a player pulls a pin? |
 | `grenade_pov_timeline_probe` | What a player's own recording shows around a grenade throw. |
 | `grenade_prime_probe` | Can a recording tell a primed grenade from a plain throw? |
+| `live_grenade_probe` | Who picks up a live grenade, how long one lives from its first throw, and how the grenade camera's rules (`ds_spec_grenade_cam`) end on each. |
 | `grenade_timing_probe` | When a thrower's body animation changes, relative to the throw. |
 
 ### The analyzer cache

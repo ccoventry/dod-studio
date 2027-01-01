@@ -944,7 +944,7 @@ until it blows up. A cvar, off by default; its values are in
 (what the engine has each frame, and the view) and `spectator_grenade/`:
 `ride.rs` (which grenade, on plain numbers), `hand.rs` (where it is in a
 hand), `handover.rs` (when the view changes over) and `whose.rs` (whose next
-one).
+one) and `console.rs` (what it prints).
 
 ### One grenade is several entities
 
@@ -956,7 +956,7 @@ out of the demo and the next throw is a new one. So an entity number does not
 follow a grenade: over 56 HLTV demos 82% of the throws after a pickup came
 under another number, and the rest under the same one by chance.
 
-What does follow it, over 498 demos (56 HLTV, 438 POV):
+What does follow it, over 494 demos (56 HLTV, 438 POV):
 
 - **Who picked it up.** The server plays `items/weaponpickup.wav` on them in
   the update the grenade leaves in. In the HLTV demos they are the nearest
@@ -1014,6 +1014,16 @@ only within 400 units of where it was last seen. The ride ends with:
   the next throws. In a POV demo played as HLTV the client can hold a living
   player as dead (`forcehltv_camera.rs`), so their health has to say so too.
 
+While it is missing the view flies on to where the newest update had it, at the
+speed it was drawn flying, and waits there: the game draws a grenade about
+0.1 s behind that, and in the two POV demos 3 of 5 gaps in flight last only
+0.01 to 0.03 s, where going straight there was a leap and a step back.
+
+A gun makes the pickup's sound too. When someone picks one up beside a grenade
+the demo leaves out for a moment, the ride takes them for its holder, and goes
+back to the grenade when it returns under its number within 0.44 s: no other
+grenade can have the number that soon.
+
 The last two say so in the console. Under `viewdemo` the times are the demo
 player's clock, which stands still in a pause; `playdemo` has none, and there
 they are the playback's.
@@ -1030,7 +1040,8 @@ and the middle of the model's points is where the grenade is. That is after
 the frame's view has been worked out, so the distance from the holder is kept,
 turned with the way they face, and added to where they are on the next frame.
 Until the first draw (one frame) the view stays where the grenade was picked
-up, and with none for 0.1 s it goes to the holder's eyes. Once drawn, the last
+up, and with none for 0.1 s it goes to the holder's eyes (standing, crouched or
+lying down, `spectator_eye.rs`). Once drawn, the last
 distance stands until the next draw: the engine skips a player outside the
 view, and this view looks away from its holder. The holder is posed but not
 drawn, as a throw swings the hand behind their head.
@@ -1046,8 +1057,9 @@ didn't, the view waits where they picked the grenade up.
 In first person the picture has the watched player's zoom, and a sniper's
 scope with it. While the view is on a grenade every zoom is kept out of the
 client's table and put back after (`hltv_fov::hold_zooms`). Free Look flies on
-from `simorg`, which the view writes so that the right players are drawn, so
-its own spot is kept and put back too.
+from `simorg`, which the view writes so that the right players are drawn, and a
+chase camera leaves `simorg` as it is, so the game's own is kept and put back
+too.
 
 The client picks a frame's zoom, and leaves the watched player out of it,
 before the view is worked out. So a ride shows from the second frame it has a

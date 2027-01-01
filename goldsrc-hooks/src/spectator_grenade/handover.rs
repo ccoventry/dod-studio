@@ -42,23 +42,42 @@ impl Handover {
     }
 }
 
-/// Free Look's own spot, kept while a grenade has the view: the engine flies
-/// that camera on from `simorg`, which the grenade's view writes.
-pub struct Lent(Option<(u64, V)>);
+/// The game's own `simorg`, which a grenade's view writes over, kept while it
+/// has the view. First person writes it anew on every frame. Free Look flies
+/// on from it, and a chase camera leaves it as it is, where the engine then
+/// picks the players to draw from (`spectator_chase_pvs`, when it is off).
+pub struct Lent {
+    /// The game's last own one, and the play of a demo it was in.
+    spot: Option<(u64, V)>,
+    /// What the last frame on a grenade wrote.
+    ours: Option<V>,
+}
 
 impl Lent {
-    pub const NONE: Self = Self(None);
+    pub const NONE: Self = Self {
+        spot: None,
+        ours: None,
+    };
 
-    /// Keeps `spot`, in this play of a demo.
-    pub fn keep(&mut self, play: u64, spot: V) {
-        self.0 = Some((play, spot));
+    /// A frame on a grenade comes with `simorg` and writes `at`.
+    pub fn write(&mut self, play: u64, simorg: V, roaming: bool, at: V) {
+        let game_wrote_it = match self.ours.replace(at) {
+            None => true,
+            // Free Look has flown on from ours.
+            Some(ours) => !roaming && simorg != ours,
+        };
+        if game_wrote_it {
+            self.spot = Some((play, simorg));
+        }
     }
 
-    /// The spot to go back to, once, in the same play.
-    pub fn give_back(&mut self, play: u64) -> Option<V> {
-        self.0
+    /// The spot to go back to on the first frame after, in the same play, when
+    /// that frame's `simorg` still comes from ours.
+    pub fn give_back(&mut self, play: u64, simorg: V, roaming: bool) -> Option<V> {
+        let ours = self.ours.take();
+        self.spot
             .take()
-            .filter(|(of, _)| *of == play)
+            .filter(|(of, _)| *of == play && (roaming || ours == Some(simorg)))
             .map(|(_, spot)| spot)
     }
 }
@@ -66,9 +85,15 @@ impl Lent {
 /// Whether `entity` is left out of the frame: the grenade the view is inside
 /// (`inside`), or, when the view is its player's after all, the in-eye player
 /// let through for it (`hide_again`). Both are known only once the view is
-/// worked out, after `HUD_AddEntity` has answered for the entity.
-pub fn left_out(entity: i32, away: bool, inside: i32, hide_again: i32) -> bool {
-    entity == if away { inside } else { hide_again }
+/// worked out, after `HUD_AddEntity` has answered for the entity. The gun in
+/// first person has its player's number but is no player (`is_player`), and
+/// stays.
+pub fn left_out(entity: i32, is_player: bool, away: bool, inside: i32, hide_again: i32) -> bool {
+    if away {
+        entity == inside
+    } else {
+        is_player && entity == hide_again
+    }
 }
 
 #[cfg(test)]
@@ -107,22 +132,50 @@ mod tests {
 
     #[test]
     fn the_grenade_goes_with_the_view_and_the_watched_player_with_their_own() {
-        assert!(left_out(210, true, 210, -1), "the view is inside it");
-        assert!(!left_out(5, true, 210, 5), "drawn while the view is away");
+        let player = |n, away, hide_again| left_out(n, true, away, 210, hide_again);
+        let thing = |n, away, hide_again| left_out(n, false, away, 210, hide_again);
+        assert!(thing(210, true, -1), "the view is inside it");
+        assert!(!player(5, true, 5), "drawn while the view is away");
         // Let through before the view turned out to be theirs again.
-        assert!(left_out(5, false, 210, 5));
-        assert!(!left_out(210, false, 210, 5), "drawn in an ordinary frame");
-        assert!(!left_out(6, false, -1, -1));
+        assert!(player(5, false, 5));
+        assert!(!thing(5, false, 5), "the gun in their hands");
+        assert!(!thing(210, false, 5), "drawn in an ordinary frame");
+        assert!(!player(6, false, -1));
     }
+
+    const SPOT: V = [1.0, 2.0, 3.0];
+    const THERE: V = [500.0, 0.0, 0.0];
 
     #[test]
     fn free_look_gets_its_spot_back_once_and_in_the_same_play() {
         let mut lent = Lent::NONE;
-        assert_eq!(lent.give_back(1), None);
-        lent.keep(1, [1.0, 2.0, 3.0]);
-        assert_eq!(lent.give_back(1), Some([1.0, 2.0, 3.0]));
-        assert_eq!(lent.give_back(1), None);
-        lent.keep(1, [1.0, 2.0, 3.0]);
-        assert_eq!(lent.give_back(2), None, "another demo");
+        assert_eq!(lent.give_back(1, THERE, true), None);
+        lent.write(1, SPOT, true, THERE);
+        // Keys held meanwhile fly it on from the grenade.
+        lent.write(1, [510.0, 0.0, 0.0], true, THERE);
+        assert_eq!(lent.give_back(1, [505.0, 0.0, 0.0], true), Some(SPOT));
+        assert_eq!(lent.give_back(1, THERE, true), None);
+        lent.write(1, SPOT, true, THERE);
+        assert_eq!(lent.give_back(2, THERE, true), None, "another demo");
+    }
+
+    #[test]
+    fn free_look_chosen_during_a_ride_goes_to_where_the_player_was() {
+        let mut lent = Lent::NONE;
+        lent.write(1, [9.0; 3], false, THERE);
+        lent.write(1, SPOT, false, THERE);
+        lent.write(1, THERE, true, THERE);
+        assert_eq!(lent.give_back(1, THERE, true), Some(SPOT));
+    }
+
+    #[test]
+    fn a_chase_camera_gets_it_back_only_when_nothing_else_wrote_it() {
+        let mut lent = Lent::NONE;
+        lent.write(1, SPOT, false, THERE);
+        lent.write(1, THERE, false, [600.0, 0.0, 0.0]);
+        assert_eq!(lent.give_back(1, [600.0, 0.0, 0.0], false), Some(SPOT));
+        // First person, or `spectator_chase_pvs`, has written its own.
+        lent.write(1, SPOT, false, THERE);
+        assert_eq!(lent.give_back(1, [7.0; 3], false), None);
     }
 }

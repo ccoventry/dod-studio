@@ -38,7 +38,7 @@ const UNSEEN_REACH: f32 = 400.0;
 /// How long a blast that was heard waits for its grenade to leave.
 const BLAST_SECONDS: f64 = 0.25;
 /// A grenade seen in the hand of someone who was without one for this long is
-/// another one: a live one can't be put away. Over 498 demos a holder is seen
+/// another one: a live one can't be put away. Over 494 demos a holder is seen
 /// with something else for 1.35 s at most before 99% of the next throws.
 const EMPTY_HAND_SECONDS: f64 = 1.5;
 /// A grenade that goes this long after its first throw went off, whether the
@@ -123,6 +123,10 @@ pub enum News {
         by: i32,
         age: f64,
     },
+    /// It is still in the air: what was picked up beside it was a gun.
+    NotPickedUp {
+        age: f64,
+    },
     ThrownAgain {
         index: i32,
         by: i32,
@@ -162,9 +166,19 @@ enum Phase {
         others: Vec<(i32, f64)>,
         /// Since when they have been seen without a grenade.
         empty: Option<f64>,
+        /// The grenade as it was in the air.
+        before: Left,
     },
     /// Over: the view stays where the grenade was.
     Ended,
+}
+
+/// A grenade that left the frame: its number, who threw it, and when.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Left {
+    index: i32,
+    owner: i32,
+    at: f64,
 }
 
 /// One grenade's ride.
@@ -176,6 +190,9 @@ pub struct Ride {
     /// The view's last place, and where the newest update had the grenade.
     at: V,
     newest: V,
+    /// How fast the view flies on to `newest` while the grenade is missing,
+    /// in units a second.
+    glide: f32,
     /// The way it looks, a unit vector.
     way: V,
     trail: Vec<(f64, V)>,
@@ -200,6 +217,7 @@ impl Ride {
             lit: 0.0,
             at: [0.0; 3],
             newest: [0.0; 3],
+            glide: 0.0,
             way: [1.0, 0.0, 0.0],
             trail: Vec::new(),
             last_time: 0.0,
@@ -307,7 +325,12 @@ impl Ride {
         match self.phase.clone() {
             Phase::Waiting => self.wait(frame)?,
             Phase::Flying { index, missing } => self.fly(frame, index, missing, elapsed),
-            Phase::Held { by, others, empty } => self.hold(frame, by, others, empty),
+            Phase::Held {
+                by,
+                others,
+                empty,
+                before,
+            } => self.hold(frame, by, others, empty, before),
             Phase::Ended => {}
         }
         self.out.clear();
@@ -400,8 +423,12 @@ impl Ride {
             index: if taken { NO_NUMBER } else { index },
             missing: Some(since),
         };
-        // It left where the newest update had it, ahead of where it was drawn.
-        self.at = self.newest;
+        if missing.is_none() {
+            self.glide = self.speed();
+        }
+        // It is drawn a little behind the newest update: fly the rest of the
+        // way, since a leap there shows when it is only missing for a frame.
+        self.at = towards(self.at, self.newest, self.glide * elapsed as f32);
         let age = frame.time - self.lit;
         // A pickup first: another grenade can go off beside a caught one. But
         // a gun picked up beside the blast makes the same sound.
@@ -416,9 +443,15 @@ impl Ride {
             .or_else(|| (gave_up && !frame.sounds_heard).then(|| self.taken_by(frame))?);
         if let Some(by) = by {
             self.news.push(News::PickedUp { by, age });
-            self.owner = by;
+            let thrower = std::mem::replace(&mut self.owner, by);
             // Any blast heard until now was another grenade's.
             self.blast = None;
+            self.at = self.newest;
+            let before = Left {
+                index,
+                owner: thrower,
+                at: since,
+            };
             self.phase = Phase::Held {
                 by,
                 others: theirs(frame, by)
@@ -426,14 +459,26 @@ impl Ride {
                     .map(|other| (other, frame.time))
                     .collect(),
                 empty: None,
+                before,
             };
         } else if blew {
+            self.at = self.newest;
             self.end(News::WentOff { age, heard: true });
         } else if gave_up && self.fuse_out(since) {
             self.end(News::WentOff { age, heard: false });
         } else if age > LONGEST_FUSE_SECONDS {
             self.end(News::Lost { age });
         }
+    }
+
+    /// How fast it was last drawn flying, and at least fast enough to be where
+    /// the newest update had it within [`GAP_SECONDS`].
+    fn speed(&self) -> f32 {
+        let drawn = match self.trail[..] {
+            [(from, a), .., (to, b)] if to > from => apart(a, b) / (to - from) as f32,
+            _ => 0.0,
+        };
+        drawn.max(apart(self.at, self.newest) / GAP_SECONDS as f32)
     }
 
     /// Whether the fuse was out at `time`. Never true for one that was already
@@ -451,7 +496,7 @@ impl Ride {
             .filter(|(at, _)| at.is_some_and(|at| (at - left).abs() <= SAME_MOMENT_SECONDS))
             .filter_map(|(_, player)| {
                 let far = match person(frame, *player).and_then(|p| p.origin) {
-                    Some(origin) => apart(origin, self.at),
+                    Some(origin) => apart(origin, self.newest),
                     None if frame.recorder == Some(*player) => PICKUP_REACH,
                     None => return None,
                 };
@@ -468,14 +513,38 @@ impl Ride {
             .people
             .iter()
             .filter(|p| p.holds_grenade)
-            .filter_map(|p| Some((apart(p.origin?, self.at), p.index)))
+            .filter_map(|p| Some((apart(p.origin?, self.newest), p.index)))
             .filter(|(far, _)| *far <= PICKUP_REACH)
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, player)| player)
     }
 
-    fn hold(&mut self, frame: &Frame, by: i32, mut others: Vec<(i32, f64)>, empty: Option<f64>) {
+    fn hold(
+        &mut self,
+        frame: &Frame,
+        by: i32,
+        mut others: Vec<(i32, f64)>,
+        empty: Option<f64>,
+        before: Left,
+    ) {
         let age = frame.time - self.lit;
+        // Another player's pickup beside one the demo left out for a moment.
+        // Its number can't be another grenade's this soon.
+        if before.owner != by
+            && frame.time - before.at < NUMBER_RESTS_SECONDS - SAME_MOMENT_SECONDS
+            && let Some(grenade) = frame
+                .grenades
+                .iter()
+                .find(|g| g.index == before.index && g.owner == before.owner)
+        {
+            self.news.push(News::NotPickedUp { age });
+            self.owner = before.owner;
+            self.phase = Phase::Flying {
+                index: before.index,
+                missing: None,
+            };
+            return self.follow(frame.time, grenade, None);
+        }
         for other in theirs(frame, by) {
             if let Some((_, seen)) = others.iter_mut().find(|(index, _)| *index == other)
                 && frame.time - *seen <= NUMBER_RESTS_SECONDS
@@ -527,7 +596,12 @@ impl Ride {
         if another || age > LONGEST_FUSE_SECONDS {
             return self.end(News::EndedUnseen { age });
         }
-        self.phase = Phase::Held { by, others, empty };
+        self.phase = Phase::Held {
+            by,
+            others,
+            empty,
+            before,
+        };
     }
 
     fn end(&mut self, news: News) {
@@ -570,6 +644,15 @@ fn length(v: V) -> f32 {
 
 pub fn apart(a: V, b: V) -> f32 {
     length(minus(a, b))
+}
+
+/// `far` units from `a` on the way to `b`, and no further than `b`.
+fn towards(a: V, b: V, far: f32) -> V {
+    let long = apart(a, b);
+    if long <= far {
+        return b;
+    }
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * far / long)
 }
 
 /// The pitch (down positive) and yaw that look along `way`.

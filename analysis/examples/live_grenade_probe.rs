@@ -915,3 +915,26 @@ fn main() {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The hook's rules on a real demo: CI has no other check of them on one.
+    #[test]
+    fn every_ride_in_the_tracked_demo_ends_at_its_own_blast() {
+        let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../test-fixtures/ci_fixture.dem");
+        let parts = read(&std::fs::read(demo).unwrap()).unwrap();
+        let rides: Vec<_> = parts.iter().flat_map(|part| &part.rides).collect();
+        assert_eq!(rides.len(), 4, "{rides:?}");
+        for (from, news) in rides {
+            assert!(
+                matches!(
+                    news.last(),
+                    Some(ride::News::WentOff { age, heard: true }) if (5.0..=5.2).contains(age)
+                ),
+                "{from:.2}: {news:?}"
+            );
+        }
+    }
+}

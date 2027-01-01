@@ -14,8 +14,22 @@ pub enum Ask {
     Number(i32),
     /// Part of a player's name, or all of it.
     Name(String),
-    /// A bare number past the two choices, which could mean either.
-    BareNumber(String),
+    /// A player's number without its `#`.
+    BareNumber(i32),
+    /// A number that is no choice and no player's.
+    NoSuchNumber(String),
+}
+
+impl Ask {
+    /// Whether the view may go to a grenade: a review, which has the camera,
+    /// comes first.
+    pub fn may_ride(&self, in_a_review: bool) -> bool {
+        !in_a_review
+            && !matches!(
+                self,
+                Self::Off | Self::BareNumber(_) | Self::NoSuchNumber(_)
+            )
+    }
 }
 
 pub fn parse(text: &str) -> Ask {
@@ -26,16 +40,19 @@ pub fn parse(text: &str) -> Ask {
         "2" => return Ask::Anyone,
         _ => {}
     }
-    if let Some(number) = text.strip_prefix('#').and_then(|n| n.parse().ok())
-        && (1..=MAX_PLAYERS).contains(&number)
-    {
-        return Ask::Number(number);
+    let (number, marked) = match text.strip_prefix('#') {
+        Some(number) => (number, true),
+        None => (text, false),
+    };
+    match number.parse() {
+        Ok(n) if (1..=MAX_PLAYERS).contains(&n) && marked => Ask::Number(n),
+        Ok(n) if (1..=MAX_PLAYERS).contains(&n) => Ask::BareNumber(n),
+        // `f32` reads "nan" and "inf" too, which are names.
+        _ if number.parse::<f32>().is_ok() && number.contains(|c: char| c.is_ascii_digit()) => {
+            Ask::NoSuchNumber(text.to_string())
+        }
+        _ => Ask::Name(text.to_string()),
     }
-    // `f32` reads "nan" and "inf" too, which are names.
-    if text.parse::<f32>().is_ok() && text.contains(|c: char| c.is_ascii_digit()) {
-        return Ask::BareNumber(text.to_string());
-    }
-    Ask::Name(text.to_string())
 }
 
 /// The players a name fits.
@@ -91,12 +108,31 @@ mod tests {
         assert_eq!(parse("#2"), Ask::Number(2));
         assert_eq!(parse("#32"), Ask::Number(32));
         assert_eq!(parse("m00cat"), Ask::Name("m00cat".into()));
-        // Nobody has number 33, so it can only be a name.
-        assert_eq!(parse("#33"), Ask::Name("#33".into()));
-        assert_eq!(parse("5"), Ask::BareNumber("5".into()));
-        assert_eq!(parse("1.0"), Ask::BareNumber("1.0".into()));
+        assert_eq!(parse("#1 sniper"), Ask::Name("#1 sniper".into()));
         for name in ["inf", "NaN", "infinity"] {
             assert_eq!(parse(name), Ask::Name(name.into()));
+        }
+    }
+
+    #[test]
+    fn a_number_without_its_mark_is_a_players_only_when_one_can_have_it() {
+        for number in 3..=32 {
+            assert_eq!(parse(&number.to_string()), Ask::BareNumber(number));
+            assert_eq!(parse(&format!("#{number}")), Ask::Number(number));
+        }
+        for text in ["33", "40", "-3", "1.0", "#0", "#33", "#40", "#-3", "#1.0"] {
+            assert_eq!(parse(text), Ask::NoSuchNumber(text.into()));
+        }
+    }
+
+    #[test]
+    fn a_review_keeps_the_camera() {
+        for text in ["1", "2", "#5", "m00cat"] {
+            assert!(parse(text).may_ride(false), "{text}");
+            assert!(!parse(text).may_ride(true), "{text}");
+        }
+        for text in ["0", "5", "40"] {
+            assert!(!parse(text).may_ride(false), "{text}");
         }
     }
 

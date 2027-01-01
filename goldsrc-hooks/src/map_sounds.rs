@@ -858,7 +858,8 @@ fn hands_on(kind: Kind, flags: i32) -> bool {
 }
 
 /// Redirects the calls the first time either setting, the log,
-/// `ds_spec_match_pov` or `ds_spec_grenade_cam` is on, then reads each map's own names as it loads.
+/// `ds_spec_match_pov` or `ds_spec_grenade_cam` is on, then reads each map's
+/// own names as it loads.
 /// Every frame, from `commands::poll`, on the engine thread.
 pub fn poll() {
     if REDIRECTED.load(Ordering::Acquire) == 0 {

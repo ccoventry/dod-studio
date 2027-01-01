@@ -13,5 +13,11 @@ serde = { workspace = true, features = ["derive"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 serde_json = { workspace = true }
 
+# Runs the grenade camera's rules on a real demo; the other examples have no
+# tests.
+[[example]]
+name = "live_grenade_probe"
+test = true
+
 [lints]
 workspace = true

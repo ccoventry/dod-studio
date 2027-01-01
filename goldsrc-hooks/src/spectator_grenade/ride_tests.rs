@@ -622,3 +622,94 @@ fn a_grenade_already_out_is_taken() {
     let halfway = grenade(210, 3, [400.0, 0.0, 200.0]);
     assert_eq!(place(play.frame(&[halfway])), halfway.drawn);
 }
+
+/// Drawn 0.1 s behind the newest update, as the game draws it.
+fn flying(x: f32) -> Grenade {
+    Grenade {
+        newest: [x + 80.0, 0.0, 0.0],
+        ..grenade(210, 3, [x, 0.0, 0.0])
+    }
+}
+
+/// The view's way along x, a frame at a time.
+fn steps(play: &mut Play, frames: &[Option<Grenade>]) -> Vec<f32> {
+    let mut before = play.ride.last().0[0];
+    frames
+        .iter()
+        .map(|g| {
+            let now = place(play.frame(g.as_slice()))[0];
+            let step = now - before;
+            before = now;
+            step
+        })
+        .collect()
+}
+
+#[test]
+fn a_frame_without_it_in_flight_is_no_leap() {
+    let mut play = Play::of(Whose::Player(Some(3)));
+    let mut frames: Vec<Option<Grenade>> = (0..40).map(|i| Some(flying(i as f32 * 8.0))).collect();
+    play.frame(&[flying(-8.0)]);
+    // One frame, then three in a row.
+    for gone in [10, 20, 21, 22] {
+        frames[gone] = None;
+    }
+    for step in steps(&mut play, &frames) {
+        assert!((step - 8.0).abs() < 0.1, "{step}");
+    }
+}
+
+#[test]
+fn left_out_for_longer_it_flies_to_the_newest_place_and_waits() {
+    let mut play = Play::of(Whose::Player(Some(3)));
+    for i in 0..10 {
+        play.frame(&[flying(i as f32 * 8.0)]);
+    }
+    for step in steps(&mut play, &[None; 20]) {
+        assert!((-0.1..8.1).contains(&step), "{step}");
+    }
+    assert_eq!(play.ride.last().0, [152.0, 0.0, 0.0]);
+    // One seen once only has no speed yet.
+    let mut play = Play::of(Whose::Player(Some(3)));
+    play.frame(&[flying(0.0)]);
+    play.pass(GAP_SECONDS + STEP, &[]);
+    assert_eq!(play.ride.last().0, [80.0, 0.0, 0.0]);
+}
+
+/// The demo leaves it out as someone beside it picks a gun up.
+#[test]
+fn a_gun_picked_up_beside_a_gap_does_not_take_the_view_off_it() {
+    let mut play = Play::of(Whose::Player(Some(3)));
+    play.people.push(player(8, [560.0, 0.0, 0.0]));
+    play.pass(1.0, &[grenade(210, 3, [500.0, 0.0, 0.0])]);
+    play.picks_up(8);
+    assert_eq!(play.pass(0.03, &[]), Some(View::InHand(8)));
+    play.pass(1.0, &[grenade(210, 3, [600.0, 0.0, 0.0])]);
+    assert_eq!(play.ride.rides(), Some(210));
+    play.ride.note_blast(210, [630.0, 0.0, 0.0]);
+    play.frame(&[]);
+    let news = play.ride.take_news();
+    assert!(
+        matches!(
+            news[..],
+            [
+                _,
+                News::PickedUp { by: 8, .. },
+                News::NotPickedUp { .. },
+                News::WentOff { heard: true, .. }
+            ]
+        ),
+        "{news:?}"
+    );
+}
+
+/// Picked up by someone else, and its number soon on the thrower's next one.
+#[test]
+fn its_number_on_the_throwers_next_grenade_does_not_end_the_hold() {
+    let mut play = Play::of(Whose::Player(Some(3)));
+    play.pass(1.0, &[grenade(210, 3, [970.0, 0.0, 0.0])]);
+    play.picks_up(7);
+    play.pass(0.5, &[]);
+    let next = [grenade(210, 3, [0.0; 3])];
+    assert_eq!(play.pass(0.5, &next), Some(View::InHand(7)));
+}

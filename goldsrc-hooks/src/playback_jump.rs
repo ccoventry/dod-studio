@@ -9,6 +9,10 @@ const JUMP_SECONDS: f64 = 0.5;
 /// that long is a hitch, a pause or a load.
 const CAPPED_FRAME_SECONDS: f64 = 0.999;
 
+/// The demo's own seconds going back by more than this is a seek: an HLTV
+/// demo's clock steps back a little by itself.
+const STEP_BACK_SECONDS: f64 = 0.05;
+
 /// The playback clocks at one frame.
 #[derive(Clone, Copy, Debug)]
 pub struct PlaybackClock {
@@ -51,6 +55,12 @@ impl PlaybackClock {
     }
 }
 
+/// Whether the demo went back between two frames, for a module that a seek of
+/// less than [`JUMP_SECONDS`] matters to.
+pub fn went_back(before: &PlaybackClock, now: &PlaybackClock) -> bool {
+    !before.of_another_clock(now) && before.seconds() - now.seconds() > STEP_BACK_SECONDS
+}
+
 /// Why the playback jumped between two frames, if it did: another play of a
 /// demo, a frame the hitch cap cut short, or the demo clock moving apart from
 /// the playback clock (a seek, forward or back).
@@ -91,6 +101,25 @@ mod tests {
         assert_eq!((with.seconds(), without.seconds()), (50.0, 5.0));
         assert!(with.of_another_clock(&without));
         assert!(!with.of_another_clock(&with));
+    }
+
+    #[test]
+    fn a_short_step_back_is_one_and_the_clocks_own_jitter_is_not() {
+        let at = |world: f64| PlaybackClock {
+            client: 5.0,
+            world: Some((world, 1.0)),
+            play: 1,
+        };
+        assert!(went_back(&at(50.0), &at(49.55)));
+        assert!(jumped(&at(50.0), &at(49.55)).is_none(), "no jump by itself");
+        assert!(!went_back(&at(50.0), &at(49.99)));
+        assert!(!went_back(&at(50.0), &at(50.0)), "a pause");
+        assert!(!went_back(&PlaybackClock::NONE, &at(50.0)));
+        let another = PlaybackClock {
+            world: None,
+            ..at(0.0)
+        };
+        assert!(!went_back(&at(50.0), &another), "not the same clock");
     }
 
     #[test]

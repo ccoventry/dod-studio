@@ -39,7 +39,7 @@
 //! Only this frame's view, after `client.dll`'s own `V_CalcRefdef`, and
 //! `simorg` with it, so the engine draws the players and models around the
 //! grenade and not those around the camera it left (`spectator_chase_pvs`
-//! has that story); Free Look gets its own spot back afterwards. HLAE reads
+//! has that story); the game gets its own back afterwards. HLAE reads
 //! the view after this, so its camera export holds it, and its own camera
 //! path still wins. Meanwhile nobody's zoom shows (`hltv_fov::hold_zooms`).
 //! [`handover`] says on which frame a ride starts and ends.
@@ -54,20 +54,21 @@
 //!
 //! It works in an HLTV demo, and in a POV demo played with `dem_forcehltv 1`
 //! while the recording player's game was being sent the grenade. When the
-//! demo has no blast for it, the view stays and the console says so. A POV demo
-//! played as recorded, and live play, are left alone.
+//! demo has no blast for it, the view stays. A POV demo played as recorded, and
+//! live play, are left alone. A review has the camera to itself, so the setting
+//! waits until it is over (`review_lock`).
 
 use std::cell::RefCell;
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
-use crate::commands::console_print;
 use crate::engine::{self, ClEntityS, RefParamsPartial, Vec3};
 use crate::hltv_fov;
 use crate::names::console_name;
-use crate::playback_jump::{PlaybackClock, jumped};
+use crate::playback_jump::{PlaybackClock, jumped, went_back};
 use crate::setting::Cvar;
 
+mod console;
 mod hand;
 mod handover;
 mod ride;
@@ -75,6 +76,7 @@ mod ride;
 mod ride_tests;
 mod whose;
 
+use console::Line;
 use hand::Hand;
 use handover::{Handover, Lent, Look, left_out};
 use ride::{Frame, Grenade, News, Person, Ride, V, View, Whose};
@@ -109,9 +111,6 @@ const BLAST_SAMPLE: &[u8] = b"explo";
 const HAND_SECONDS: f64 = 0.1;
 /// How often a name is looked for, and the player found checked.
 const NAME_SECONDS: f64 = 1.0;
-/// The eye above a player's origin: standing, and in the small hull.
-const STANDING_EYE: f32 = 22.0;
-const CROUCHED_EYE: f32 = 18.0;
 
 struct State {
     ride: Ride,
@@ -120,6 +119,10 @@ struct State {
     /// The value as last read, and what it asks for.
     text: Vec<u8>,
     ask: Ask,
+    /// The play of the demo that ran in the last frame.
+    was_playing: Option<u64>,
+    /// What a line about the value is in this frame.
+    about: Line,
     /// The player a name was last found to be, and when.
     named: (f64, Option<i32>),
     /// What was last said of the name.
@@ -150,6 +153,8 @@ impl State {
             clock: PlaybackClock::NONE,
             text: Vec::new(),
             ask: Ask::Off,
+            was_playing: None,
+            about: Line::Notice,
             named: (0.0, None),
             told_fit: None,
             told_play: None,
@@ -255,11 +260,7 @@ fn person(entity: &ClEntityS) -> (Person, V) {
     let dead = base.and_then(|base| crate::player_info::is_dead(base, entity.index));
     let health = base.and_then(|base| crate::player_info::health(base, entity.index));
     let origin = vector(&entity.origin);
-    let eye = if entity.curstate.usehull == 1 {
-        CROUCHED_EYE
-    } else {
-        STANDING_EYE
-    };
+    let eye = crate::spectator_eye::eye_above_origin(entity);
     (
         Person {
             index: entity.index,
@@ -358,14 +359,16 @@ pub fn leaves_any_out() -> bool {
 /// As [`hand::part_drawn`].
 pub unsafe fn leaves_out_part(entity: *const ClEntityS, header: *const u8) -> bool {
     // Safety: the caller's.
-    let Some(index) = (unsafe { entity.as_ref() }).map(|entity| entity.index) else {
+    let Some((index, is_player)) =
+        (unsafe { entity.as_ref() }).map(|entity| (entity.index, entity.player != 0))
+    else {
         return false;
     };
     let (inside, hide_again) = (
         INSIDE.load(Ordering::Relaxed),
         HIDE_AGAIN.load(Ordering::Relaxed),
     );
-    if left_out(index, away(), inside, hide_again) {
+    if left_out(index, is_player, away(), inside, hide_again) {
         return true;
     }
     let Some(studio) = engine::engine_studio().filter(|_| away()) else {
@@ -413,18 +416,18 @@ pub unsafe fn after_calc_refdef(pparams: *mut RefParamsPartial, main_view: bool)
     let play = crate::demo_locate::plays();
     let roaming = crate::spectator_target::is_roaming();
     if let Some((at, [pitch, yaw])) = view {
-        if !was_away && roaming {
-            with_state(|state| state.lent.keep(play, params.simorg));
-        }
+        with_state(|state| state.lent.write(play, params.simorg, roaming, at));
         crate::view_override::place(params, at, [pitch, yaw, 0.0]);
         params.simorg = at;
     } else if was_away
-        && let Some(spot) = with_state(|state| state.lent.give_back(play)).flatten()
-        && roaming
+        && let Some(spot) =
+            with_state(|state| state.lent.give_back(play, params.simorg, roaming)).flatten()
     {
-        // The client has just worked its view out from the blast's place.
-        for (axis, spot) in spot.into_iter().enumerate() {
-            params.vieworg[axis] += spot - params.simorg[axis];
+        if roaming {
+            // The client has just worked its view out from the blast's place.
+            for (axis, spot) in spot.into_iter().enumerate() {
+                params.vieworg[axis] += spot - params.simorg[axis];
+            }
         }
         params.simorg = spot;
     }
@@ -434,8 +437,14 @@ impl State {
     /// This frame's view, when it is on a grenade: where, and the pitch and
     /// yaw it looks.
     fn frame(&mut self) -> Option<Look> {
-        self.read_value();
-        let plays = self.ask != Ask::Off && self.demo_will_do();
+        let play = engine::playing_demo().then(crate::demo_locate::plays);
+        let changed = self.read_value(play.is_some() && play == self.was_playing);
+        self.was_playing = play;
+        let in_a_review = crate::review_lock::locked();
+        if changed && in_a_review && self.ask.may_ride(false) {
+            self.say(console::REVIEW_LINE);
+        }
+        let plays = self.ask.may_ride(in_a_review) && self.demo_will_do();
         if ON.swap(plays, Ordering::Relaxed) != plays || !plays {
             self.restart();
             // Asked early, so the file is read before the first pickup.
@@ -451,11 +460,20 @@ impl State {
             report(&format!("the next grenade again -- {why}"));
             self.restart();
             self.recorder = recorder();
+        } else if went_back(&self.clock, &clock) {
+            report("the next grenade again -- the demo went back a little");
+            self.restart();
         } else if self.clock.of_another_clock(&clock) {
             self.restart();
         }
         self.clock = clock;
         let time = clock.seconds();
+        if self.about == Line::Reply
+            && self.ask == Ask::Watched
+            && crate::spectator_target::watched().is_none()
+        {
+            self.say(console::NOBODY_WATCHED_LINE);
+        }
         let whose = self.whose(time);
         let people: Vec<Person> = self.people.iter().map(|(person, _)| *person).collect();
         let view = self.ride.step(&Frame {
@@ -478,8 +496,14 @@ impl State {
         }
     }
 
-    /// Reads the cvar's text, and starts over when it changed.
-    fn read_value(&mut self) {
+    /// A line about the value, in the console and the log.
+    fn say(&self, line: &str) {
+        say(self.about, line);
+    }
+
+    /// Reads the cvar's text, and starts over when it changed: whether it did.
+    /// `was_playing` when this demo already ran in the last frame.
+    fn read_value(&mut self, was_playing: bool) -> bool {
         let cvar = CVAR.ptr();
         // Safety: a registered cvar lives until the client shuts down, when
         // `ptr` is null; its string is the engine's NUL-terminated copy.
@@ -489,18 +513,22 @@ impl State {
                 _ => b"0",
             }
         };
-        if text == self.text {
-            return;
+        let changed = text != self.text;
+        self.about = Line::about_the_value(changed, was_playing);
+        if !changed {
+            return false;
         }
         self.text = text.to_vec();
         self.ask = whose::parse(&String::from_utf8_lossy(text));
-        if let Ask::BareNumber(number) = &self.ask {
-            say(&bare_number_line(number));
-            self.ask = Ask::Off;
+        match &self.ask {
+            Ask::BareNumber(number) => self.say(&console::bare_number_line(*number)),
+            Ask::NoSuchNumber(text) => self.say(&console::no_such_number_line(text)),
+            _ => {}
         }
         self.restart();
         self.told_play = None;
         self.told_fit = None;
+        true
     }
 
     /// Whether the playing demo is one this works in; says so once when it
@@ -512,7 +540,7 @@ impl State {
         let play = crate::demo_locate::plays();
         if engine::playing_demo() && self.told_play != Some(play) {
             self.told_play = Some(play);
-            say(POV_LINE);
+            self.say(console::POV_LINE);
         }
         false
     }
@@ -533,7 +561,7 @@ impl State {
                 } else {
                     let fit = whose::fit(&players, name);
                     if self.told_fit.as_ref() != Some(&fit) {
-                        say(&fit_line(name, &fit));
+                        self.say(&console::fit_line(name, &fit, called));
                     }
                     let one = match fit {
                         Fit::One(number) => Some(number),
@@ -544,7 +572,7 @@ impl State {
                 }
                 Whose::Player(self.named.1)
             }
-            Ask::Off | Ask::BareNumber(_) => Whose::Player(None),
+            Ask::Off | Ask::BareNumber(_) | Ask::NoSuchNumber(_) => Whose::Player(None),
         }
     }
 
@@ -596,54 +624,13 @@ fn called(number: i32) -> String {
     }
 }
 
-const POV_LINE: &str = "works in HLTV demos. This is a player's own recording: type dem_forcehltv 1 and load it again to use it here";
-
-fn bare_number_line(number: &str) -> String {
-    format!(
-        "for a player's number put # in front, like #{number} (ds_hud_deathmsg players lists them)"
-    )
-}
-
-fn fit_line(wanted: &str, fit: &Fit) -> String {
-    match fit {
-        Fit::One(number) => format!("waiting for {}'s next grenade", called(*number)),
-        Fit::Nobody => format!("nobody called \"{wanted}\" is in this demo yet"),
-        Fit::Several(numbers) => {
-            let names: Vec<String> = numbers.iter().map(|n| called(*n)).collect();
-            format!(
-                "\"{wanted}\" fits {}; type more of the name",
-                names.join(", ")
-            )
-        }
-    }
-}
-
-/// What the console hears of `news`: only of a demo that can't say what
-/// became of the grenade. An HLTV demo can leave one out too
-/// (`docs/goldsrc_projectile_kills.md`).
-fn console_line(news: &News) -> Option<String> {
-    match news {
-        News::Lost { .. } => Some(
-            "the demo has no blast for this grenade, so the view stays where it was last seen".into(),
-        ),
-        News::EndedUnseen { .. } => Some(
-            "the demo doesn't show what became of this grenade after it was picked up, so the view stays here"
-                .into(),
-        ),
-        News::Taken { .. }
-        | News::PickedUp { .. }
-        | News::ThrownAgain { .. }
-        | News::WentOff { .. } => None,
-    }
-}
-
 /// A line in the console, and in the log.
-fn say(line: &str) {
-    console_print(&format!("{NAME}: {line}\n"));
+fn say(kind: Line, line: &str) {
+    kind.print(line);
     report(line);
 }
 
-/// Logs what happened to the grenade, and says what [`console_line`] has.
+/// Logs what happened to the grenade, and says what [`console::news_line`] has.
 /// Its times count from when the view took it: its first throw, unless it was
 /// already out.
 fn tell(news: &News) {
@@ -652,6 +639,9 @@ fn tell(news: &News) {
             report(&format!("on {}'s grenade, entity {index}", called(*owner)))
         }
         News::PickedUp { by, age } => report(&format!("{age:.2} s: picked up by {}", called(*by))),
+        News::NotPickedUp { age } => {
+            report(&format!("{age:.2} s: still in the air, that was a gun"))
+        }
         News::ThrownAgain { index, by, age } => report(&format!(
             "{age:.2} s: thrown again by {}, entity {index}",
             called(*by)
@@ -663,18 +653,19 @@ fn tell(news: &News) {
         News::EndedUnseen { age } => report(&format!("{age:.2} s: never thrown again")),
         News::Lost { age } => report(&format!("{age:.2} s: gone, no blast and no pickup")),
     }
-    if let Some(line) = console_line(news) {
-        say(&line);
+    if let Some(line) = console::news_line(news) {
+        say(Line::Notice, line);
     }
 }
 
 /// One line for `ds_debug_status`, while the setting is on.
 pub fn status_line() -> Option<String> {
     with_state(|state| {
-        if state.ask == Ask::Off {
+        if !state.ask.may_ride(false) {
             return None;
         }
         let now = match (state.ride.rides(), state.ride.holder()) {
+            _ if crate::review_lock::locked() => "waits for the review".to_string(),
             _ if !on() => "no HLTV demo is playing".to_string(),
             (Some(index), _) => format!("on grenade {index}"),
             (None, Some(by)) => format!("on the grenade {} holds", called(by)),
@@ -692,24 +683,6 @@ pub fn status_line() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_lines_say_what_to_do() {
-        assert!(bare_number_line("5").contains("#5"));
-        assert!(fit_line("x", &Fit::Nobody).contains("\"x\""));
-        let several = fit_line("dice", &Fit::Several(vec![3, 5]));
-        assert!(several.contains("player 3, player 5"), "{several}");
-    }
-
-    #[test]
-    fn the_console_hears_of_a_grenade_the_demo_loses_and_of_no_other() {
-        assert!(console_line(&News::Lost { age: 5.9 }).is_some());
-        assert!(console_line(&News::EndedUnseen { age: 5.9 }).is_some());
-        for heard in [true, false] {
-            assert_eq!(console_line(&News::WentOff { age: 5.1, heard }), None);
-        }
-        assert_eq!(console_line(&News::PickedUp { by: 3, age: 0.1 }), None);
-    }
 
     #[test]
     fn a_stale_death_does_not_empty_the_hand() {

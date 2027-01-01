@@ -22,7 +22,7 @@ ds_spec_grenade_cam 0
 
 - **Values:** `1` the player you're watching, `2` anyone, a player's name or part of it, or `#` and a player's number, like `#5`. `0` off
 - **Default:** `0`, off
-- **Works in:** HLTV demos. A POV demo needs `dem_forcehltv 1`
+- **Works in:** HLTV demos. A POV demo needs `dem_forcehltv 1`. `1` needs a player you're watching, in first person or from a chase camera: in Free Look use one of the others
 
 ## Good to know
 
@@ -32,7 +32,8 @@ ds_spec_grenade_cam 0
 - For a key that takes the next grenade, put `wait` in between: `bind g "ds_spec_grenade_cam 0; wait; ds_spec_grenade_cam 1"`.
 - With `mirv_camexport_mode 1`, HLAE saves the grenade's way as a camera file while you capture.
 - `hud_draw 0` hides the HUD, which still belongs to the player you were watching.
-- Demos often leave a grenade out just before it blows up. The view then waits where it was last seen. If the demo never shows the blast, the console says so.
+- Demos often leave a grenade out just before it blows up. The view then waits where it was last seen. If the demo loses the grenade long before its fuse is out and never shows the blast, the console says so.
+- While a review runs, the review has the camera. The command waits until it's over.
 - A POV demo only holds a grenade while the player's own game was sent it.
 - Put quotes around a name with a space: `ds_spec_grenade_cam "big joe"`.
 
