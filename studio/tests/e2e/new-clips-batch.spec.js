@@ -261,7 +261,7 @@ test('when it ends, one line says what came of it, shows the failed ones and cap
   await expect(strip(page)).toContainText('2 of 4 captured');
   await expect(strip(page)).toContainText('2 need another go. Took');
   await expect(page.locator('#batch-status')).toBeHidden();
-  await expect(place(page, SECOND).locator('.clip-problem')).toContainText('Failed: the game recorded no frames');
+  await expect(place(page, SECOND).locator('.clip-problem')).toContainText('Failed: the game captured no frames');
   await expect(place(page, FOURTH).locator('.clip-problem')).toContainText('Video stops early: 3.0 s of 12.0 s');
   await expect(place(page, FIRST)).toContainText('Captured');
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { listen } from '@tauri-apps/api/event';
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
@@ -286,7 +286,7 @@ describe('the start-up offer, shown', () => {
       addEventListener: (_type, fn) => { listeners[id] = fn; },
     });
     const els = {};
-    globalThis.document = { querySelector: (sel) => (els[sel] ||= el(sel)), createElement: () => el('x') };
+    globalThis.document = { querySelector: (sel) => (els[sel] ||= el(sel)), createElement: () => el('x'), addEventListener: () => {} };
     applyRescanOfferSettings({});
     const shownAtSave = [];
     const rr = createRescanRecent({
@@ -311,6 +311,64 @@ describe('the start-up offer, shown', () => {
   });
 });
 
+describe('its keyboard (#2273)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is held while the window is open, where Esc is Not now, and goes back as it closes', async () => {
+    const listeners = {};
+    let pressEsc;
+    const el = (id) => ({
+      id, style: {}, dataset: {}, classList: { toggle() {} }, hidden: false, disabled: false, textContent: '', isConnected: true,
+      replaceChildren() {}, appendChild() {}, append() {}, setAttribute() {},
+      focus() { document.activeElement = this; },
+      click() { if (!this.disabled) listeners[id](); },
+      contains(other) { return other === this; },
+      getClientRects() { return this.style.display === 'none' ? [] : [{}]; },
+      addEventListener: (_type, fn) => { listeners[id] = fn; },
+    });
+    const els = {};
+    const box = el('box');
+    const modal = { ...el('modal'), querySelector: () => box, contains: (other) => other !== opener };
+    const opener = el('opener');
+    els['#rescan-recent-modal'] = modal;
+    vi.stubGlobal('document', {
+      activeElement: opener,
+      body: el('body'),
+      querySelector: (sel) => (els[sel] ||= el(sel)),
+      querySelectorAll: () => [modal],
+      createElement: () => el('x'),
+      addEventListener: (_type, fn) => {
+        pressEsc = () => fn({ key: 'Escape', repeat: false, defaultPrevented: false, stopImmediatePropagation: () => {} });
+      },
+    });
+    vi.stubGlobal('getComputedStyle', () => ({ zIndex: '1000' }));
+    let foundSessions;
+    const looked = new Promise((resolve) => { foundSessions = resolve; });
+    const rr = createRescanRecent({
+      getRecent: () => ['D:/p/a.json'],
+      session: {},
+      getDemos: () => [],
+      scan: vi.fn(),
+      persistAppSettings: async () => {},
+      exists: async (paths) => { await looked; return paths.map(() => true); },
+      read: async () => project(old('D:/d/1.dem')),
+      estimate: async () => ({}),
+      log: () => {},
+    });
+    const done = rr.offer();
+    expect(document.activeElement).toBe(box);
+    // Not while it reads the sessions, with Cancel off.
+    pressEsc();
+    expect(modal.style.display).toBe('flex');
+    foundSessions();
+    await vi.waitFor(() => expect(document.activeElement).toBe(els['#rescan-recent-start-btn']));
+    pressEsc();
+    expect(await done).toBe(null);
+    expect(modal.style.display).toBe('none');
+    expect(document.activeElement).toBe(opener);
+  });
+});
+
 describe('while the run opens sessions (#1663)', () => {
   it('says it is running during each session, and not once it reopens the session that was open before', async () => {
     const listeners = {};
@@ -320,7 +378,7 @@ describe('while the run opens sessions (#1663)', () => {
       addEventListener: (type, fn) => { listeners[id] = fn; },
     });
     const els = {};
-    globalThis.document = { querySelector: (sel) => (els[sel] ||= el(sel)), createElement: () => el('x') };
+    globalThis.document = { querySelector: (sel) => (els[sel] ||= el(sel)), createElement: () => el('x'), addEventListener: () => {} };
     applyRescanOfferSettings({});
     const seen = [];
     let open = 'D:/p/prior.json';
@@ -364,7 +422,7 @@ describe('while the run opens sessions (#2262)', () => {
       addEventListener: (type, fn) => { listeners[id] = fn; },
     });
     const els = {};
-    globalThis.document = { querySelector: (sel) => (els[sel] ||= el(sel)), createElement: () => el('x') };
+    globalThis.document = { querySelector: (sel) => (els[sel] ||= el(sel)), createElement: () => el('x'), addEventListener: () => {} };
     applyRescanOfferSettings({});
     const refused = [];
     let open = 'D:/p/prior.json';
@@ -415,7 +473,7 @@ describe('the bar follows only its own scan (#1737)', () => {
       addEventListener: (type, fn) => { listeners[id] = fn; },
     });
     const els = {};
-    globalThis.document = { querySelector: (sel) => (els[sel] ||= el(sel)), createElement: () => el('x') };
+    globalThis.document = { querySelector: (sel) => (els[sel] ||= el(sel)), createElement: () => el('x'), addEventListener: () => {} };
     applyRescanOfferSettings({});
     const widths = [];
     const rr = createRescanRecent({

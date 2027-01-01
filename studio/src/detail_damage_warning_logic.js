@@ -7,15 +7,20 @@ import { isMultiMapDemo } from './queue_multimap.js';
 import { highlightEndSeconds } from './highlight_time.js';
 import { clockFloor } from './time_format.js';
 
-/** The damaged demos among `parts`, in order: `{ demo, index, clock }`, `index`
- *  the demo's place in `parts`, `clock` the damage point as m:ss on the
- *  playback clock. Pure. */
+/** The damaged demos among `parts`, in order: `{ demo, index, clock, map }`,
+ *  `index` the demo's place in `parts`, `clock` the damage point as m:ss on
+ *  the playback clock, which starts over with each map: `map` is the one it is
+ *  in, `{ name, number }`, for a demo of several, else null. Pure. */
 export function damagedParts(parts) {
   return (parts || [])
     .map((demo, index) => ({ demo, index }))
     .filter(({ demo }) => isDamagedDemo(demo))
-    .map(({ demo, index }) => ({ demo, index, clock: clockFloor(demo.damage.read_up_to_secs) }));
+    .map(({ demo, index }) => ({ demo, index, clock: clockFloor(demo.damage.read_up_to_secs), map: damagedMap(demo) }));
 }
+
+/** A demo is read up to its damage, so that is in the last map found in it. */
+const damagedMap = (demo) => (isMultiMapDemo(demo)
+  ? { name: demo.signon_maps.at(-1), number: demo.signon_maps.length } : null);
 
 /** Whether the warning's after-roll note tells the user to repair first, for
  *  what the Repair buttons offer (queue_repair_hint.js's `onOffer`): a repair

@@ -420,7 +420,7 @@
               </div>
             </div>
 
-            <!-- Tab Content: Output Format — what the recorded video IS.
+            <!-- Tab Content: Output Format — what the captured video IS.
                  Resolution and FPS live together because they are the two
                  halves of that, they are multiplied together in the disk
                  estimator, and both become `mirv_movie_*` init commands.
@@ -2239,8 +2239,8 @@
          session; rescan_recent.js. Before #themed-confirm-modal, so a prompt
          the queue's scan shows mid-run (identical copies) opens over it. -->
     <div id="rescan-recent-modal" class="modal" style="display: none;">
-      <div class="modal-content rescan-recent-content">
-        <h2 data-str="RESCAN_RECENT.TITLE">Rescan recent sessions</h2>
+      <div class="modal-content rescan-recent-content" role="dialog" aria-modal="true" aria-labelledby="rescan-recent-title">
+        <h2 id="rescan-recent-title" data-str="RESCAN_RECENT.TITLE">Rescan recent sessions</h2>
         <p id="rescan-recent-message"></p>
         <ul id="rescan-recent-list" class="rescan-recent-list"></ul>
         <p id="rescan-recent-total" class="rescan-recent-total"></p>
@@ -2451,8 +2451,8 @@
          with the name clip names use for it. Filled by teams_pane.js; the
          names and merges are saved in the project file. -->
     <div id="teams-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 640px; padding: 20px;">
-        <h2 data-str="TEAMS.TITLE">Teams</h2>
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="teams-title" style="max-width: 640px; padding: 20px;">
+        <h2 id="teams-title" data-str="TEAMS.TITLE">Teams</h2>
         <p class="status-text" data-str="TEAMS.INTRO"></p>
         <div id="teams-unread-row" class="teams-unread-row" hidden>
           <span id="teams-unread-note"></span>
@@ -2677,7 +2677,7 @@
          launch or when a required path is missing, and from Help > Setup….
          The step's content is drawn by the module; only the frame is here. -->
     <div id="setup-modal" class="modal" style="display: none;">
-      <div class="modal-content setup-modal-content" role="dialog" aria-labelledby="setup-step-title">
+      <div class="modal-content setup-modal-content" role="dialog" aria-modal="true" aria-labelledby="setup-step-title">
         <div class="setup-header">
           <ol id="setup-steps" class="setup-steps"></ol>
           <h2 id="setup-step-title"></h2>

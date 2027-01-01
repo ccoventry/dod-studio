@@ -223,7 +223,7 @@ describe('createBatchCatchUp', () => {
     const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
     await c.start();
     expect(d[1].streaks[0].status).not.toBe(HIGHLIGHT_STATUS.CAPTURED);
-    expect(io.toast).toHaveBeenCalledWith(expect.stringMatching(/1 of 2 clips.*1 recorded no video: HLAE's FFmpeg never started.*ffmpeg\.ini/), 'error');
+    expect(io.toast).toHaveBeenCalledWith(expect.stringMatching(/1 of 2 clips.*1 captured no video: HLAE's FFmpeg never started.*ffmpeg\.ini/), 'error');
   });
 
   it("says why for an OBS take salvaged after OBS's stop failed, as an error, and leaves its highlight unmarked (#2066)", async () => {
