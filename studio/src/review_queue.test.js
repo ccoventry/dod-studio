@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildReviewQueue, countForReview, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, MIN_FAST_FORWARD_GAP, REVIEW_COVERS, coveredByReview, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS, REVIEW_ORDER, reviewKills } from './review_queue.js';
+import { buildReviewQueue, countForReview, dropRepeats, applyReviewAnswer, applyReviewEdit, heldByGame, fastForwardGap, MIN_FAST_FORWARD_GAP, REVIEW_COVERS, coveredByReview, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS, REVIEW_ORDER, reviewKills } from './review_queue.js';
 import { streakUid } from './take_index.js';
 
 const streak = (overrides = {}) => ({
@@ -211,6 +211,11 @@ describe('Review highlights answers (#623)', () => {
     expect(answered).toEqual(['yes', null]);
   });
 
+  it("a mark shown from another copy is the answer the game is sent, as the Review box counts it", () => {
+    const sent = buildReviewQueue([demo('a.dem', [streak()])], ['a.dem'], REVIEW_COVERS.KEEP, null, { markOf: () => 'Keep' });
+    expect(sent.highlights.map((h) => h.answered)).toEqual(['yes']);
+  });
+
   it('Maybe marks Maybe, never ticks, and leaves an earlier tick alone (#661)', () => {
     const fresh = streak();
     const ticked = streak({ kills: [[5, 1, 'K98'], [6, 2, 'K98'], [7, 3, 'K98']], selected: true });
@@ -233,8 +238,9 @@ describe('Review highlights answers (#623)', () => {
   it("the game's kill range and note form sets both and leaves the mark and tick alone (#1139)", () => {
     const s = streak({ curation: 'Maybe', selected: true, notes: 'old' });
     const d = demo('a.dem', [s]);
+    const held = heldByGame(buildReviewQueue([d], ['a.dem']).highlights);
     const { verdict: _, ...edit } = answerFor(d, s, { note: 'the flick' });
-    expect(applyReviewEdit([d], edit)).toBe(s);
+    expect(applyReviewEdit([d], edit, { held })).toBe(s);
     expect(s).toMatchObject({ curation: 'Maybe', selected: true, start_index: 1, end_index: 2, notes: 'the flick' });
     expect(applyReviewEdit([d], { ...edit, key: 'nope' })).toBeNull();
   });
@@ -242,9 +248,10 @@ describe('Review highlights answers (#623)', () => {
   it('a range narrowed in game refreshes kill count, ticks, duration and timeline (#1396)', () => {
     const s = streak();
     const d = demo('a.dem', [s]);
-    applyReviewEdit([d], { demo: d.path, key: streakUid(d.path, s), from: 2, to: 2, note: '' });
+    const held = heldByGame(buildReviewQueue([d], ['a.dem']).highlights);
+    applyReviewEdit([d], { demo: d.path, key: streakUid(d.path, s), from: 2, to: 2, note: '' }, { held });
     expect(s).toMatchObject({ kill_count: 1, start_tick: 200, end_tick: 200, duration_string: '0:00', timeline_string: 'K98' });
-    applyReviewAnswer([d], answerFor(d, s, { from: 1, to: 3 }));
+    applyReviewAnswer([d], answerFor(d, s, { from: 1, to: 3 }), { held });
     expect(s).toMatchObject({ kill_count: 3, start_tick: 100, end_tick: 300 });
     expect(s.timeline_string).toContain('Colt');
   });
@@ -331,8 +338,77 @@ describe('applyReviewEdit leaves a row without a note without one (#1590)', () =
     applyReviewEdit([d], { ...edit, note: '' });
     expect('notes' in s).toBe(false);
     s.notes = 'typed';
-    applyReviewEdit([d], { ...edit, note: undefined });
+    const held = heldByGame(buildReviewQueue([d], ['a.dem']).highlights);
+    applyReviewEdit([d], { ...edit, note: undefined }, { held });
     expect(s.notes).toBe('');
+  });
+});
+
+describe('what an answer leaves as Studio has it: the game answers from its own copy', () => {
+  /** A review of one highlight with `work` on it, and what the game sends for it: `typed` is what was changed in the game. */
+  function reviewOf(work) {
+    const s = streak(work);
+    const d = demo('a.dem', [s]);
+    const { highlights } = buildReviewQueue([d], ['a.dem']);
+    const held = heldByGame(highlights);
+    const [{ key, from, to, note }] = highlights;
+    // native/src/review_queue.rs's field, then the game's clean_note.
+    const sent = { demo: 'a.dem', key, from, to, note: [...note.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim()].slice(0, 500).join('') };
+    return {
+      s,
+      answer: (typed) => applyReviewAnswer([d], { ...Object.assign(sent, typed), verdict: 'yes' }, { held }),
+      save: (typed) => applyReviewEdit([d], Object.assign(sent, typed), { held }),
+    };
+  }
+
+  it('a note typed in Studio since', () => {
+    const { s, answer } = reviewOf({});
+    s.notes = 'use the slow one';
+    answer();
+    expect(s).toMatchObject({ curation: 'Keep', notes: 'use the slow one' });
+  });
+
+  it('a Kill Range changed in Studio since', () => {
+    const { s, answer } = reviewOf({});
+    Object.assign(s, { start_index: 1, end_index: 1 });
+    answer();
+    expect([s.start_index, s.end_index]).toEqual([1, 1]);
+  });
+
+  it('the line breaks and the end of a long note', () => {
+    const notes = `intro\nslow-mo on kill 3\n${'x'.repeat(600)}`;
+    const { s, answer } = reviewOf({ notes });
+    answer();
+    expect(s.notes).toBe(notes);
+  });
+
+  it('but not what was changed in the game, which comes later', () => {
+    const { s, save, answer } = reviewOf({ notes: 'old', start_index: 0, end_index: 1 });
+    save({ note: 'new', from: 2, to: 3 });
+    expect(s).toMatchObject({ notes: 'new', start_index: 1, end_index: 2 });
+    save({ note: '', from: 1 });
+    expect(s).toMatchObject({ notes: '', start_index: 0, end_index: 2 });
+    // And a change here after that stays again.
+    s.notes = 'once more';
+    answer();
+    expect(s.notes).toBe('once more');
+  });
+
+  it('both notes, when it was changed on both sides', () => {
+    const { s, answer } = reviewOf({ notes: 'old' });
+    s.notes = 'from Studio';
+    answer({ note: 'from the game' });
+    expect(s.notes).toBe('from Studio / from the game');
+  });
+
+  it('of a highlight answered while Studio was closed: an empty note and every kill say nothing', () => {
+    const s = streak({ notes: 'mine', start_index: 1, end_index: 1 });
+    const d = demo('a.dem', [s]);
+    const late = { demo: 'a.dem', key: streakUid('a.dem', s), verdict: 'yes', from: 1, to: 3, note: '' };
+    applyReviewAnswer([d], late);
+    expect(s).toMatchObject({ curation: 'Keep', notes: 'mine', start_index: 1, end_index: 1 });
+    applyReviewAnswer([d], { ...late, from: 2, note: 'the flick' });
+    expect(s).toMatchObject({ notes: 'mine / the flick', start_index: 1, end_index: 2 });
   });
 });
 

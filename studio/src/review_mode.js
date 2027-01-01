@@ -12,7 +12,7 @@ import { listen } from '@tauri-apps/api/event';
 import { startHighlightReview, stopHighlightReview, logFrontendEvent, checkRunningGame } from './ipc_bridge.js';
 import { ensureSteamReady } from './steam_guard.js';
 import { reviewHookDllRefusal } from './hook_dll_check.js';
-import { buildReviewQueue, countForReview, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS, REVIEW_COVERS } from './review_queue.js';
+import { buildReviewQueue, countForReview, heldByGame, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS, REVIEW_COVERS, REVIEW_ORDER } from './review_queue.js';
 import { likelyTicks } from './review_settings.js';
 import { tickedKinds } from './likely_keeps.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
@@ -89,6 +89,12 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
   const btn = document.querySelector('#review-highlights-btn');
   if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false, isReviewOf: () => false, refusePreview: () => false, countNow: () => 0, fillPlayers: () => {}, setAnswersLook: () => {} };
   let answers = 0;
+  // Answers, kill ranges and notes for highlights no longer in the queue, by key.
+  const nowhere = new Set();
+  // What the game holds of its review's highlights (heldByGame), and of the one on its way,
+  // which counts once the game says it started: answers an earlier review left can come first.
+  let held = new Map();
+  let heldNext = held;
   // The highlights this review's answers landed on.
   const answered = new Set();
   // The new look's way with them, or null (setAnswersLook).
@@ -149,34 +155,43 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
 
   listen('review_event', (event) => {
     const e = event.payload || {};
-    if (e.kind === 'answer') {
+    if (e.kind === 'started') {
+      held = heldNext;
+    } else if (e.kind === 'answer') {
       // Read per answer, so the box can be changed mid-review.
       const tickYes = !!answersLook || document.querySelector('#review-tick-yes-cb')?.checked === true;
-      const streak = applyReviewAnswer(getDemos(), e, { tickYes });
+      const streak = applyReviewAnswer(getDemos(), e, { tickYes, held });
       if (streak) {
         answers += 1;
+        nowhere.delete(e.key);
         answered.add(streak);
         onChanged();
       } else {
         // The user gave this answer and it went nowhere: say so in the log
-        // (#2252).
+        // (#2252), and how many did once the review ends.
+        nowhere.add(e.key);
         logFrontendEvent(STRINGS.REVIEW.answerNotInQueueLog(e));
       }
     } else if (e.kind === 'edit') {
       // The game's kill range and note form (#1139): the row's Kill Range
       // and Notes, its mark untouched; onChanged saves it to the review
       // library too.
-      if (applyReviewEdit(getDemos(), e)) onChanged();
-      else logFrontendEvent(STRINGS.REVIEW.editNotInQueueLog(e));
+      if (applyReviewEdit(getDemos(), e, { held })) {
+        onChanged();
+      } else {
+        nowhere.add(e.key);
+        logFrontendEvent(STRINGS.REVIEW.editNotInQueueLog(e));
+      }
     } else if (e.kind === 'ended' && running) {
       running = false;
       // Counted now: an answer can be changed until the review ends.
       const marked = (mark) => [...answered].filter((streak) => streak.curation === mark).length;
+      const lost = STRINGS.REVIEW.answersNowhere(nowhere.size);
       const { more = '', action } = answersLook?.ended({ keeps: marked(CURATION.KEEP), maybes: marked(CURATION.MAYBE) }) ?? {};
       if (e.reason === LOAD_TIMEOUT_REASON) {
-        showToast(`${STRINGS.REVIEW.loadTimeoutToast(fileNameOf(e.demo || ''), answers)}${more}`, 'warning', 15000, { action });
+        showToast(`${STRINGS.REVIEW.loadTimeoutToast(fileNameOf(e.demo || ''), answers)}${lost}${more}`, 'warning', 15000, { action });
       } else {
-        showToast(`${STRINGS.REVIEW.endedToast(e.reason, answers)}${more}`, 'info', 8000, { action });
+        showToast(`${STRINGS.REVIEW.endedToast(e.reason, answers)}${lost}${more}`, lost ? 'warning' : 'info', lost ? 15000 : 8000, { action });
       }
     } else if (e.kind === 'refused') {
       // Launch Preview or a seek sent during a review (#880): the game
@@ -220,7 +235,9 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
   async function sendReview(paths, { covers, tickedAny = false, startFrom = null, fromGame = false } = {}) {
     fillHltvSelect();
     const { picked, hltvPlayers, markOf, likely } = takesNow();
-    const order = document.querySelector('#review-order-select')?.value;
+    // From here goes on in time from where the demo is (#1142): one player at a
+    // time, the first highlight after it could be far past other players'.
+    const order = startFrom === null ? document.querySelector('#review-order-select')?.value : REVIEW_ORDER.TIME;
     // The repeats of a highlight another copy holds are left out (#1584).
     const build = (demos, demoPaths) => dropRepeats(
       buildReviewQueue(demos, demoPaths, covers, hltvPlayers, { order, markOf, likely }),
@@ -306,6 +323,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       // and a protocol-47 one a converted copy (#1549), made first: the
       // queue's status line shows the steps, and the button keeps its label (#1962).
       const stopCopyStatus = await watchReviewCopies();
+      heldNext = heldByGame(highlights);
       let started;
       try {
         started = await startHighlightReview(highlights, gap, startFrom);
@@ -315,6 +333,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       running = true;
       reviewedPaths = highlights.map((h) => h.demo);
       answers = 0;
+      nowhere.clear();
       answered.clear();
       if (repeats > 0) logFrontendEvent(STRINGS.SAME_HIGHLIGHT.reviewLeftOutLog(repeats));
       showToast(STRINGS.REVIEW.startedToast(started.count, started.launched, skipped), 'success', 8000, {

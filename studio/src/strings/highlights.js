@@ -258,6 +258,10 @@ export const HIGHLIGHTS_STRINGS = {
       if (reason === 'closed') return `The game closed: ${answered}.`;
       return `Review ended (${reason}): ${answered}.`;
     },
+    // Said after either toast of a review's end, for answers given after another project
+    // was opened or the demo left the queue.
+    answersNowhere: (highlights) => (highlights === 0 ? ''
+      : ` ${counted(highlights, 'highlight', 'highlights')} you answered ${plural(highlights, 'is', 'are')} no longer in the project, so ${plural(highlights, 'that answer', 'those answers')} could not be saved.`),
     // #1994: the game stopped a demo's load after three minutes and ended the
     // review; #1993 is why a cloud drive is the usual cause.
     loadTimeoutToast: (name, answers) =>

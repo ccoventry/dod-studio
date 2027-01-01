@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use native::patch::launch_settings::{RunningGameCheck, check_running_game};
 use native::patch::settled_demo::CheckedDemos;
-use native::review_queue::{ReviewHighlight, format_queue, parse_event};
+use native::review_queue::{ReviewEnds, ReviewHighlight, format_queue, parse_event};
 use native::sys::game_remote::{self, Sent};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -165,6 +165,7 @@ fn listen(app: &AppHandle, pid: u32) {
     let mut said_reading = false;
     // Another process serving the name (#1959) is logged once, not per retry.
     let mut said_refused = false;
+    let mut ends = ReviewEnds::default();
     loop {
         if !native::sys::process::game_pids().contains(&pid) {
             native::log_markdown(&crate::messages::review::game_closed(pid));
@@ -202,6 +203,11 @@ fn listen(app: &AppHandle, pid: u32) {
                 // A copy's answer goes to its original's row (#1549, #207).
                 let event = crate::review_copies::answered(event);
                 log_load_timeout(&event);
+                // An earlier review ended while nothing read its lines: its
+                // answers were passed on, and this review's are still to come.
+                if ends.is_earlier_reviews(&event) {
+                    continue;
+                }
                 let ended = matches!(event, native::review_queue::ReviewEvent::Ended { .. });
                 if ended {
                     crate::review_copies::ended();

@@ -173,6 +173,35 @@ pub fn format_queue(
 /// did not load in three minutes (#1994; `goldsrc-hooks/src/review.rs`).
 pub const LOAD_TIMEOUT_REASON: &str = "load_timeout";
 
+/// Tells the end of the review a listener was started for from an earlier
+/// one's. The game keeps what it couldn't send: a review that ended while
+/// Studio was closed leaves its `REVIEW_END` on the pipe, and the listener of
+/// the next review in that game reads it first. Each review says
+/// `REVIEW_START` before its first answer.
+#[derive(Debug, Default)]
+pub struct ReviewEnds {
+    started: bool,
+}
+
+impl ReviewEnds {
+    /// Whether `event`, the next one from the game, ends an earlier review. One
+    /// that couldn't start is over without a `REVIEW_START`.
+    pub fn is_earlier_reviews(&mut self, event: &ReviewEvent) -> bool {
+        match event {
+            ReviewEvent::Started { .. } => self.started = true,
+            ReviewEvent::Ended { reason, .. } => {
+                return !self.started && !reason.starts_with(FAILED_REASON);
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
+/// What the `REVIEW_END` reason of a review that couldn't start opens with
+/// (`goldsrc-hooks/src/review.rs`'s `start`).
+const FAILED_REASON: &str = "failed";
+
 /// One line the game sent about the review.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -532,6 +561,31 @@ mod tests {
         };
         assert_eq!(note, "");
         assert_eq!(parse_event("[dod-studio] REVIEW_EDIT\ta\tb\tx\t1"), None);
+    }
+
+    /// Studio closed during a review that then ended in the game: the next
+    /// review's listener reads that end before its own review's lines, and
+    /// stopped at it, so this review's answers went unread.
+    #[test]
+    fn an_end_before_the_reviews_own_start_is_an_earlier_reviews() {
+        let mut ends = ReviewEnds::default();
+        let earlier: Vec<bool> = [
+            "REVIEW\ta.dem\ta#1\tyes\t1\t2",
+            "REVIEW_END\tdone",
+            "REVIEW_START\t2",
+            "REVIEW\tb.dem\tb#1\tyes\t1\t2",
+            "REVIEW_END\tdone",
+        ]
+        .iter()
+        .map(|line| ends.is_earlier_reviews(&parse_event(&format!("{TAG} {line}")).unwrap()))
+        .collect();
+        assert_eq!(earlier, [false, true, false, false, false]);
+    }
+
+    #[test]
+    fn a_review_that_could_not_start_ends_without_a_start() {
+        let failed = parse_event("[dod-studio] REVIEW_END\tfailed: could not read q.tsv").unwrap();
+        assert!(!ReviewEnds::default().is_earlier_reviews(&failed));
     }
 
     /// The game's `review_lock::refused_label` line, and the JSON the
