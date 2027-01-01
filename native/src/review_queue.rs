@@ -184,6 +184,11 @@ pub struct ReviewEnds {
 }
 
 impl ReviewEnds {
+    /// `started`: this review's `REVIEW_START` went to another reader.
+    pub fn new(started: bool) -> Self {
+        Self { started }
+    }
+
     /// Whether `event`, the next one from the game, ends an earlier review. One
     /// that couldn't start is over without a `REVIEW_START`.
     pub fn is_earlier_reviews(&mut self, event: &ReviewEvent) -> bool {
@@ -586,6 +591,12 @@ mod tests {
     fn a_review_that_could_not_start_ends_without_a_start() {
         let failed = parse_event("[dod-studio] REVIEW_END\tfailed: could not read q.tsv").unwrap();
         assert!(!ReviewEnds::default().is_earlier_reviews(&failed));
+    }
+
+    #[test]
+    fn a_review_whose_start_another_reader_took_ends_at_its_end() {
+        let done = parse_event("[dod-studio] REVIEW_END\tdone").unwrap();
+        assert!(!ReviewEnds::new(true).is_earlier_reviews(&done));
     }
 
     /// The game's `review_lock::refused_label` line, and the JSON the

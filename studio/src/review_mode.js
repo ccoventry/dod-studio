@@ -89,12 +89,13 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
   const btn = document.querySelector('#review-highlights-btn');
   if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false, isReviewOf: () => false, refusePreview: () => false, countNow: () => 0, fillPlayers: () => {}, setAnswersLook: () => {} };
   let answers = 0;
-  // Answers, kill ranges and notes for highlights no longer in the queue, by key.
+  // The highlights answered that are no longer in the queue, by key, until a review's end says so.
   const nowhere = new Set();
-  // What the game holds of its review's highlights (heldByGame), and of the one on its way,
-  // which counts once the game says it started: answers an earlier review left can come first.
+  // What the game holds of its review's highlights (heldByGame), and of the last two sent, which
+  // count once the game says that one of their size started: answers an earlier review left can
+  // come first, and a second review can be asked for while the first is on its way.
   let held = new Map();
-  let heldNext = held;
+  let sentReviews = [];
   // The highlights this review's answers landed on.
   const answered = new Set();
   // The new look's way with them, or null (setAnswersLook).
@@ -156,7 +157,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
   listen('review_event', (event) => {
     const e = event.payload || {};
     if (e.kind === 'started') {
-      held = heldNext;
+      held = sentReviews.find((sent) => sent.count === e.count)?.holds ?? new Map();
     } else if (e.kind === 'answer') {
       // Read per answer, so the box can be changed mid-review.
       const tickYes = !!answersLook || document.querySelector('#review-tick-yes-cb')?.checked === true;
@@ -179,7 +180,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       if (applyReviewEdit(getDemos(), e, { held })) {
         onChanged();
       } else {
-        nowhere.add(e.key);
+        // Not counted: the answer that follows carries the same range and note.
         logFrontendEvent(STRINGS.REVIEW.editNotInQueueLog(e));
       }
     } else if (e.kind === 'ended' && running) {
@@ -187,6 +188,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       // Counted now: an answer can be changed until the review ends.
       const marked = (mark) => [...answered].filter((streak) => streak.curation === mark).length;
       const lost = STRINGS.REVIEW.answersNowhere(nowhere.size);
+      nowhere.clear();
       const { more = '', action } = answersLook?.ended({ keeps: marked(CURATION.KEEP), maybes: marked(CURATION.MAYBE) }) ?? {};
       if (e.reason === LOAD_TIMEOUT_REASON) {
         showToast(`${STRINGS.REVIEW.loadTimeoutToast(fileNameOf(e.demo || ''), answers)}${lost}${more}`, 'warning', 15000, { action });
@@ -323,7 +325,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       // and a protocol-47 one a converted copy (#1549), made first: the
       // queue's status line shows the steps, and the button keeps its label (#1962).
       const stopCopyStatus = await watchReviewCopies();
-      heldNext = heldByGame(highlights);
+      sentReviews = [{ count: highlights.length, holds: heldByGame(highlights) }, ...sentReviews].slice(0, 2);
       let started;
       try {
         started = await startHighlightReview(highlights, gap, startFrom);
@@ -333,7 +335,6 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       running = true;
       reviewedPaths = highlights.map((h) => h.demo);
       answers = 0;
-      nowhere.clear();
       answered.clear();
       if (repeats > 0) logFrontendEvent(STRINGS.SAME_HIGHLIGHT.reviewLeftOutLog(repeats));
       showToast(STRINGS.REVIEW.startedToast(started.count, started.launched, skipped), 'success', 8000, {

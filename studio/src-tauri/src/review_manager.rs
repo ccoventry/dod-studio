@@ -130,7 +130,10 @@ fn wait_and_send(
 }
 
 /// Starts reading `pid`'s answers, unless a thread already is.
-fn ensure_listener(app: AppHandle, pid: u32) {
+///
+/// `start_missed`: another reader may have taken its `REVIEW_START`, so it
+/// counts as read, and the page is told of it here.
+fn ensure_listener(app: AppHandle, pid: u32, count: usize, start_missed: bool) {
     {
         let mut listening = lock_or_recover(&LISTENING);
         if *listening == Some(pid) {
@@ -138,8 +141,11 @@ fn ensure_listener(app: AppHandle, pid: u32) {
         }
         *listening = Some(pid);
     }
+    if start_missed {
+        let _ = app.emit(EVENT, native::review_queue::ReviewEvent::Started { count });
+    }
     std::thread::spawn(move || {
-        listen(&app, pid);
+        listen(&app, pid, ReviewEnds::new(start_missed));
         let mut listening = lock_or_recover(&LISTENING);
         if *listening == Some(pid) {
             *listening = None;
@@ -158,14 +164,13 @@ pub fn review_running_in(pid: u32) -> bool {
 /// it, so an answer given during a reconnect still arrives. It takes one
 /// reader at a time, so the listener lets go once the review has ended: a
 /// capture batch run in the same game (#725) reads its markers from it next.
-fn listen(app: &AppHandle, pid: u32) {
+fn listen(app: &AppHandle, pid: u32, mut ends: ReviewEnds) {
     let name = game_remote::events_pipe_name(pid);
     // The pipe reopens after every reader disconnect: one line says the
     // listener found the game, not one per reconnect.
     let mut said_reading = false;
     // Another process serving the name (#1959) is logged once, not per retry.
     let mut said_refused = false;
-    let mut ends = ReviewEnds::default();
     loop {
         if !native::sys::process::game_pids().contains(&pid) {
             native::log_markdown(&crate::messages::review::game_closed(pid));
@@ -298,7 +303,7 @@ pub async fn start_highlight_review(
     .await?;
     let line = review_lines(&queue, settings.players.use_in_game);
     let originals = std::sync::Arc::new(originals);
-    let sent = {
+    let (sent, start_missed) = {
         let line = line.clone();
         let originals = std::sync::Arc::clone(&originals);
         crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
@@ -306,8 +311,14 @@ pub async fn start_highlight_review(
             // (#666). The frontend asks about any other before calling this,
             // so a mismatch here means it changed in between.
             match check_running_game(&launch.launch_settings()) {
-                RunningGameCheck::None => Ok(None),
-                RunningGameCheck::Match { pid } => send_to_game(pid, &line, &originals),
+                RunningGameCheck::None => Ok((None, false)),
+                RunningGameCheck::Match { pid } => {
+                    // The review reads the game's events pipe, which takes one
+                    // reader: Watch in Game's follow lets go of it first
+                    // (#2113), or it would take this review's start.
+                    let let_go = crate::watch_in_game::let_go_and_wait();
+                    Ok((send_to_game(pid, &line, &originals)?, !let_go))
+                }
                 RunningGameCheck::Mismatch { .. } => {
                     Err(crate::messages::REVIEW_GAME_LAUNCH_SETTINGS_DIFFER.to_string())
                 }
@@ -343,13 +354,12 @@ pub async fn start_highlight_review(
         }
     };
     crate::review_copies::sent(copies);
-    // The review reads the game's events pipe, which takes one reader: Watch
-    // in Game's follow lets go of it (#2113).
+    // A watch that came in meanwhile lets go of the events pipe too.
     crate::watch_in_game::let_go_of_the_game();
     native::log_markdown(&crate::messages::review::highlights_sent(
         count, pid, launched,
     ));
-    ensure_listener(app, pid);
+    ensure_listener(app, pid, count, start_missed);
     Ok(ReviewStarted {
         pid,
         launched,

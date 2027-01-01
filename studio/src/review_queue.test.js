@@ -401,14 +401,39 @@ describe('what an answer leaves as Studio has it: the game answers from its own 
     expect(s.notes).toBe('from Studio / from the game');
   });
 
+  it('a note joined once takes the newest from the game in place of its own part', () => {
+    const { s, save } = reviewOf({ notes: 'old' });
+    s.notes = 'from Studio';
+    for (const [note, now] of [['g1', 'from Studio / g1'], ['g2', 'from Studio / g2'], ['', 'from Studio'], ['g3', 'from Studio / g3']]) {
+      save({ note });
+      expect(s.notes).toBe(now);
+    }
+  });
+
+  it('the end of a note longer than the game keeps, when it is changed there', () => {
+    const { s, save } = reviewOf({ notes: `${'x'.repeat(600)} the end` });
+    save({ note: 'short' });
+    expect(s.notes).toBe(`${'x'.repeat(600)} the end / short`);
+  });
+
+  it('the line breaks of a note the game sends back with nothing known of it', () => {
+    const s = streak({ notes: 'two\nlines' });
+    const d = demo('a.dem', [s]);
+    applyReviewAnswer([d], { demo: 'a.dem', key: streakUid('a.dem', s), verdict: 'yes', from: 1, to: 3, note: 'two lines' });
+    expect(s.notes).toBe('two\nlines');
+  });
+
   it('of a highlight answered while Studio was closed: an empty note and every kill say nothing', () => {
     const s = streak({ notes: 'mine', start_index: 1, end_index: 1 });
     const d = demo('a.dem', [s]);
     const late = { demo: 'a.dem', key: streakUid('a.dem', s), verdict: 'yes', from: 1, to: 3, note: '' };
+    const held = new Map();
     applyReviewAnswer([d], late);
     expect(s).toMatchObject({ curation: 'Keep', notes: 'mine', start_index: 1, end_index: 1 });
-    applyReviewAnswer([d], { ...late, from: 2, note: 'the flick' });
+    applyReviewAnswer([d], { ...late, from: 2, note: 'the flick' }, { held });
     expect(s).toMatchObject({ notes: 'mine / the flick', start_index: 1, end_index: 2 });
+    applyReviewAnswer([d], { ...late, from: 2, note: 'the last flick' }, { held });
+    expect(s.notes).toBe('mine / the last flick');
   });
 });
 

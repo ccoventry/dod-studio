@@ -1068,7 +1068,7 @@ fn take_inputs(h: &mut Highlight) {
     let from = typed_kill(&from, count).unwrap_or(h.from);
     let to = typed_kill(&to, count).unwrap_or(h.to);
     (h.from, h.to) = (from.min(to), from.max(to));
-    h.note = clean_note(&note);
+    h.note = note.map_or(std::mem::take(&mut h.note), |n| clean_note(&n));
 }
 
 /// Puts `verdict` on the current highlight, keeping the count left to

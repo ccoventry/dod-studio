@@ -163,6 +163,26 @@ describe('review_event for a highlight no longer in the queue (#2252)', () => {
       expect(streak).toMatchObject({ curation: 'Keep', notes: 'typed here', start_index: 1, end_index: 1 });
     });
 
+    it('a note cleared and a Kill Range widened in the game are written', async () => {
+      const streak = { ...streakAt(0), notes: 'old', start_index: 1, end_index: 1 };
+      const { onEvent } = await reviewing([streak]);
+      onEvent({ payload: { kind: 'started', count: 1 } });
+      onEvent(answer(streak));
+      expect(streak).toMatchObject({ notes: '', start_index: 0, end_index: 2 });
+    });
+
+    it('a review started while another was on its way is told from it', async () => {
+      const streaks = [{ ...streakAt(0), notes: 'old' }, streakAt(100)];
+      const { onEvent } = await reviewing(streaks);
+      startHighlightReview.mockResolvedValue({ count: 1, launched: false });
+      streaks[1].curation = 'Keep';
+      await onEvent.startReview(['a.dem'], { covers: 'keep' });
+      expect(startHighlightReview.mock.calls.at(-1)[0]).toHaveLength(1);
+      onEvent({ payload: { kind: 'started', count: 2 } });
+      onEvent(answer(streaks[0], { note: 'new' }));
+      expect(streaks[0].notes).toBe('new');
+    });
+
     it("an earlier review's answer, which comes before this one's start, leaves a newer note", async () => {
       const streak = { ...streakAt(0), notes: 'typed after Studio came back' };
       const { onEvent } = await reviewing([streak]);
@@ -185,6 +205,31 @@ describe('review_event for a highlight no longer in the queue (#2252)', () => {
       };
       expect(await played({ startFrom: 1000 })).toEqual([100, 1010, 1500]);
       expect(await played({})).toEqual([100, 1500, 1010]);
+    });
+
+    it('its end counts a lost answer once, an earlier review\'s too, and no lost note alone', async () => {
+      const streak = streakAt(0);
+      const demos = [{ path: 'a.dem', is_pov: true, streaks: [streak] }];
+      const onEvent = wire({ demos });
+      closeGameWithOtherSettings.mockResolvedValue(true);
+      // Read before the send resolves: answers the game kept while Studio was closed.
+      startHighlightReview.mockImplementation(async () => {
+        onEvent(answer(streak, { key: 'gone' }));
+        onEvent({ payload: { ...answer(streak, { key: 'gone too' }).payload, kind: 'edit' } });
+        return { count: 1, launched: false };
+      });
+      await onEvent.startReview(['a.dem'], { covers: 'all' });
+      for (const said of ['1 highlight you answered', null]) {
+        showToast.mockClear();
+        onEvent({ payload: { kind: 'ended', reason: 'done' } });
+        if (said) expect(showToast.mock.calls[0][0]).toContain(said);
+        else expect(showToast).not.toHaveBeenCalled();
+      }
+      startHighlightReview.mockResolvedValue({ count: 1, launched: false });
+      await onEvent.startReview(['a.dem'], { covers: 'all' });
+      showToast.mockClear();
+      onEvent({ payload: { kind: 'ended', reason: 'done' } });
+      expect(showToast.mock.calls[0][0]).not.toContain('no longer in the project');
     });
 
     it('its end says how many highlights answered are no longer in the project', async () => {

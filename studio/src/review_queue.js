@@ -18,7 +18,7 @@
 
 import { fitsLikely } from './likely_keeps.js';
 import { listedStreaks } from './queue_filters.js';
-import { mergedNotes } from './same_highlight_answer.js';
+import { mergedNotes, NOTE_SEPARATOR } from './same_highlight_answer.js';
 import { streakUid, setCuration, CURATION } from './take_index.js';
 import { updateStreakVisuals } from './streak_visuals.js';
 
@@ -299,11 +299,14 @@ export function heldByGame(highlights) {
 /** The note for a row that has `ours` when the game sends `theirs`; `held` is
  *  the one the game had before, undefined when that isn't known. A note the
  *  game didn't change leaves the row's alone, line breaks included; with a
- *  change on both sides neither is lost. */
+ *  change on both sides, or more here than the game keeps, neither is lost. */
 function noteAfter(ours, theirs, held) {
   const mine = asGameNote(ours);
   if (theirs === (held ?? mine)) return ours;
-  return mine === held ? theirs : mergedNotes(ours, theirs);
+  if (mine === held && [...ours || ''].length <= GAME_NOTE_MAX) return theirs;
+  // Joined to the row's before: the newer one takes the place of its own part.
+  const part = `${NOTE_SEPARATOR}${held}`;
+  return mergedNotes(held && ours?.endsWith(part) ? ours.slice(0, -part.length) : ours, theirs);
 }
 
 /**
