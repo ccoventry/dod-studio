@@ -306,7 +306,7 @@ export function createBatchCatchUp({
       if (ticks?.unticked > 0) logLine(STRINGS.BATCH_UNTICK.fileLogLine(fileNameOf(path) || path, ticks.unticked, ticks.shortLeft));
       const note = ` ${STRINGS.BATCH_CATCH_UP.projectUpdated(fileNameOf(path) || path)}`;
       if (!raised) return { result, note };
-      if (raised.otherVersion) return { result, note: `${note} ${STRINGS.PROJECT_FILE.otherVersionNote(raised.backup)}` };
+      if (raised.otherVersion) return { result, note: `${note} ${STRINGS.PROJECT_FILE.otherVersionNote(raised.backup)}`, otherVersion: true };
       const summary = await updateSummary(data.demos, data.takeIndex);
       return { result, note: `${note} ${STRINGS.PROJECT_FILE.updatedToast(summary, raised.backup)}` };
     } catch (err) {
@@ -328,18 +328,20 @@ export function createBatchCatchUp({
     while (isLoading()) await io.wait(LOADING_POLL_MS);
   }
 
-  /** Toasts what came of `batch`, with `note` after it. */
-  async function tell(batch, result, note = '', kind = toastKind(batch, result)) {
+  /** Toasts what came of `batch`, with `note` after it. `toRead`: the note
+   *  names a file, so it stays up long enough to read. */
+  async function tell(batch, result, note = '', kind = toastKind(batch, result), toRead = false) {
     // Once the marks are made: this reads the take folders, which can be slow.
     const left = await io.toRender?.(batch);
     const text = `${caughtUpText(batch, result, left)}${note}`;
-    if (left?.clips > 0 || stoppedEarly(batch) > 0) io.toast(text, kind, TO_DO_TOAST_MS);
+    if (toRead || left?.clips > 0 || stoppedEarly(batch) > 0) io.toast(text, kind, TO_DO_TOAST_MS);
     else io.toast(text, kind);
   }
 
   /** Toasts what applyToProjectFile() did. Resolves what applyBatch() does. */
-  async function reportFile(batch, { result, note, failed }) {
-    await tell(batch, result, note, failed ? 'error' : undefined);
+  async function reportFile(batch, { result, note, failed, otherVersion = false }) {
+    const warns = otherVersion && toastKind(batch, result) !== 'error';
+    await tell(batch, result, note, failed ? 'error' : warns ? 'warning' : undefined, otherVersion);
     return failed ? null : result;
   }
 

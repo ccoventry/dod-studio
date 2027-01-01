@@ -180,7 +180,8 @@ describe("a batch caught up on while its project is being opened", () => {
     await t.catchUp.applyBatches([batch]);
     const [kept] = Object.keys(disk.files).filter((path) => path.includes('before-save'));
     expect(disk.files[kept]).toBe(theirs);
-    const [[text]] = t.toast.mock.calls;
+    const [[text, kind, ms]] = t.toast.mock.calls;
+    expect([kind, ms]).toEqual(['warning', 12000]);
     expect(text).toContain(`kept as ${kept}`);
     expect(text).not.toContain('Updated:');
   });
