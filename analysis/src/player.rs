@@ -267,11 +267,16 @@ pub fn use_player_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
         // The slot's occupant may be about to change: what was walked so far
         // is theirs.
         crate::travel::settle(state, svc_update_user_info.index);
-        let fields = svc_update_user_info
-            .user_info
-            .to_str()
-            .map(|s| s.trim_matches(['\0', '\\']).split("\\").collect::<Vec<_>>())
-            .unwrap_or_default()
+        // A name from an old game's code page, or one the game cut at 31 bytes
+        // inside a letter, is not UTF-8: its odd bytes are replaced. Dropping
+        // the whole line would read as the player leaving.
+        let info = &svc_update_user_info.user_info.0;
+        let end = info.iter().position(|&b| b == 0).unwrap_or(info.len());
+        let text = String::from_utf8_lossy(&info[..end]);
+        let fields = text
+            .trim_matches('\\')
+            .split("\\")
+            .collect::<Vec<_>>()
             .as_chunks::<2>()
             .0
             .iter()
@@ -404,5 +409,41 @@ mod tests {
                 "76561197960269086"
             ]
         );
+    }
+
+    fn user_info(state: &mut AnalyzerState, slot: u8, id: u32, user_info: &[u8]) {
+        let message = EngineMessage::SvcUpdateUserInfo(dem::types::SvcUpdateUserInfo {
+            index: slot,
+            id,
+            user_info: dem::types::ByteString([user_info, b"\0"].concat()),
+            cd_key_hash: dem::types::ByteString(vec![0; 16]),
+        });
+        use_player_updates(state, &AnalyzerEvent::EngineMessage(&message));
+    }
+
+    /// A name typed in an old game's code page, or one the game cut at its
+    /// 31 bytes inside a letter, is no UTF-8. The player is still in the game.
+    #[test]
+    fn a_player_whose_name_is_not_utf8_is_still_connected_under_their_own_id() {
+        let mut state = AnalyzerState::default();
+        let renamed = b"\\name\\Andr\xe9\\*sid\\76561197960269086\\team\\axis";
+        user_info(
+            &mut state,
+            3,
+            40,
+            b"\\name\\Andre\\*sid\\76561197960269086\\team\\axis",
+        );
+        user_info(&mut state, 3, 40, renamed);
+        user_info(&mut state, 3, 40, renamed);
+        let [player] = state.players.as_slice() else {
+            panic!("{:?}", state.players);
+        };
+        assert_eq!(player.id.0, "76561197960269086");
+        assert_eq!(player.name, "Andr\u{fffd}");
+        assert_eq!(player.team, Some(Team::Axis));
+        assert!(matches!(
+            player.connection,
+            Connection::Connected { client_id: 3 }
+        ));
     }
 }

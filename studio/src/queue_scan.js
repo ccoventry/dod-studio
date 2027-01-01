@@ -13,11 +13,11 @@ import { refreshMapWarnings } from './map_warnings.js';
 import { refreshTeamsPane } from './teams_pane.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { scanIsCurrent } from './scan_version.js';
-import { fillFileTails, keepWhatItHeld, noteWhatTheyHold, queuedDemo } from './demo_identity.js';
+import { fillFileTails, keepWhatItHeld, noteWhatTheyHold, queuedDemos } from './demo_identity.js';
 import { applyRescanWork, matchRescanHighlights, rescanReport } from './rescan_carry.js';
 import { keepSetAside } from './set_aside.js';
 import { updateStreakVisuals } from './detail_pane.js';
-import { splitIdenticalCopies, splitKeptOriginals } from './demo_copies.js';
+import { splitIdenticalCopies, splitKeptOriginals, withoutRemoved, rowsByPath, keepRowsPath } from './demo_copies.js';
 import { fileNameOf, namesApart, samePath } from './path_display.js';
 import { SCAN_HOLDS_PROJECT_LINE } from './project_log.js';
 import { parseClock, timeLeftText, scanEndLogLine, scanFailedLogLine } from './scan_progress.js';
@@ -305,11 +305,11 @@ export function createQueueScan({
       // past the analyzer cache when their file is another one now. One with
       // no key goes too, so its file is never taken for a new one's copy.
       const beside = () => getDemos().filter((d) => !(besides && samePath(d.path, besides.path)));
-      const known = beside().map((d) => queuedDemo(d, !scanIsCurrent(d)));
+      const known = queuedDemos(beside(), scanIsCurrent);
       const outcome = await scanDirectory(mine.id, pathsToScan, known, readScanWorkers(), { includeSubfolders: includeSubfolders(), gamePath: gamePath() });
-      const {
-        demos: scanned, unchanged, copies: unparsedCopies = [], cancelled = false,
-      } = outcome;
+      const { unchanged, copies: unparsedCopies = [], cancelled = false } = outcome;
+      // A swap's scan (`besides`) asked for its pieces itself, whatever their rows did.
+      const scanned = besides ? outcome.demos : withoutRemoved(outcome.demos, known, getDemos());
       const addedNothingCancelled = cancelled && scanned.length === 0;
       const endsFilled = fillFileTails(getDemos(), outcome.file_tails, known);
       if (endsFilled > 0) {
@@ -340,24 +340,25 @@ export function createQueueScan({
       });
       copies.forEach((c) => { c.queued = getDemos().some((d) => samePath(d.path, c.sameAs.path)); });
 
-      // Merge: replace any existing demo with the same path, append new ones.
+      // Merge: replace any existing demo with the same path (Windows paths: any case, either slash), append new ones.
       // (Prior behavior replaced the whole master list with the result of
       // re-scanning everything in `scanPaths`, which is what caused a single
       // "Add Demo Files" click to report hundreds of demos.)
-      const indexByPath = new Map(getDemos().map((d, i) => [d.path, i]));
+      const rows = rowsByPath(getDemos());
       const rescans = [];
       newlyScanned.forEach((demo) => {
         // Added back, or changed on disk: what a repair of it came to may
         // not hold for the file now (its repair deleted, a fresh copy over
         // it), so Highlight Details offers Repair again (#1974).
         forgetRepairTry(demo.path);
-        const existingIdx = indexByPath.get(demo.path);
+        const existingIdx = rows.of(demo.path);
         if (existingIdx !== undefined) {
           // A re-scan produces brand new streak objects, so replacing
           // outright would wipe every status, mark, note and Kill Range
           // edit on this demo: carry that work across (rescan_carry.js), and
           // keep with the demo what this scan doesn't have.
           const previous = getDemos()[existingIdx];
+          keepRowsPath(demo, previous.path);
           const result = matchRescanHighlights(previous, demo);
           keepWhatItHeld(demo, previous);
           renameUidsInTakeIndex(getTakeIndex(), applyRescanWork(previous, result));
@@ -368,7 +369,7 @@ export function createQueueScan({
           rescans.push({ previous, result });
           getDemos()[existingIdx] = demo;
         } else {
-          indexByPath.set(demo.path, getDemos().length);
+          rows.add(demo.path, getDemos().length);
           getDemos().push(demo);
           addedDemos.push(demo);
         }

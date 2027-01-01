@@ -70,6 +70,23 @@ fn the_recorders_steam_id_is_kept_when_the_demo_has_one() {
     assert_eq!(analysis::steam_id_of("PLAYER_3"), None);
 }
 
+/// `teams` counts a recorder who ended as a spectator on the side they played,
+/// and the name's own side has to be one of those.
+#[test]
+fn a_recorder_who_ends_as_a_spectator_keeps_their_side() {
+    let path = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../test-fixtures/ci_fixture.dem"
+    ));
+    let mut analysis = Analysis::try_from_bytes(&std::fs::read(path).unwrap()).unwrap();
+    let before = facts_from(path, &analysis).side;
+    assert!(before.is_some());
+    for player in &mut analysis.state.players {
+        player.team = Some(Team::Spectators);
+    }
+    assert_eq!(facts_from(path, &analysis).side, before);
+}
+
 #[test]
 fn allies_read_british_on_a_british_map() {
     assert_eq!(side_name(&Team::Allies, false), Some("Allies"));

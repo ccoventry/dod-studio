@@ -30,9 +30,12 @@ mod segment_runs;
 mod segmented;
 mod stops_short;
 pub mod thread_share;
+mod unplugged;
 /// What marks a render's unfinished file name (#1439): a folder walk for
 /// finished clips skips names with it.
 pub use partial_output::PARTIAL_MARK;
+use partial_output::remove_partial_output;
+pub use unplugged::connected_export_folders;
 
 #[derive(Clone, Debug)]
 pub enum RenderUpdate {
@@ -464,7 +467,10 @@ pub async fn run_render_job(
         return;
     };
     if let Err(e) = std::fs::create_dir_all(&output_folder) {
-        job.refuse(crate::messages::render::output_folder_not_made(e));
+        job.refuse(crate::messages::render::output_folder_not_made(
+            output_folder.display(),
+            e,
+        ));
         return;
     }
     let naming = OutputNaming::new(&job);
@@ -525,12 +531,19 @@ fn available_threads() -> Option<usize> {
 /// on the drive for a moment, so it asks for room for both, on the drive its
 /// stopped segments are on first. With room for the clip only, it renders
 /// in one piece as before, and this take's segments are removed. `None`,
-/// with the job refused, when no drive has room even for that.
+/// with the job ended, when no drive has room even for that or it was cancelled.
 async fn reserve_room(
     job: &RenderJob,
     reservations: &Arc<Mutex<HashMap<PathBuf, u64>>>,
 ) -> Option<(PathBuf, ReservationGuard, Option<segmented::Prepared>)> {
-    let mut prepared = segmented::prepare(job, job.fps_used);
+    let export_dirs = match unplugged::folders_for(job, connected_export_folders).await {
+        Ok(dirs) => dirs,
+        Err(given_up) => {
+            job.give_up(given_up);
+            return None;
+        }
+    };
+    let mut prepared = segmented::prepare(job, job.fps_used, &export_dirs);
     let one_piece_bytes = reservation_at_rate(
         &job.clip,
         job.config.target_codec,
@@ -539,7 +552,7 @@ async fn reserve_room(
     );
     let mut asks = prepared
         .as_ref()
-        .map(|s| s.room_asks(&job.config.export_directories, one_piece_bytes))
+        .map(|s| s.room_asks(&export_dirs, one_piece_bytes))
         .unwrap_or_default();
     // FFmpeg joins in the segment folder, and Windows refuses a working
     // folder past its path limit (#1451 review): with no export folder short
@@ -553,7 +566,7 @@ async fn reserve_room(
         prepared = None;
     }
     asks.push(RoomAsk {
-        dirs: job.config.export_directories.clone(),
+        dirs: export_dirs,
         amount: one_piece_bytes,
     });
     let (output_folder, guard, picked) = match reserve_export_dir(job, reservations, &asks) {
@@ -884,11 +897,14 @@ fn reserve_export_dir(
         ));
     }
     let (Some(fitted), Some((dir, already_reserved, live_free))) = (fitted, reserved.picked) else {
+        // The last ask is for every folder that is connected.
+        let connected = asks.last().map_or(0, |ask| ask.dirs.len());
         let note = held_back
             .map(|_| crate::messages::windows_drive::kept_free_note(keep_free))
             .unwrap_or_default();
         return Err(crate::messages::render::no_export_folder_with_room(
-            config.export_directories.len(),
+            connected,
+            config.export_directories.len() - connected,
             reservation_estimate + EXPORT_SAFETY_MARGIN_BYTES,
             note,
         ));
@@ -1102,7 +1118,7 @@ async fn copy_cancellable(src: &Path, dst: &Path, cancel: &AtomicBool) -> std::i
     loop {
         if cancel.load(Ordering::Relaxed) || is_exiting() {
             drop(writer);
-            let _ = tokio::fs::remove_file(dst).await;
+            remove_partial_output(dst).await;
             return Ok(true);
         }
         let n = reader.read(&mut buf).await?;
@@ -1113,13 +1129,6 @@ async fn copy_cancellable(src: &Path, dst: &Path, cancel: &AtomicBool) -> std::i
     }
     writer.flush().await?;
     Ok(false)
-}
-
-/// Removes what a stopped or failed render wrote of its partial file. The
-/// name is the job's own reservation (`partial_output`), so whatever is there
-/// is this job's, or a leftover of a render that never finished.
-async fn remove_partial_output(partial: &Path) {
-    let _ = tokio::fs::remove_file(partial).await;
 }
 
 /// Set once Studio is on its way out (#1439): renders stopped then report

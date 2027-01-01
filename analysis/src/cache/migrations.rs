@@ -117,6 +117,10 @@ pub const MIGRATIONS: &[Migration] = &[
         to: 27,
         upgrade: v26_to_v27,
     },
+    // No step to 28 (#2273): a player dropped for a name that isn't UTF-8, the
+    // warm-up kills of a match whose start was missed, a last round and a
+    // suicide's weapon all come from the demo's messages, which no entry keeps.
+    // So the step above is a record too.
 ];
 
 const NO_HEADER_CHECKSUM: &str = "an HLTV demo's map build is in its server info";
@@ -670,7 +674,8 @@ mod tests {
     /// zoom around a kill, nor the bullet holes a wallshot is told from.
     /// Nor v25 (#2364): no entry keeps when a player left alive. Nor v26
     /// (#621): nor where the view pointed before a shot. v27 (#2273) has a
-    /// step from v26, so every entry older than that is a miss.
+    /// step from v26, but v28 has none: a v27 entry doesn't say which players,
+    /// kills and rounds were misread. So every older entry is a miss.
     #[test]
     fn the_test_default_is_the_real_table_plus_the_steps_that_reach_the_current_schema() {
         let table = test_default();
@@ -685,13 +690,13 @@ mod tests {
     }
 
     #[test]
-    fn only_a_v26_entry_upgrades_to_27() {
+    fn no_entry_upgrades_to_28() {
         let current = super::super::SCHEMA_VERSION;
-        assert_eq!(current, 27);
+        assert_eq!(current, 28);
         for version in 0..current {
-            let upgrades = chain(MIGRATIONS, version, current).is_some();
-            assert_eq!(upgrades, version == 26, "v{version}");
+            assert!(chain(MIGRATIONS, version, current).is_none(), "v{version}");
         }
+        assert!(chain(MIGRATIONS, 26, 27).is_some());
     }
 
     #[test]

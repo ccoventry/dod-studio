@@ -233,8 +233,10 @@
 //!   map's own models (sandbags, banisters) again: the game's
 //!   `CClientEnvModel::Think`, which that session never calls, is called once
 //!   the models are loaded, with `ds_map_fix_forcehltv_models` (on by
-//!   default, a fault fix, #2042);
-//!   `GOLDSRC_HOOKS_ENV_MODELS=0` turns it off for the session.
+//!   default, a fault fix, #2042). It also ends the copies of them that a
+//!   demo starting over leaves, which slowed the game down (#2481), whatever
+//!   the cvar says; `GOLDSRC_HOOKS_ENV_MODELS=0` turns both off for the
+//!   session.
 //! - `sprite_blend`: `gl_spriteblend 0` at the session's first sprite load no
 //!   longer darkens sprites until the game restarts (issue #467). Two bytes in
 //!   `GL_Upload32`, both builds, with `ds_view_fix_dark_sprites` (on by
@@ -680,7 +682,7 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
         env_flag("GOLDSRC_HOOKS_ENGINE_BUTTONS", true),
         Ordering::Relaxed,
     );
-    // `ds_map_fix_forcehltv_models` decides; see the comment above.
+    // Both of its jobs; `ds_map_fix_forcehltv_models` decides on the first.
     env_models::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_ENV_MODELS", true),
         Ordering::Relaxed,

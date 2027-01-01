@@ -92,6 +92,16 @@ impl StandIn {
         std::fs::write(self.folder.join("go"), b"").unwrap();
     }
 
+    /// Whether the program a shim starts is running: Windows opens a running
+    /// program's file to nobody who would write to it.
+    #[cfg(windows)]
+    pub(crate) fn real_one_runs(&self) -> bool {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(self.folder.join("real.exe"))
+            .is_err()
+    }
+
     fn count(&self, kind: &str) -> usize {
         (0..)
             .take_while(|n| self.folder.join(format!("{kind}.{n}")).exists())
@@ -233,8 +243,10 @@ mod script {
             Does::IsBusy => until_go(&[]),
             Does::IsAShim => {
                 let pings = SHIM_WAIT_SECS + 1;
+                // For a render it holds the video open all the while, as FFmpeg does.
+                let video = if kind == "write" { "3>\"%out%\" " } else { "" };
                 let mut out = vec![format!(
-                    "\"{folder}\\real.exe\" /d /c ping -n {pings} 127.0.0.1 >nul"
+                    "\"{folder}\\real.exe\" /d /c ping -n {pings} 127.0.0.1 {video}>nul"
                 )];
                 out.extend(steps(Does::Works, kind, label, folder));
                 out

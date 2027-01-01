@@ -47,9 +47,9 @@ pub(crate) struct Leaving {
 }
 
 impl Leaving {
-    /// Off the list without counting as left: its rows never left. Leaves the
-    /// key empty, which tells `drop` there is nothing more to do.
-    fn undo(mut self) {
+    /// Off the list without counting as left: its rows never left, or are back.
+    /// Leaves the key empty, which tells `drop` there is nothing more to do.
+    pub(crate) fn stays(mut self) {
         let key = std::mem::take(&mut self.key);
         remove_one(&mut lock_or_recover(&RECORD).now, &key);
     }
@@ -97,7 +97,7 @@ pub(crate) fn leave_then<'a, T>(
     match remove_rows() {
         Ok(value) => Ok((marks, value)),
         Err(e) => {
-            marks.into_iter().for_each(Leaving::undo);
+            marks.into_iter().for_each(Leaving::stays);
             Err(e)
         }
     }

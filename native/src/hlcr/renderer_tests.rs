@@ -97,6 +97,34 @@ fn an_unreadable_export_folder_still_takes_a_reservation() {
     assert!(fits.picked.is_some());
 }
 
+/// #2273: a render, and the room made for it, goes to the folder that is
+/// there, though the one before it is on a drive letter nothing is at.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_unplugged_export_drive_is_passed_over() {
+    let root = scratch("unplugged_export");
+    let gone = (b'D'..=b'Z')
+        .map(|letter| PathBuf::from(format!(r"{}:\", letter as char)))
+        .find(|drive| !drive.exists())
+        .expect("a free drive letter");
+    let mut job = job_for(
+        take_clip(&root.join("take0000")),
+        &root,
+        RenderCodec::ProRes,
+    );
+    // A size that is known, so no room is asked for one that isn't.
+    (job.clip.width, job.clip.height) = (1, 1);
+    job.config
+        .export_directories
+        .insert(0, gone.join("Exports"));
+    let (dir, _guard, _) = reserve_room(&job, &Arc::default()).await.unwrap();
+    assert_eq!(dir, root.to_path_buf());
+    assert_eq!(
+        connected_export_folders(&job.config.export_directories),
+        [root.to_path_buf()]
+    );
+}
+
 /// #1430: the Windows drive (here C:) keeps its larger margin, so a job
 /// that fits there by the usual margin goes on to D: instead.
 #[cfg(windows)]
@@ -1154,6 +1182,43 @@ async fn remove_partial_output_removes_the_jobs_partial_file() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Makes `file` and holds it open so that it can't be deleted.
+#[cfg(windows)]
+pub(super) fn held_open(file: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut alone = std::fs::OpenOptions::new();
+    alone.write(true).create_new(true).share_mode(0);
+    alone.open(file).unwrap()
+}
+
+/// #2273: a file another program has open for a moment goes once it is let go.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_partial_file_in_use_for_a_moment_still_goes() {
+    let root = scratch("partial_in_use");
+    let partial = root.join("soon.partial.mp4");
+    let open = held_open(&partial);
+    tokio::join!(remove_partial_output(&partial), async {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        drop(open);
+    });
+    assert!(!partial.exists());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_partial_file_that_cannot_be_removed_is_logged() {
+    let root = scratch("partial_stays");
+    let partial = root.join("stays.partial.mp4");
+    let open = held_open(&partial);
+    remove_partial_output(&partial).await;
+    drop(open);
+    assert!(partial.exists());
+    let log = std::fs::read_to_string(crate::activity_log_path()).unwrap();
+    let line = crate::messages::render::partial_not_removed(partial.display(), "");
+    assert!(log.contains(line.trim_end()), "{line}");
+}
+
 // ── Whole-job behaviour, pinned before #1177 split `run_render_job` ──────
 
 /// A take folder `<root>/demo/take0000` with an `all` stream folder, and
@@ -1342,6 +1407,23 @@ async fn a_job_too_big_for_every_export_folder_is_refused_with_the_space_it_need
             needed as f64 / (1024.0 * 1024.0 * 1024.0)
         ),
     );
+}
+
+/// The only export folder can't be made: the refusal says which one it is.
+#[tokio::test]
+async fn an_export_folder_that_cannot_be_made_is_named() {
+    let root = scratch("export_not_made");
+    let (take_folder, _) = take_dirs(&root);
+    std::fs::write(take_folder.join("all/video.mp4"), b"whole video").unwrap();
+    let mut clip = take_clip(&take_folder);
+    clip.video_file = Some("video.mp4".to_string());
+    std::fs::write(root.join("a_file"), b"").unwrap();
+    let exports = root.join("a_file").join("exports");
+    let updates = run(clip, source_copy_config(&exports), false).await;
+    let (finished, reason) = last_finished(&updates).unwrap();
+    let reason = reason.unwrap();
+    let named = format!("Failed to create output folder {}: ", exports.display());
+    assert!(!finished && reason.starts_with(&named), "{reason}");
 }
 
 /// Custom with no arguments is refused after the export folder is
@@ -2197,6 +2279,31 @@ async fn cancel_ends_the_wait_for_a_slow_look_for_the_ffmpeg() {
     let waited = started.elapsed();
     CANCEL_SEEN.store(true, Ordering::SeqCst);
     assert!(there.is_err());
+    assert!(waited < std::time::Duration::from_secs(3), "{waited:?}");
+}
+
+/// The same for an export folder on a share that doesn't answer.
+#[tokio::test]
+async fn cancel_ends_the_wait_for_a_slow_look_at_the_export_folders() {
+    static CANCEL_SEEN: AtomicBool = AtomicBool::new(false);
+    let look = |dirs: &[PathBuf]| {
+        for _ in 0..500 {
+            if CANCEL_SEEN.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        dirs.to_vec()
+    };
+    let root = scratch("cancelled_folder_look");
+    let job = job_for(take_clip(&root), &root.join("export"), RenderCodec::ProRes);
+    let started = std::time::Instant::now();
+    let (folders, ()) = tokio::join!(unplugged::folders_for(&job, look), async {
+        job.cancel.store(true, Ordering::Relaxed);
+    });
+    let waited = started.elapsed();
+    CANCEL_SEEN.store(true, Ordering::SeqCst);
+    assert!(folders.is_err());
     assert!(waited < std::time::Duration::from_secs(3), "{waited:?}");
 }
 

@@ -12,6 +12,7 @@
 
 import { worldToOverview, engagementByWeapon, engagementOverall, unitsToMetres } from './kill_map.js';
 import { killDistanceLookup, playerDistanceSummaries } from './kill_distance.js';
+import { createOverviewLookup } from './overview_lookup.js';
 import { travelSummary } from './player_travel.js';
 // Its own area's text, not the whole catalog: the web analyzer downloads this.
 import { ANALYZER_STRINGS as STRINGS } from './strings/analyzer.js';
@@ -834,17 +835,11 @@ function initTimelineTooltip(canvas, tooltip, getPoints) {
 
 // ── Kill Map (#448) ───────────────────────────────────────────────────────────
 
-// One overview lookup per demo, shared by every visit to the tab: it reads and
-// base64-encodes an image, so it is not redone on each render.
-let overviewLookup = { key: null, promise: null };
+const overviews = createOverviewLookup((...args) => host.loadMapOverview(...args));
 
 function overviewForReport(r) {
-  const key = `${r.file_path}|${r.demo_info.map_name}`;
-  if (overviewLookup.key !== key) {
-    const gamePath = document.querySelector('#hl-path-input')?.value?.trim() || '';
-    overviewLookup = { key, promise: host.loadMapOverview(gamePath, r.file_path, r.demo_info.map_name) };
-  }
-  return overviewLookup.promise;
+  const gamePath = document.querySelector('#hl-path-input')?.value?.trim() || '';
+  return overviews.of(gamePath, r.file_path, r.demo_info.map_name);
 }
 
 function renderKillMapTab(container) {

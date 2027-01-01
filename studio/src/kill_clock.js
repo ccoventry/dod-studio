@@ -8,8 +8,8 @@
  *  recordings can look alike closer than this (0.0056 s in a project of 444
  *  demos, 176 of them HLTV), which is why one is never enough to call two
  *  demos one recording (same_highlight.js's MIN_SHARED_KILLS and
- *  isShortCutOf). For work set aside with a demo one is: the other file was
- *  at its path or is a copy of it (set_aside.js). studio/scripts/copy_survey.mjs
+ *  isShortCutOf). For work on a demo's row, or set aside with it, one is: the
+ *  other file was at its path or is a copy of it (set_aside.js). studio/scripts/copy_survey.mjs
  *  measures both. */
 export const KILL_TIME_TOLERANCE_SECONDS = 0.02;
 

@@ -73,7 +73,7 @@ export function resultToast(result, formatSize) {
     return { message: STRINGS.RENDER.takesDeleted(deleted.length, formatSize(totalBytes(deleted))), level: 'success' };
   }
   return {
-    message: STRINGS.RENDER.takesDeleteFailed(deleted.length, failed.length, failed[0].error),
+    message: STRINGS.RENDER.takesDeleteFailed(deleted.length, failed.length, failed[0].error, failed.filter((f) => !f.listed).length),
     level: 'error',
   };
 }

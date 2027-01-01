@@ -113,6 +113,11 @@ fn write_wav_header(path: &Path, seconds: f64) {
     std::fs::write(path, wav).unwrap();
 }
 
+/// [`super::prepare`] with every export folder connected.
+fn prepare(job: &RenderJob, fps_used: u32) -> Option<Prepared> {
+    super::prepare(job, fps_used, &job.config.export_directories)
+}
+
 /// What a render of `job` would decide before reserving room.
 fn prepared(job: &RenderJob) -> Prepared {
     prepare(job, FPS).expect("a segmented take")
@@ -367,6 +372,23 @@ fn removing_a_folder_counts_its_finished_segments_and_drops_an_empty_root() {
     std::fs::write(dir.join(TAKE_FILE), b"D:/t").unwrap();
     assert_eq!(remove_segment_dir(&dir), 2);
     assert!(!root.join(SEGMENTS_DIR).exists());
+}
+
+/// A virus scan or a thumbnail reader has a segment open for a moment (#2273).
+#[cfg(windows)]
+#[test]
+fn a_folder_with_a_segment_in_use_for_a_moment_still_goes() {
+    let root = Scratch::new("segmented_in_use");
+    let dir = root.join(SEGMENTS_DIR).join("take_settings");
+    std::fs::create_dir_all(&dir).unwrap();
+    let open = crate::hlcr::renderer::tests::held_open(&dir.join(segment_name(0)));
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        drop(open);
+    });
+    remove_segment_dir(&dir);
+    assert!(!root.join(SEGMENTS_DIR).exists());
+    reader.join().unwrap();
 }
 
 #[test]
