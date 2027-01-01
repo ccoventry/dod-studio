@@ -3691,3 +3691,16 @@ fn a_scan_with_no_batch_leaves_the_recovery_file_free() {
     scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
     drop(another_studio_has(&path));
 }
+
+/// Start makes room on the export folders the renders will go to, not on an
+/// unplugged one. It needs an `AppHandle`, so the source is checked.
+#[test]
+fn a_start_makes_room_on_connected_export_folders_only() {
+    let source = include_str!("render_manager.rs");
+    let (_, making_room) = source.split_once("state.makes_room_for_start(").unwrap();
+    let (making_room, _) = making_room.split_once("make_room_at_batch_start(").unwrap();
+    assert!(
+        making_room.contains("let targets = native::hlcr::renderer::connected_export_folders(")
+    );
+    assert!(making_room.contains(" targets,"));
+}
