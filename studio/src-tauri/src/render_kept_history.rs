@@ -4,14 +4,14 @@
 // (#1527). A child module of `render_manager`, whose `HistoryEntry` it fills.
 
 use super::{HistoryEntry, history_entries};
-use native::hlcr::take_meta::{RenderAttempt, read_kept_history};
+use native::hlcr::take_meta::{RenderAttempt, read_clip_history};
 use native::sys::cloud_file::CloudCheck;
 use std::path::Path;
 
 /// The render history of a take whose folder is gone, oldest first; empty when
 /// Studio kept no record of it.
 pub(crate) fn kept_history_for(take_folder: &str, cloud: &mut CloudCheck) -> Vec<HistoryEntry> {
-    gone_take_entries(read_kept_history(Path::new(take_folder)), cloud)
+    gone_take_entries(read_clip_history(Path::new(take_folder)), cloud)
 }
 
 /// The `attempts` of a take that is gone. No file is left to tell when it was

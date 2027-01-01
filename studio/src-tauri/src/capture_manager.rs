@@ -871,7 +871,7 @@ fn take_folder_has_content(path: &Path) -> bool {
 /// (Render While Capturing, #861): its folder keeps only the render history,
 /// which shows a finished render. That take was captured.
 pub(crate) fn rendered_while_capturing(block_folder: &Path) -> bool {
-    native::hlcr::take_meta::read_history(block_folder)
+    native::hlcr::take_meta::read_clip_history(block_folder)
         .iter()
         .any(|r| r.outcome == native::hlcr::take_meta::RenderOutcome::Finished)
 }

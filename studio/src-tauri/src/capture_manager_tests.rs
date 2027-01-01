@@ -214,6 +214,29 @@ fn a_take_rendered_and_deleted_while_capturing_verifies_as_captured() {
 /// The plan a block was built with is written beside its take (#1084),
 /// where the take checks read it back.
 #[test]
+fn a_clip_never_captured_is_not_rendered_by_the_destinations_file() {
+    use native::hlcr::take_meta::{self, SessionMeta};
+    let scratch = Scratch::new("never_captured");
+    // The file of a take captured by hand into the Destination, deleted
+    // since: an older build saved its renders without the take's name.
+    let mut hand_made = SessionMeta::new("", 0);
+    hand_made.renders = serde_json::from_value(serde_json::json!([{
+        "started_unix_ms": 1,
+        "stream": "all",
+        "codec": "prores",
+        "fps": 120,
+        "outcome": "finished",
+        "output_path": "D:/clips/other.mov",
+    }]))
+    .unwrap();
+    take_meta::write(scratch.path(), &hand_made).unwrap();
+    let mut manifest = cut_short_manifest(&[("d", 0)]);
+    manifest.blocks[0].take_folder = scratch.path().join("session_1").join("chain_01_b0");
+    let verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    assert!(!verified[0].captured && !verified[0].rendered);
+}
+
+#[test]
 fn a_blocks_plan_is_recorded_beside_its_take() {
     use native::hlcr::take_meta;
     use native::hlcr::take_plan::TakePlan;

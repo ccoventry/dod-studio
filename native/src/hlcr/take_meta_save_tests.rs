@@ -213,12 +213,12 @@ fn a_gone_clips_history_is_its_kept_record_alone() {
     hand_made.renders.push(attempt_at(1, "all"));
     write(&root, &hand_made).expect("the Destination's file");
     std::fs::remove_dir_all(&block).expect("the clip goes");
-    assert_eq!(read_kept_history(&block), []);
+    assert_eq!(read_clip_history(&block), []);
     let mut clip = SessionMeta::new("session_x", 120);
     clip.renders.push(attempt_at(2, "all"));
     super::super::take_record::keep(&block, &clip).expect("keep");
-    assert_eq!(read_kept_history(&block), clip.renders);
-    assert_eq!(read_kept_history(&block.join("take0000")), clip.renders);
+    assert_eq!(read_clip_history(&block), clip.renders);
+    assert_eq!(read_clip_history(&block.join("take0000")), clip.renders);
 }
 
 /// The file is there and can't be read: no fresh one takes its place.
@@ -233,13 +233,16 @@ fn a_file_that_cannot_be_read_is_never_started_afresh() {
 }
 
 /// A backup that holds the file for a moment, letting nothing else read it:
-/// the save waits and keeps what the file says.
+/// `save` waits and keeps what the file says.
 #[cfg(windows)]
-#[test]
-fn a_save_waits_for_a_program_that_lets_nobody_read() {
+fn waits_for_a_program_that_lets_nobody_read(
+    name: &str,
+    save: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) {
     use std::os::windows::fs::OpenOptionsExt;
-    let (_root, block, take) = block_with_take("held_unread");
+    let (_root, block, take) = block_with_take(name);
     write(&block, &SessionMeta::new("session_x", 120)).expect("write");
+    record_render_start(&take, &attempt_at(1, "all")).expect("start");
     let held = std::fs::OpenOptions::new()
         .read(true)
         .share_mode(0)
@@ -249,9 +252,66 @@ fn a_save_waits_for_a_program_that_lets_nobody_read() {
         std::thread::sleep(std::time::Duration::from_millis(600));
         drop(held);
     });
-    let saved = record_render_start(&take, &attempt_at(1, "all"));
+    let saved = save(&block, &take);
     letting_go.join().unwrap();
     assert!(saved.is_ok(), "{saved:?}");
-    assert_eq!(read_history(&take).len(), 1);
+    assert_eq!(read_history(&take)[0].started_unix_ms, 1);
     assert_eq!(recorded_fps(&take), Some(120));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_save_waits_for_a_program_that_lets_nobody_read() {
+    waits_for_a_program_that_lets_nobody_read("held_unread", |_, take| {
+        record_render_start(take, &attempt_at(2, "all"))
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn the_batchs_end_waits_for_a_program_that_lets_nobody_read() {
+    waits_for_a_program_that_lets_nobody_read("held_unread_end", |block, _| {
+        write_keeping_renders(block, SessionMeta::new("session_x", 120))
+    });
+}
+
+/// Puts a link to itself where `file` is, so nothing can read it, and the
+/// file beside it under the name returned.
+#[cfg(unix)]
+fn make_unreadable(file: &Path) -> PathBuf {
+    let aside = file.with_extension("aside");
+    std::fs::rename(file, &aside).expect("aside");
+    std::os::unix::fs::symlink(file, file).expect("link");
+    aside
+}
+
+#[cfg(unix)]
+#[test]
+fn the_batchs_end_leaves_a_take_file_it_cannot_read() {
+    let (_root, block, take) = block_with_take("end_unreadable");
+    record_render_start(&take, &attempt_at(1, "all")).expect("start");
+    let file = block.join(TAKE_FILE);
+    let aside = make_unreadable(&file);
+    assert!(write_keeping_renders(&block, SessionMeta::new("session_x", 120)).is_err());
+    std::fs::rename(&aside, &file).expect("back");
+    assert_eq!(read_history(&take).len(), 1);
+}
+
+/// A delete that stopped partway left the folder without its file, and the
+/// record kept of it can't be read: a new file would overrule the record.
+#[cfg(unix)]
+#[test]
+fn no_file_is_started_over_a_kept_record_that_cannot_be_read() {
+    let store = Scratch::new("take_meta_save_unreadable_store");
+    super::super::take_record::use_store_for_test(store.path());
+    let (_root, block, take) = block_with_take("kept_unreadable");
+    let mut clip = SessionMeta::new("session_x", 120);
+    clip.renders.push(attempt_at(2, "all"));
+    super::super::take_record::keep(&block, &clip).expect("keep");
+    let records = std::fs::read_dir(store.join("session_x")).unwrap();
+    let record = records.flatten().next().expect("the record").path();
+    make_unreadable(&record);
+    assert!(record_render_start(&take, &attempt_at(3, "all")).is_err());
+    assert!(write_keeping_renders(&block, SessionMeta::new("session_x", 120)).is_err());
+    assert!(!block.join(TAKE_FILE).exists());
 }
