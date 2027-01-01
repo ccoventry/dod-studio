@@ -154,7 +154,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Review marks kept outside the project, for demos a scan adds (#848).
   const reviewLibrary = createReviewLibrary({
     getDemos: queue.getDemos, hasProjectFile: () => !!projectSession.currentPath(), isQuiet: isRescanRecentRunning,
-    onBroughtIn: (streaks) => { streaks.forEach(updateStreakVisuals); queue.refreshAfterRelocation(true); },
+    onBroughtIn: (streaks) => { streaks.forEach(updateStreakVisuals); queue.refreshAfterRelocation(true); }, settled: () => coveredDemos.settled(),
   });
   // Save / Load / New Session, the unsaved-changes prompt and the header's
   // session indicator: project_session.js. checkMissingDemos is declared

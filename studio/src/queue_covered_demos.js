@@ -136,6 +136,14 @@ export function createQueueCoveredDemos({
   // Staying highlights whose only marks came with a demo just added that left
   // for theirs, which had them from the saved ones.
   const savedOnly = new WeakSet();
+  // The settling of demos just added, one's late part included (settled).
+  let settling = Promise.resolve();
+  const noteSettling = (work) => { settling = Promise.allSettled([settling, work]); };
+  const noted = (settle) => (...args) => {
+    const work = settle(...args);
+    noteSettling(work);
+    return work;
+  };
 
   /** Which of `demos` are gone from disk, and which can be trusted to be the
    *  files that were scanned. Null when the disk couldn't be asked. */
@@ -451,10 +459,10 @@ export function createQueueCoveredDemos({
   async function settleAdded(added, { takeBackMarks } = {}) {
     const asking = await lookedUp();
     if (!asking) return settleNow(added, { takeBackMarks });
-    asking.answered
+    noteSettling(asking.answered
       .then(() => settleNow(added, { late: true, takeBackMarks }))
       .then(({ leftOut, replaced }) => { if (leftOut.length + replaced.length > 0) regroupMatches(); })
-      .catch((err) => log(S.failedLog(err)));
+      .catch((err) => log(S.failedLog(err))));
     return { leftOut: [], replaced: [] };
   }
 
@@ -533,10 +541,13 @@ export function createQueueCoveredDemos({
   });
 
   return {
-    settleAdded,
+    settleAdded: noted(settleAdded),
+    /** Resolves once the demos just added are settled: which stay is known then. */
+    settled: () => settling,
     offerOnOpen,
     betterOf,
-    switchCopy,
+    // A better copy from outside the project is added, and may not stay.
+    switchCopy: noted(switchCopy),
     isSwitching,
     opened: outside.opened,
     onOutsideChange: outside.onChange,
