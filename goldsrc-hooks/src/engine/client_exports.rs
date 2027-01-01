@@ -518,7 +518,8 @@ pub(super) unsafe extern "C" fn tramp_hud_process_player_state(
 
 /// Runs `client.dll`'s own `HUD_TempEntUpdate`, which moves and ends every
 /// temporary effect, after a seek has set the clocks of the dead bodies among
-/// them (`demo_seek::bodies`, #1601).
+/// them (`demo_seek::bodies`, #1601), and after the map models' forgotten
+/// carriers have gone (`env_models::forgotten`, #2481).
 pub(super) unsafe extern "C" fn tramp_hud_temp_ent_update(
     frametime: f64,
     client_time: f64,
@@ -534,7 +535,10 @@ pub(super) unsafe extern "C" fn tramp_hud_temp_ent_update(
     }
     if !free.is_null() && !active.is_null() {
         // Safety: the engine's own two list heads, alive for the call.
-        unsafe { crate::demo_seek::bodies::before_update(client_time, free, active) };
+        unsafe {
+            crate::env_models::forgotten::before_update(free, active);
+            crate::demo_seek::bodies::before_update(client_time, free, active);
+        };
     }
     let real: HudTempEntUpdateFn = unsafe { std::mem::transmute(real) };
     // Safety: the client's own export, with the engine's own arguments.
