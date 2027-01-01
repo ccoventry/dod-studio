@@ -4,7 +4,7 @@
 // Studio deletes: a take that went is marked, so the Clips page renders, opens and
 // deletes the clip's newest take that is there. One put back from the Recycle Bin
 // counts again once the render list has it, as a scan of it does. A take deleted by
-// hand outside Studio is not heard of.
+// hand outside Studio, or while its project wasn't open, is not heard of.
 
 import { listen } from '@tauri-apps/api/event';
 import { logFrontendEvent } from './ipc_bridge.js';

@@ -32,7 +32,7 @@ mod tests {
     use super::*;
     use native::hlcr::take_meta::RenderOutcome;
 
-    /// A take that is gone has no files to tell when it was recorded: its newest
+    /// A take that is gone has no files to tell when it was captured: its newest
     /// render does, so another take's, kept in the same record, still isn't its.
     #[test]
     fn a_gone_takes_newest_render_tells_which_of_its_record_are_its_own() {

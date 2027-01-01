@@ -163,7 +163,7 @@ fn a_write_beside_a_whole_partial_is_what_the_next_read_finds() {
     assert_eq!(recorded_fps(&take), Some(120));
 }
 
-/// A take recorded by hand straight into the Destination, `<root>/take0000`,
+/// A take captured by hand straight into the Destination, `<root>/take0000`,
 /// has its file in the Destination itself, two folders above every block.
 fn hand_made_take_rendered(root: &Scratch) -> PathBuf {
     let hand_made = root.join("take0000");
@@ -174,7 +174,7 @@ fn hand_made_take_rendered(root: &Scratch) -> PathBuf {
 }
 
 #[test]
-fn the_batchs_end_takes_no_renders_from_a_take_recorded_into_the_destination() {
+fn the_batchs_end_takes_no_renders_from_a_take_captured_by_hand() {
     let (root, block, take) = block_with_take("no_foreign_renders");
     let hand_made = hand_made_take_rendered(&root);
     write_keeping_renders(&block, SessionMeta::new("session_x", 120)).expect("write");

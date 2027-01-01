@@ -117,7 +117,7 @@ export function renderEntriesOf(capture, state) {
 }
 
 /** An attempt's key in the answers of `locateRenderedVideos`: its capture's take
- *  key too, as renders of two captures can start in the same millisecond. Not its
+ *  key too, as an older build's renders could start in the same millisecond. Not its
  *  path, which a later render can have too and Find Moved Videos can change. */
 const videoKey = (takeKey, attempt) => `${takeKey}|${attempt.started_unix_ms}|${attempt.stream}`;
 

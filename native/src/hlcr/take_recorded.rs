@@ -58,7 +58,7 @@ pub fn recorded_unix_ms(take_folder: &Path) -> Option<u64> {
         .min()
 }
 
-/// When each take in `folder` was recorded: the folder's own time, or, for a
+/// When each take in `folder` was captured: the folder's own time, or, for a
 /// block folder, which holds its frames in the `take0000` HLAE or OBS makes
 /// in it, that of every take there. Empty when no file tells.
 pub fn recorded_times_in(folder: &Path) -> Vec<u64> {

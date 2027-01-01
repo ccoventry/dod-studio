@@ -76,7 +76,7 @@ pub fn is_metadata(file_name: &std::ffi::OsStr) -> bool {
 /// the block folder, and callers hand out either — Render Studio's scanner
 /// admits both — so the file is one level up about as often as it is in the
 /// folder given. Two is enough to cover that. From a block folder two up is
-/// the capture folder itself, whose file is that of a take recorded there by
+/// the capture folder itself, whose file is that of a take captured there by
 /// hand, so what knows a clip's block folder looks in it alone.
 const MAX_ANCESTOR_DEPTH: usize = 2;
 

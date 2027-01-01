@@ -197,7 +197,7 @@ pub(crate) fn history_for(take_folder: &str, cloud: &mut CloudCheck) -> Vec<Hist
     history_entries(attempts, &recorded, cloud)
 }
 
-/// `attempts` of the takes recorded at `recorded` (a block folder can hold
+/// `attempts` of the takes captured at `recorded` (a block folder can hold
 /// several), with what the disk says of each. With no time known, each can be
 /// the take's.
 fn history_entries(
