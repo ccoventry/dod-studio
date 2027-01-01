@@ -5,7 +5,7 @@ use crate::{
     time::GameTime,
     wire_index::wire_slot,
 };
-use dod::{RoundState, Team, UserMessage, Weapon};
+use dod::{RoundState, UserMessage, Weapon};
 use std::time::Duration;
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -238,7 +238,7 @@ pub fn use_teamkill_and_suicide_updates(state: &mut AnalyzerState, event: &Analy
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Player;
+    use crate::{Player, Team};
 
     fn death(state: &mut AnalyzerState, killer: u8, victim: u8) {
         // DeathMsg is u8 killer, u8 victim, u8 weapon (10 = K98).
