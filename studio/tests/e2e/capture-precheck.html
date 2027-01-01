@@ -42,6 +42,7 @@
     import { initThemedConfirm } from '/src/themed_confirm.js';
     import { startGuardedLaunch } from '/src/guarded_launch.js';
     import { setCutOffRepair } from '/src/cut_off_demos.js';
+    import { rangeOf, takesPlace } from '/src/batch_highlights.js';
     initThemedConfirm(); // the asks before a batch (#1983's cut-off demos)
     startGuardedLaunch(); // Force Relaunch, for a batch asked for while a game is open
     // Repair first (#1983): records the demo and swaps a repaired copy, whose
@@ -58,6 +59,8 @@
       }
       const path = demo.path.replace('.dem', '_repaired.dem');
       const copy = { ...demo, path, streaks: demo.streaks.map((s) => ({ ...s, source_demo: path })) };
+      // As the app's own Repair does (set_aside_work.js): the batch follows each to its new row.
+      copy.streaks.forEach((to, i) => takesPlace({ from: demo.streaks[i], to, piece: copy, ...rangeOf(to) }));
       window.__state = { ...window.__state, currentScannedDemos: [copy] };
       return copy;
     });
