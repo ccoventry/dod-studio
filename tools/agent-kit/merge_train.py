@@ -143,6 +143,8 @@ def pr_problem(view):
 class Gh:
     """Every `gh` call the train makes, so the tests can swap in a fake."""
 
+    base = BASE  # merge_batch.py sets a release branch here
+
     def _run(self, args):
         try:
             done = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8",
@@ -158,11 +160,11 @@ class Gh:
         return out
 
     def required_checks(self):
-        rules = json.loads(self._ok(["api", f"repos/{{owner}}/{{repo}}/rules/branches/{BASE}"]) or "[]")
+        rules = json.loads(self._ok(["api", f"repos/{{owner}}/{{repo}}/rules/branches/{self.base}"]) or "[]")
         names = [c["context"] for r in rules if r.get("type") == "required_status_checks"
                  for c in r["parameters"]["required_status_checks"]]
         if not names:
-            raise ToolError(f"the {BASE} ruleset lists no required checks; refusing to merge on nothing")
+            raise ToolError(f"the {self.base} ruleset lists no required checks; refusing to merge on nothing")
         return names
 
     def view(self, pr):
