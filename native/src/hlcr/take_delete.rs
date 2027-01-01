@@ -23,10 +23,12 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::hlcr::take_frames::PREVIEW_DIR;
 use crate::hlcr::take_meta::{self, SessionMeta};
 use crate::hlcr::{scanner, take_record};
 use crate::shared::paths::take_key;
 use crate::sys::file_in_use::{IN_USE_PAUSE, IN_USE_TRIES, open_to_delete, retry_while_in_use};
+use crate::sys::file_presence::{FilePresence, FolderLook};
 
 /// One take, checked and measured, ready to go to the Recycle Bin.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,6 +43,8 @@ pub struct TakeDeletion {
     pub recycle: Vec<PathBuf>,
     /// The size on disk of everything in `recycle`.
     pub size_bytes: u64,
+    /// How much of `size_bytes` is Studio's own pictures of the take.
+    pub preview_bytes: u64,
     /// Whether the whole block folder goes (#1527).
     pub removes_block: bool,
     /// The block folder and what its `dodstudio_take.json` says, kept in app
@@ -101,6 +105,7 @@ pub fn plan_take_deletion(
         take_key: key,
         recycle: removal.recycle,
         size_bytes,
+        preview_bytes: preview_bytes_of(take_folder),
         removes_block: removal.removes_block,
         record: removal.record,
         session_folder: removal.session_folder,
@@ -321,13 +326,33 @@ pub fn recycle_take(deletion: &TakeDeletion) -> Result<(), String> {
         if tries >= IN_USE_TRIES {
             return Err(crate::messages::take_delete::could_not_recycle(
                 deletion.take_folder.display(),
-                errors.join("; "),
+                why_not_recycled(&failed, errors.join("; ")),
             ));
         }
         tries += 1;
         std::thread::sleep(IN_USE_PAUSE);
         pending = failed;
     }
+}
+
+/// The size on disk of the pictures Studio keeps in the take.
+fn preview_bytes_of(take_folder: &Path) -> u64 {
+    size_on_disk(&take_folder.join(PREVIEW_DIR))
+}
+
+/// Whether a take whose delete failed still has all of itself: it can be
+/// rendered and holds no less than it did, Studio's own pictures of it aside
+/// (a few frames and the sound alone can be rendered too), or its drive can't
+/// be asked now. Measures the take. Blocking.
+pub fn lost_nothing(deletion: &TakeDeletion) -> bool {
+    let take = &deletion.take_folder;
+    let captured = || {
+        let left: u64 = deletion.recycle.iter().map(|p| size_on_disk(p)).sum();
+        left.saturating_sub(preview_bytes_of(take))
+    };
+    FilePresence::new().look_at_folder(take) == FolderLook::OutOfReach
+        || (scanner::is_renderable_take(take)
+            && captured() >= deletion.size_bytes.saturating_sub(deletion.preview_bytes))
 }
 
 /// Keeps the take's record in app data before its folder goes. A record that
@@ -462,6 +487,34 @@ fn check_none_held(contents: &[PathBuf]) -> Result<(), Refused> {
     Ok(())
 }
 
+/// Why `paths` are still there after the Recycle Bin's last try: the first
+/// file in them that can't be removed now ([`first_kept`]), with the reason,
+/// as a permanent delete names it. Windows' own words (`shell_error`) name no
+/// file, so they only stand when none is found.
+fn why_not_recycled(paths: &[PathBuf], shell_error: String) -> String {
+    match paths.iter().find_map(first_kept) {
+        Some((path, e)) => crate::messages::take_delete::kept_by_a_file(path.display(), e),
+        None => shell_error,
+    }
+}
+
+/// The first file at or under `path` that can't be removed now, or `path`
+/// when it can't be listed. `None` for a path that has gone meanwhile.
+fn first_kept(path: &PathBuf) -> Option<Refused> {
+    let contents = match contents_in_delete_order(std::slice::from_ref(path)) {
+        Ok(contents) => contents,
+        Err((_, e)) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(refused) => return Some(refused),
+    };
+    contents.into_iter().find_map(|path| {
+        #[cfg(test)]
+        if let Err(e) = held_for_test(&path) {
+            return Some((path, e));
+        }
+        open_to_delete(&path).err().map(|e| (path, e))
+    })
+}
+
 /// Removes `contents` for good, in order. Fails with the path that couldn't
 /// go.
 fn remove_contents(contents: &[PathBuf]) -> Result<(), Refused> {
@@ -585,6 +638,48 @@ mod tests {
         assert!(plan.removes_block);
         assert_eq!(plan.record, None, "no history file to keep");
         assert_eq!(plan.size_bytes, 7 + 3 + 3);
+    }
+
+    /// The take's own history keeps its folder, so its parts go one by one: a
+    /// HUD stream gone, with the game's frames and the sound still there, is no
+    /// whole take.
+    #[test]
+    fn a_take_that_lost_a_part_is_not_whole() {
+        let (capture, take) = capture_with_take("lost_a_part");
+        add_user_file(take.parent().unwrap());
+        take_meta::write(&take, &take_meta::SessionMeta::new("s", 120)).unwrap();
+        std::fs::create_dir_all(take.join("hudcolor")).unwrap();
+        std::fs::write(take.join("hudcolor").join("00000.bmp"), b"bmp").unwrap();
+        let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        assert!(lost_nothing(&plan));
+        std::fs::remove_dir_all(take.join("hudcolor")).unwrap();
+        assert!(scanner::is_renderable_take(&take));
+        assert!(!lost_nothing(&plan));
+    }
+
+    /// The delete stopped partway through a stream: the first frame and the
+    /// sound can still be rendered, as a shorter clip.
+    #[test]
+    fn a_take_that_lost_frames_is_not_whole() {
+        let (capture, take) = capture_with_take("lost_frames");
+        let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        assert!(lost_nothing(&plan));
+        std::fs::remove_file(take.join("all").join("00001.bmp")).unwrap();
+        assert!(scanner::is_renderable_take(&take));
+        assert!(!lost_nothing(&plan));
+    }
+
+    #[test]
+    fn a_take_that_lost_only_studios_pictures_is_whole() {
+        let (capture, take) = capture_with_take("lost_pictures");
+        add_user_file(take.parent().unwrap());
+        take_meta::write(&take, &take_meta::SessionMeta::new("s", 120)).unwrap();
+        let pictures = take.join(PREVIEW_DIR).join("all");
+        std::fs::create_dir_all(&pictures).unwrap();
+        std::fs::write(pictures.join("0.jpg"), b"picture").unwrap();
+        let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        std::fs::remove_dir_all(take.join(PREVIEW_DIR)).unwrap();
+        assert!(lost_nothing(&plan));
     }
 
     #[test]
@@ -804,6 +899,56 @@ mod tests {
         assert_eq!(take_meta::recorded_fps(&take), Some(120));
         drop(held);
         assert_eq!(take_record::read(&block).map(|m| m.capture_fps), Some(120));
+    }
+
+    /// The Recycle Bin's error for a file in use names none, so the message
+    /// says which it is; its own words stand when no file is held.
+    #[test]
+    fn a_take_the_recycle_bin_refuses_names_the_file_that_is_held() {
+        let (_capture, take) = capture_with_take("recycle_names_held");
+        let paths = [take.parent().unwrap().to_path_buf()];
+        let windows_words = || "Some operations were aborted".to_string();
+        assert_eq!(why_not_recycled(&paths, windows_words()), windows_words());
+        let frame = take.join("all").join("00001.bmp");
+        HELD.with(|held| *held.borrow_mut() = Some(frame.clone()));
+        let why = why_not_recycled(&paths, windows_words());
+        // One path gone since the last try doesn't hide the held one.
+        let some_gone = [take.join("gone.wav"), take.join("all")];
+        let why_with_one_gone = why_not_recycled(&some_gone, windows_words());
+        HELD.with(|held| *held.borrow_mut() = None);
+        assert_eq!(why, format!("{}: held open for a test", frame.display()));
+        assert_eq!(why_with_one_gone, why);
+        assert_eq!(
+            why_not_recycled(&some_gone[..1], windows_words()),
+            windows_words()
+        );
+        // A path that can't be listed is named with its reason: no file name
+        // holds a NUL, so this one is refused on every system.
+        let unlistable = PathBuf::from("a\0b");
+        let why = why_not_recycled(std::slice::from_ref(&unlistable), windows_words());
+        let named = format!("{}: ", unlistable.display());
+        assert!(why.starts_with(&named), "{why:?}");
+    }
+
+    /// The same through Windows. Only the held frame is handed over, so
+    /// nothing of the test can end up in the bin.
+    #[cfg(windows)]
+    #[test]
+    fn a_recycle_stopped_by_a_locked_frame_names_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _records = records("recycle_locked");
+        let (capture, take) = capture_with_take("recycle_locked");
+        let mut plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        let frame = take.join("all").join("00001.bmp");
+        plan.recycle = vec![frame.clone()];
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&frame)
+            .unwrap();
+        let why = recycle_take(&plan).unwrap_err();
+        drop(held);
+        assert!(why.contains(&frame.display().to_string()), "{why}");
     }
 
     /// #2013: a frame another program has open for a moment (a virus scan,

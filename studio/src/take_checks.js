@@ -28,20 +28,46 @@ const CANCELLED = 'cancelled';
 
 const secsText = (v) => (Number.isFinite(v) ? v.toFixed(1) : '?');
 
-/** One finding as a line of text, and whether it's a warning. */
-export function findingLine(f) {
+/** How much shorter than the longest freeze the time a take is longer by may be,
+ *  and how many times as long (shorter freezes may come on top), to be put down
+ *  to it: `freeze_lengths` in native's take_checks.rs, by which a still picture
+ *  is. A test holds the two together. */
+export const FREEZE_SLACK_SECS = 2;
+export const FREEZE_LONGEST = 2;
+
+/** Whether a take with too many frames is longer because OBS recorded on while
+ *  the game stood still for `frozenMs`, its longest freeze (#2388). */
+function isLongerByFreeze(f, frozenMs) {
+  if (!(frozenMs > 0) || !(f.frames > f.planned_frames) || !(f.secs > 0)) return false;
+  const extraSecs = f.secs * (1 - f.planned_frames / f.frames);
+  const frozeSecs = frozenMs / 1000;
+  return extraSecs >= frozeSecs - FREEZE_SLACK_SECS && extraSecs <= frozeSecs * FREEZE_LONGEST;
+}
+
+/** What the length finding `f` says. */
+function lengthText(f, secs, frozenMs) {
+  const R = STRINGS.RENDER;
+  const [frames, planned] = [f.frames ?? '?', f.planned_frames ?? '?'];
+  return isLongerByFreeze(f, frozenMs)
+    ? R.takeCheckLengthFrozen(frames, planned, secs, secsText(frozenMs / 1000))
+    : R.takeCheckLength(frames, planned, secs);
+}
+
+/** One finding as a line of text, and whether it's a warning. `frozenMs`: the
+ *  take's `frozen_ms`, for an OBS take captured across a game freeze. */
+export function findingLine(f, frozenMs = null) {
   const R = STRINGS.RENDER;
   const secs = secsText(f?.secs);
   const at = secsText(f?.at_secs);
   let text;
   switch (f?.check) {
     case 'black': text = R.takeCheckBlack(secs, at); break;
-    case 'frozen': text = R.takeCheckFrozen(secs, at); break;
+    case 'frozen': text = R.takeCheckFrozen(secs, at, { gameFroze: f.cause === 'capture' }); break;
     case 'holds': text = R.takeCheckHolds(f.count ?? 0, secs, at); break;
     case 'no_sound': text = R.TAKE_CHECK_NO_SOUND; break;
     case 'silent': text = R.TAKE_CHECK_SILENT; break;
     case 'clipping': text = R.takeCheckClipping(((f.share ?? 0) * 100).toFixed(1)); break;
-    case 'length': text = R.takeCheckLength(f.frames ?? '?', f.planned_frames ?? '?', secs); break;
+    case 'length': text = lengthText(f, secs, frozenMs); break;
     case 'kill_outside': text = R.takeCheckKillOutside(f.count ?? 1, at, secs); break;
     case 'no_plan': text = R.TAKE_CHECK_NO_PLAN; break;
     default: return null;
@@ -51,11 +77,27 @@ export function findingLine(f) {
   return { text, cause, warn: !!f.warn };
 }
 
+// What the pass looks for in a game picture. A Separate HUD take's `hudcolor`
+// stream is the HUD alone on black, which stands still whenever nothing on it
+// changes, so there these say nothing about the capture.
+const PICTURE_CHECKS = new Set(['black', 'frozen', 'holds']);
+
+/** Whether `stream` is a take's HUD on its own; HLAE writes the name as
+ *  `hudcolor` or `hudColor`, by the capture mode. */
+const isHudStream = (stream) => String(stream ?? '').toLowerCase() === 'hudcolor';
+
 /** Every finding as a line, warnings first. */
 export function findingLines(result) {
-  const lines = (result?.findings || []).map(findingLine).filter(Boolean);
+  const hudOnly = isHudStream(result?.stream);
+  const lines = (result?.findings || [])
+    .filter((f) => !(hudOnly && PICTURE_CHECKS.has(f?.check)))
+    .map((f) => findingLine(f, result.frozen_ms))
+    .filter(Boolean);
   return [...lines.filter((l) => l.warn), ...lines.filter((l) => !l.warn)];
 }
+
+/** What a take with no finding is said to have: what was looked at. */
+const allGood = (result) => (isHudStream(result?.stream) ? STRINGS.RENDER.TAKE_CHECK_HUD_GOOD : STRINGS.RENDER.TAKE_CHECK_ALL_GOOD);
 
 /** What a take's chip says: `null` when there is nothing to show. */
 export function checkChip(state) {
@@ -70,7 +112,7 @@ export function checkChip(state) {
   const warnings = lines.filter((l) => l.warn).length;
   const title = lines.length
     ? lines.map((l) => `${l.warn ? '⚠ ' : ''}${l.text}${l.cause ? ` (${l.cause})` : ''}`).join('\n')
-    : R.TAKE_CHECK_ALL_GOOD;
+    : allGood(state.result);
   return warnings
     ? { label: R.takeCheckWarnings(warnings), cls: 'rj-check-warn', title }
     : { label: R.TAKE_CHECK_OK, cls: 'rj-check-ok', title };
@@ -276,7 +318,7 @@ function wireSheetChecks({ table, checks, modal }) {
     const lines = findingLines(state.result);
     if (!lines.length) {
       const li = document.createElement('li');
-      li.textContent = STRINGS.RENDER.TAKE_CHECK_ALL_GOOD;
+      li.textContent = allGood(state.result);
       ul.appendChild(li);
     }
     for (const l of lines) {

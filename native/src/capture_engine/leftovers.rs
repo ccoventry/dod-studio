@@ -2,17 +2,18 @@
 //! the batch stops short of the launch (#1212): the demos copied into
 //! `dod/`, the `dod_pool_N` folder links, and the marker readers.
 
-use std::path::PathBuf;
+use super::CaptureJob;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Owns everything a batch has made so far, from before its first link or
-/// copy. Dropped before [`Leftovers::launched`], it removes the copies and
-/// links and stops the readers, so a batch that ends early (a failed copy,
-/// too little room, OBS refusing, a launch that fails) leaves the game
-/// folder as it found it. Once the game is launched, the batch's own
-/// teardown (`send_batch_end`) decides what stays; the readers still stop
-/// when this drops.
+/// copy, the demos patched straight into `dod/` included. Dropped before
+/// [`Leftovers::launched`], it removes the copies and links and stops the
+/// readers, so a batch that ends early (a failed copy, too little room, OBS
+/// refusing, a launch that fails) leaves the game folder as it found it. Once
+/// the game is launched, the batch's own teardown (`send_batch_end`) decides
+/// what stays; the readers still stop when this drops.
 #[derive(Default)]
 pub(super) struct Leftovers {
     demo_copies: Vec<PathBuf>,
@@ -23,9 +24,26 @@ pub(super) struct Leftovers {
 }
 
 impl Leftovers {
-    /// A demo copied into `dod/`.
+    /// Starts with the demos of `jobs` that lie in `dod_dir` already, where
+    /// the patcher writes them: a batch can stop before it gets to each. One
+    /// that lies elsewhere is only the source of a copy, never the batch's to
+    /// remove.
+    pub(super) fn with_demos_in(dod_dir: &Path, jobs: &[CaptureJob]) -> Self {
+        let mut leftovers = Self::default();
+        leftovers.demo_copies.extend(
+            jobs.iter()
+                .map(|job| &job.patched_demo_path)
+                .filter(|demo| demo.parent() == Some(dod_dir))
+                .cloned(),
+        );
+        leftovers
+    }
+
+    /// A demo copied into `dod/`, or found there.
     pub(super) fn add_demo_copy(&mut self, path: PathBuf) {
-        self.demo_copies.push(path);
+        if !self.demo_copies.contains(&path) {
+            self.demo_copies.push(path);
+        }
     }
 
     /// A `dod_pool_N` junction made beside hl.exe.
@@ -38,7 +56,7 @@ impl Leftovers {
         self.readers = Some(Arc::clone(stop));
     }
 
-    /// The demos copied into `dod/` so far.
+    /// The batch's demos in `dod/` so far.
     pub(super) fn demo_copies(&self) -> &[PathBuf] {
         &self.demo_copies
     }

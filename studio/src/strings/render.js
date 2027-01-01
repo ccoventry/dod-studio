@@ -16,7 +16,7 @@ export const RENDER_STRINGS = {
     CODEC_PRORES_422: 'ProRes 422 (2/3 the size of HQ)',
     CODEC_PRORES_LT: 'ProRes 422 LT (about 2/5 the size of HQ)',
     CODEC_PRORES_4444: 'ProRes 4444 (about 1.3x the size of HQ)',
-    // The line under the Codec picker for each ProRes choice (codec_hint.js).
+    // The line under the Codec picker for each choice that has one (codec_hint.js).
     CODEC_HINT_PRORES: 'Looks the same as the capture; the largest of the three 422 choices, for when file size is no concern.',
     CODEC_HINT_PRORES_422: 'Recommended for most videos: looks the same as HQ in our tests, about 2/3 the size. Short of disk space? ProRes LT is about 3/5 the size of 422 and fine for game footage.',
     CODEC_HINT_PRORES_LT: 'About 2/5 the size of HQ. Fine for game footage; a little more detail is lost in fast motion and fine textures.',
@@ -25,6 +25,8 @@ export const RENDER_STRINGS = {
     CODEC_HINT_PRORES_4444: 'Full colour detail, about 1.3x the size of HQ. Only worth it for heavy colour grading or small coloured text drawn into the picture. No transparency: the separate HUD stream always has its own.',
     CODEC_HINT_H264_NVENC: 'Needs an NVIDIA graphics card. Faster to render than ProRes and a fraction of the size, at a quality close to the capture. Busy clips make bigger files.',
     CODEC_HINT_HEVC_NVENC: 'Needs an NVIDIA graphics card. The same quality as H.264 (NVENC) in files about 15% smaller, a little slower to render. VEGAS 21 opens it.',
+    CODEC_HINT_DNXHR: "About the quality and size of ProRes 422. VEGAS 21 can't open it: pick ProRes 422 to edit there.",
+    CODEC_HINT_HUFFYUV: "No loss but half the colour detail, like ProRes 422, in files about twice the size. VEGAS 21 can't open it: pick ProRes 422 to edit there.",
     CODEC_DNXHR: 'DNxHR HQ',
     // #438: each take's render history.
     TABLE_HEADER_HISTORY: 'History',
@@ -177,10 +179,10 @@ export const RENDER_STRINGS = {
     COLOURS_HINT: 'BT.709 shows the game\'s own colours in VEGAS. The older versions\' colours show reds and greens a little off there, but match clips you already have. A change counts from the next render, so render a project\'s earlier clips again if they should match new ones. Uncompressed RGB and Custom don\'t use this.',
     RESUMABLE_LABEL: 'Resumable renders (split long renders into pieces)',
     RESUMABLE_HINT: 'A stopped render picks up where it left off. While rendering it needs up to about twice the clip\'s size free, and the pieces are joined at the end. With "Only when space is needed" on, finished takes may be deleted to make that room. When off, renders run in one piece, and a stopped render\'s saved pieces are deleted the next time that take renders.',
-    EXPORT_DIR_PLACEHOLDER: 'Add export drive/folder...',
-    EXPORT_DIR_ROW_PLACEHOLDER: 'Export drive/folder path...',
-    ADD_DRIVE_BUTTON: 'Add Drive',
-    BROWSE_DRIVE_BUTTON: 'Browse Drive',
+    EXPORT_DIR_PLACEHOLDER: 'Add export folder...',
+    EXPORT_DIR_ROW_PLACEHOLDER: 'Export folder path...',
+    ADD_FOLDER_BUTTON: 'Add Folder',
+    BROWSE_BUTTON: 'Browse',
     TOTAL_EXPORT_POOL_FREE_LABEL: 'Total Export Pool Free:',
     EXPORT_POOL_FREE_DEFAULT: '0.0 GB',
     exportPoolFreeGb: (gb) => `${gb} GB`,
@@ -271,8 +273,10 @@ export const RENDER_STRINGS = {
     deleteTakeMeasuring: (done, total) => `Measuring takes: ${done} of ${total}`,
     deleteTakeRecycling: (done, total) => `Moving to the Recycle Bin: ${done} of ${total}`,
     takesDeleted: (n, size) => `${n === 1 ? 'Take' : `${n} takes`} moved to the Recycle Bin (${size}).`,
-    takesDeleteFailed: (deleted, failed, firstError) =>
-      `${failed} take${failed === 1 ? '' : 's'} not deleted${deleted > 0 ? ` (${deleted} moved to the Recycle Bin)` : ''}: ${firstError}. Scan for Takes to list ${failed === 1 ? 'it' : 'them'} again.`,
+    // `unlisted`: how many of the takes that stayed have no row any more.
+    takesDeleteFailed: (deleted, failed, firstError, unlisted) =>
+      `${counted(failed, 'take', 'takes')} not deleted${deleted > 0 ? ` (${deleted} moved to the Recycle Bin)` : ''}: ${firstError}.${
+        unlisted > 0 ? ` Scan for Takes to list ${plural(unlisted, 'it', 'them')} again.` : ''}`,
     deleteTakeRefused: (err) => `Couldn't delete the take: ${err}`,
     // #1527: Tidy Take Folders, the one-off clean-up of folders older
     // versions left holding only dodstudio_take.json.
@@ -315,6 +319,7 @@ export const RENDER_STRINGS = {
     PARTIAL_TAKE_LABEL: 'Partial',
     partialTakeStartedLate: (ms) => `Partial take: OBS started recording ${ms} ms after the clip began, so its opening is missing.`,
     PARTIAL_TAKE_CUT_BY_BATCH_END: 'Partial take: the batch ended while this clip recorded, so the take stops early.',
+    PARTIAL_TAKE_CUT_BY_DEMO_END: 'Partial take: its demo stopped playing while this clip was captured, so the take stops early.',
     PARTIAL_TAKE_SALVAGED: "Partial take: OBS's stop failed at the clip's end, so the take may be cut off.",
     PARTIAL_TAKE_NOT_STOPPED: 'Partial take: Studio never saw OBS stop this recording, so it may not be the whole clip.',
     PARTIAL_TAKE_UNREADABLE: "Partial take: its OBS state file can't be read, so whether it is the whole clip can't be told.",
@@ -339,17 +344,19 @@ export const RENDER_STRINGS = {
     TAKE_CHECK_WAITING_TITLE: 'Waiting to be checked.',
     TAKE_CHECK_CHECKING_TITLE: 'Checking the picture and sound.',
     TAKE_CHECK_ALL_GOOD: 'Picture, sound, length and kills look good.',
+    TAKE_CHECK_HUD_GOOD: "Sound, length and kills look good. The HUD's own picture isn't checked.",
     takeCheckFailed: (err) => `Couldn't check this take: ${err}`,
     takeChecksProgress: (done, total) => `Checking takes: ${done} of ${total}`,
     TAKE_CHECK_CAUSE_CAPTURE: 'Capturing again helps',
     TAKE_CHECK_CAUSE_DEMO: 'The demo itself, capturing again won\'t help',
     takeCheckBlack: (secs, at) => `Black picture for ${secs} s from ${at} s.`,
-    takeCheckFrozen: (secs, at) => `The picture doesn't move for ${secs} s from ${at} s: the demo may have no camera data there.`,
+    takeCheckFrozen: (secs, at, { gameFroze = false } = {}) => `The picture doesn't move for ${secs} s from ${at} s: ${gameFroze ? 'the game froze while it was being captured' : 'the demo may have no camera data there'}.`,
     takeCheckHolds: (count, secs, at) => `The picture holds still briefly ${count} ${count === 1 ? 'time' : 'times'} (longest ${secs} s at ${at} s): the demo itself lags there, or nothing moved.`,
     TAKE_CHECK_NO_SOUND: 'No sound was recorded.',
     TAKE_CHECK_SILENT: 'The sound is silent all the way through.',
     takeCheckClipping: (pct) => `The sound clips: ${pct}% of it is at full volume. Lower the capture's sound volume.`,
     takeCheckLength: (frames, planned, secs) => `The take has ${frames} frames (${secs} s) but ${planned} were planned: part of the clip is missing or it ran on too long.`,
+    takeCheckLengthFrozen: (frames, planned, secs, frozeSecs) => `The take has ${frames} frames (${secs} s) but ${planned} were planned: it is longer because the game froze for ${frozeSecs} s while it was being captured.`,
     takeCheckKillOutside: (count, at, secs) => `${count === 1 ? 'A kill is' : `${count} kills are`} not in the clip (${count === 1 ? 'it' : 'the first'} falls at ${at} s of a ${secs} s clip).`,
     TAKE_CHECK_NO_PLAN: "The clip's length and kills weren't checked: this take has no plan recorded (captured before Studio kept one, or from a demo scanned before then).",
     TAKE_SHEET_CHECKS_TITLE: 'Checks',
@@ -407,11 +414,13 @@ export const RENDER_STRINGS = {
     scanNewTakes: (n) => (n === 1 ? '1 new take' : `${n} new takes`),
     scanRefreshed: (n) => `${n} refreshed`,
     scanGone: (n, queued) => (queued > 0 ? `${n} gone (${queued} ${queued === 1 ? 'was' : 'were'} queued)` : `${n} gone`),
+    // Listed takes the scan couldn't look at, so their rows stay.
+    scanOutOfReach: (n) => (n === 1 ? "1 kept (its drive isn't connected)" : `${n} kept (their drive isn't connected)`),
     // Clips a running capture hasn't finished, left out of the list.
     scanStillRecording: (n) => (n === 1
-      ? "1 clip is still recording. Scan again when it's done."
-      : `${n} clips are still recording. Scan again when they're done.`),
-    scanStillRecordingShort: (n) => `${n} still recording`,
+      ? "1 clip is still being captured. Scan again when it's done."
+      : `${n} clips are still being captured. Scan again when they're done.`),
+    scanStillRecordingShort: (n) => `${n} still being captured`,
     scanMergedToast: (parts) => `Scan complete: ${parts}.`,
     scanMergedStatus: (parts) => `Status: Scan complete — ${parts}`,
     SCAN_NO_CHANGES: 'Scan complete: no changes, every take found is already in the queue.',
@@ -521,7 +530,7 @@ export const RENDER_STRINGS = {
       return `Deleted ${takes} for good (${size}).`;
     },
     failedToast: (n, error) =>
-      `Couldn't delete ${n === 1 ? 'a finished take' : `${n} finished takes`}: ${error}. Scan for Takes to list it again.`,
+      `Couldn't delete ${n === 1 ? 'a finished take' : `${n} finished takes`}: ${error}. Scan for Takes to list ${plural(n, 'it', 'them')} again.`,
     shortToast: (reason, needed, available, movedTakes = 0) =>
       `${reason === 'capture' ? 'The capture needs' : 'The renders need'} ${needed} free on one drive, and deleting every finished take would leave at most ${available} on any one drive.${
         movedTakes === 1 ? ' 1 finished take stays because its clip isn\'t where it was rendered (moved or renamed).'
@@ -533,7 +542,7 @@ export const RENDER_STRINGS = {
   RENDER_WHILE_CAPTURING: {
     LABEL: 'Render while capturing',
     TITLE:
-        'Each clip renders as soon as the batch has recorded it, instead of after the whole batch. A render slows the capture by however much this PC has to spare, so it is off by default. With "Delete the take permanently", a batch short of room waits between two clips until the renders have freed enough for the next one.',
+        'Each clip renders as soon as the batch has captured it, instead of after the whole batch. A render slows the capture by however much this PC has to spare, so it is off by default. With "Delete the take permanently", a batch short of room waits between two clips until the renders have freed enough for the next one.',
     AT_ONCE_LABEL: 'Renders at once:',
     atOnceOption: (renders, percent) => `${renders} (about ${percent}% of the CPU)`,
     AT_ONCE_TITLE:
@@ -552,11 +561,11 @@ export const RENDER_STRINGS = {
     // short come first.
     stoppedToast: (clip, reason) => {
       const why = String(reason || 'there was no room').replace(/\.$/, '');
-      return `${why[0].toUpperCase()}${why.slice(1)}. The batch stopped before clip ${clip}. The clips recorded so far are kept.`;
+      return `${why[0].toUpperCase()}${why.slice(1)}. The batch stopped before clip ${clip}. The clips captured so far are kept.`;
     },
-    renderNotStarted: (err) => `A recorded clip's render didn't start: ${err}`,
+    renderNotStarted: (err) => `A captured clip's render didn't start: ${err}`,
     CLIP_RENDER_CLEARED:
-        "A recorded clip wasn't rendered because Clear Queue emptied the list. Its take is kept: Scan for Takes to render it later.",
+        "A captured clip wasn't rendered because Clear Queue emptied the list. Its take is kept: Scan for Takes to render it later.",
     clipLeft: (clip, batchEnded) => `Clip ${clip}${batchEnded ? ' of the batch that just ended' : ''} wasn't rendered: its take was still changing two minutes after the clip ended. The take is kept: Scan for Takes to render it later.`,
   },
   // ── FFmpeg Error Log modal ───────────────────────────────────────────────
@@ -569,7 +578,7 @@ export const RENDER_STRINGS = {
     TITLE: '🎬 Render Batch Interrupted',
     // The dialog's name for a screen reader, the title without its emoji.
     DIALOG_LABEL: 'Render Batch Interrupted',
-    BODY: "The last render batch didn't finish cleanly (app closed or crashed mid-batch).",
+    BODY: 'DoD Studio closed before its last render batch was done.',
     SOURCE_LABEL: 'Source:',
     COMPLETED_LABEL: '✅ Completed:',
     PENDING_LABEL: '⏳ Pending:',
@@ -583,15 +592,18 @@ export const RENDER_STRINGS = {
   // ── Closing while renders or a combine run (render_close_prompt.js, #1439, #1496) ──
   RENDER_CLOSE_MODAL: {
     title: (running, combining) => (running === 0 && combining ? 'Combine running' : 'Renders running'),
-    message: (running, combining = false) => {
-      if (running === 0) {
-        return 'A combine is running. Closing DoD Studio stops it and removes the unfinished video; a file already under its name stays as it was.';
-      }
+    // `forUpdate`: an update asks, whose installer ends Studio before the
+    // unfinished files can be removed (updater_manager.rs).
+    message: (running, combining = false, forUpdate = false) => {
       const renders = `${running === 1 ? 'A render is' : `${running} renders are`} running`;
-      if (combining) {
-        return `${renders}, and a combine. Closing DoD Studio stops them and removes the unfinished files.`;
+      const what = running === 0 ? 'A combine is running' : `${renders}${combining ? ', and a combine' : ''}`;
+      const them = running > 1 || (running === 1 && combining) ? 'them' : 'it';
+      if (forUpdate) return `${what}. Going on closes DoD Studio, which stops ${them}; an unfinished video can stay in its folder.`;
+      if (running === 0) {
+        return `${what}. Closing DoD Studio stops it and removes the unfinished video; a file already under its name stays as it was.`;
       }
-      return `${renders}. Closing DoD Studio stops ${running === 1 ? 'it' : 'them'} and removes the unfinished clip${running === 1 ? '' : 's'}.`;
+      if (combining) return `${what}. Closing DoD Studio stops them and removes the unfinished files.`;
+      return `${what}. Closing DoD Studio stops ${them} and removes the unfinished clip${running === 1 ? '' : 's'}.`;
     },
     closeButton: (running, combining) => {
       if (running === 0) return 'Stop combine and close';

@@ -56,6 +56,10 @@ pub struct InFlight {
     segments: Mutex<HashSet<PathBuf>>,
     /// The listed files that are a combine's output (#1496), not a render's.
     combines: Mutex<HashSet<PathBuf>>,
+    /// Finished videos still under their unfinished name, by [`list_key`]:
+    /// their rename failed and the user was told where they are. Known only
+    /// until Studio closes.
+    unnamed: Mutex<HashSet<String>>,
     /// Studio's way out has begun ([`InFlight::mark_exiting`]).
     exiting: AtomicBool,
 }
@@ -118,17 +122,28 @@ impl InFlight {
     }
 
     /// Reserves `<stem><ext>` in `dir`, or the first free `<stem>_N<ext>`. A
-    /// name is taken when a file has it or a render in flight reserved it. A
-    /// leftover partial file of a free name is from a render that never
-    /// finished: the new render overwrites it, and the activity log says so.
+    /// name is taken when a file has it, a render in flight reserved it, or a
+    /// finished video this Studio couldn't rename is still there under its
+    /// partial name. Any other leftover partial file of a free name is from a
+    /// render that never finished: the new render overwrites it, and the
+    /// activity log says so.
     pub fn reserve(&self, dir: &Path, stem: &str, ext: &str) -> Reserved<'_> {
         let mut paths = self.lock();
+        let unnamed = lock_or_recover(&self.unnamed);
+        let taken = |out_file: &Path| {
+            let partial = partial_path(out_file);
+            let key = list_key(&partial);
+            out_file.exists()
+                || paths.contains_key(&key)
+                || (unnamed.contains(&key) && partial.exists())
+        };
         let mut counter = 1;
         let mut out_file = dir.join(format!("{stem}{ext}"));
-        while out_file.exists() || paths.contains_key(&list_key(&partial_path(&out_file))) {
+        while taken(&out_file) {
             out_file = dir.join(format!("{stem}_{counter}{ext}"));
             counter += 1;
         }
+        drop(unnamed);
         let partial = partial_path(&out_file);
         paths.insert(list_key(&partial), partial.clone());
         drop(paths);
@@ -190,7 +205,8 @@ impl InFlight {
     /// Gives a finished render its real name and returns where it is. When a
     /// file took the reserved name meanwhile (something outside Studio), the
     /// render gets the next free name instead: a finished clip is never
-    /// overwritten. Retries for a moment while Windows still holds the file.
+    /// overwritten. Retries for a moment while Windows still holds the file; one
+    /// that can't be renamed keeps its partial name from later renders.
     pub fn finish(&self, reserved: &Reserved) -> std::io::Result<PathBuf> {
         let mut target = reserved.out_file.clone();
         // Held until the rename is done, so the fallback name stays ours.
@@ -210,9 +226,12 @@ impl InFlight {
             target = other.out_file.clone();
             fallback = Some(other);
         }
-        retrying(|| std::fs::rename(&reserved.partial, &target))?;
+        let renamed = retrying(|| std::fs::rename(&reserved.partial, &target));
+        if renamed.is_err() {
+            lock_or_recover(&self.unnamed).insert(list_key(&reserved.partial));
+        }
         drop(fallback);
-        Ok(target)
+        renamed.map(|()| target)
     }
 
     /// Removes every listed file that is on disk, retrying the ones their
@@ -252,10 +271,10 @@ impl InFlight {
     }
 }
 
-/// Runs `op` until it succeeds or `RETRY_FOR` has passed, returning its last
+/// Runs `op` until it succeeds or [`RETRY_FOR`] has passed, returning its last
 /// error then. For a file a process that just ended may still hold. A file
-/// that isn't there fails at once: waiting won't bring it back.
-fn retrying(mut op: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+/// that isn't there fails at once: waiting won't bring it back. Blocking.
+pub(super) fn retrying(mut op: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
     let began = Instant::now();
     loop {
         match op() {
@@ -265,6 +284,27 @@ fn retrying(mut op: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> 
             Err(_) => std::thread::sleep(RETRY_EVERY),
         }
     }
+}
+
+/// Removes what a stopped or failed render wrote of its partial file, trying
+/// for a moment while another program (a virus scan, a thumbnail reader) has it
+/// open. The name is the job's own reservation, so whatever is there is this
+/// job's, or a leftover of a render that never finished. One that stays is
+/// logged; the next render of that clip writes over it.
+pub(super) async fn remove_partial_output(partial: &Path) {
+    let file = partial.to_path_buf();
+    let removed =
+        tokio::task::spawn_blocking(move || retrying(|| std::fs::remove_file(&file))).await;
+    let why = match removed {
+        Ok(Ok(())) => return,
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Ok(Err(e)) => e.to_string(),
+        Err(e) => e.to_string(),
+    };
+    crate::log_markdown(&crate::messages::render::partial_not_removed(
+        partial.display(),
+        why,
+    ));
 }
 
 /// The renders running in this Studio.
@@ -398,6 +438,33 @@ mod tests {
             b"earlier clip"
         );
         assert_eq!(std::fs::read(&done).unwrap(), b"frames");
+    }
+
+    /// A retry of a render whose video couldn't be renamed wrote over that
+    /// video, which the user was told is good (#2273).
+    #[test]
+    fn a_finished_video_that_kept_its_partial_name_is_not_written_over() {
+        let dir = Scratch::new("partial_unnamed");
+        let list = InFlight::default();
+        let mut reserved = list.reserve(&dir, "clip", ".mov");
+        std::fs::write(&reserved.partial, b"frames").unwrap();
+        // No folder of that name, so the rename fails.
+        reserved.out_file = dir.join("gone").join("clip.mov");
+        assert!(list.finish(&reserved).is_err());
+        let partial = reserved.partial.clone();
+        drop(reserved);
+        assert_eq!(
+            list.reserve(&dir, "clip", ".mov").out_file,
+            dir.join("clip_1.mov")
+        );
+        assert_eq!(std::fs::read(&partial).unwrap(), b"frames");
+
+        // Renamed by the user since: the name is free again.
+        std::fs::remove_file(&partial).unwrap();
+        assert_eq!(
+            list.reserve(&dir, "clip", ".mov").out_file,
+            dir.join("clip.mov")
+        );
     }
 
     #[test]

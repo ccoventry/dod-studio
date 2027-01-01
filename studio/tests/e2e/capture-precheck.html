@@ -35,12 +35,15 @@
     <button id="themed-confirm-ok-btn">Confirm</button>
     <button id="themed-confirm-cancel-btn">Cancel</button>
   </div>
+  <button id="process-modal-force-relaunch-btn">Force Relaunch</button>
 
   <script type="module">
     import { initCaptureUI } from '/src/capture_pane.js';
     import { initThemedConfirm } from '/src/themed_confirm.js';
+    import { startGuardedLaunch } from '/src/guarded_launch.js';
     import { setCutOffRepair } from '/src/cut_off_demos.js';
     initThemedConfirm(); // the asks before a batch (#1983's cut-off demos)
+    startGuardedLaunch(); // Force Relaunch, for a batch asked for while a game is open
     // Repair first (#1983): records the demo and swaps a repaired copy, whose
     // highlights play the copy, into the queue; window.__holdRepair holds it
     // until window.__repairDone(). window.__dropCopy takes the original's row

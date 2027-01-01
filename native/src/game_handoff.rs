@@ -579,10 +579,10 @@ impl GameHandoff {
                     self.sent = Some(sending);
                     Handoff::JustSent(pid)
                 }
-                Ok(Sent::NotListening) => Handoff::Failed(format!(
-                    "the game (PID {pid}) stopped taking commands before the batch could start"
-                )),
-                Err(e) => Handoff::Failed(format!("could not start the batch in the game: {e}")),
+                Ok(Sent::NotListening) => {
+                    Handoff::Failed(crate::messages::game_start::stopped_taking_commands(pid))
+                }
+                Err(e) => Handoff::Failed(crate::messages::game_start::batch_not_sent(e)),
             };
         }
         for &pid in game_pids {
@@ -594,10 +594,8 @@ impl GameHandoff {
             }
         }
         if self.started.elapsed() > PIPE_WAIT {
-            return Handoff::Failed(format!(
-                "the game never opened its command pipe in {} s, so the batch could not start. \
-                 Is the DoD Studio hook DLL turned on?",
-                PIPE_WAIT.as_secs()
+            return Handoff::Failed(crate::messages::game_start::pipe_never_opened(
+                PIPE_WAIT.as_secs(),
             ));
         }
         Handoff::Waiting

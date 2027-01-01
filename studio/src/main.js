@@ -1,5 +1,5 @@
 import { configurePickPath } from './pick_path.js';
-import { getSettings, openActivityLog, builtinCommandProfiles } from './ipc_bridge.js';
+import { getSettings, openActivityLog, builtinCommandProfiles, setBatchProject } from './ipc_bridge.js';
 import { createQueueSplit } from './queue_split.js';
 import { renderMasterList, initMasterPane, setRepairDemoHandlers, setAddPiecesHandler, setSameHighlights, removeQueuedDemo } from './master_pane.js';
 import { startDemoContextMenu } from './demo_context_menu.js';
@@ -9,7 +9,7 @@ import { initRollFloors } from './roll_floors.js';
 import { renderDetailView, initDetailPane, shownDemos, updateStreakVisuals } from './detail_pane.js';
 import { startAfterDamage } from './after_damage_rows.js';
 import { createDetailDamageWarning, setDetailDamageWarning } from './detail_damage_warning.js';
-import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting, configCheckRequest } from './capture_pane.js';
+import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureBusy, isCaptureStarting, configCheckRequest } from './capture_pane.js';
 import { createBatchGuard } from './batch_guard.js';
 import { createBatchCatchUp, isBatchStillRunningInGame, isCatchUpMarking, isCatchUpPending } from './batch_catch_up.js';
 import { initRenderUI, checkRenderRecoveryOnStartup, finishedRenderOutputs } from './render_pane.js';
@@ -53,10 +53,11 @@ import { createDemoFolders } from './demo_folders.js';
 import { createLayoutSplits } from './layout_splits.js';
 import { startNavTabs } from './nav_tabs.js';
 import { startNewUi } from './new_ui_switch.js';
-import { startCloseGuard } from './close_guard.js';
+import { startCloseGuard, createPrepareToQuit } from './close_guard.js';
 import { readHlPath, startHlPathWatch } from './hl_path_watch.js';
 import { renderQueueFooter } from './queue_footer.js';
 import { startAppShortcuts } from './app_shortcuts.js';
+import { createDemoInUse } from './demo_in_use.js';
 import { createProjectDemos } from './project_demos.js';
 import { createLocalCopies } from './local_copies.js';
 import { createMissingDemos } from './missing_demos.js';
@@ -153,7 +154,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Review marks kept outside the project, for demos a scan adds (#848).
   const reviewLibrary = createReviewLibrary({
     getDemos: queue.getDemos, hasProjectFile: () => !!projectSession.currentPath(), isQuiet: isRescanRecentRunning,
-    onBroughtIn: (streaks) => { streaks.forEach(updateStreakVisuals); queue.refreshAfterRelocation(true); },
+    onBroughtIn: (streaks) => { streaks.forEach(updateStreakVisuals); queue.refreshAfterRelocation(true); }, settled: () => coveredDemos.settled(),
   });
   // Save / Load / New Session, the unsaved-changes prompt and the header's
   // session indicator: project_session.js. checkMissingDemos is declared
@@ -174,10 +175,10 @@ window.addEventListener("DOMContentLoaded", async () => {
     offerRescan: () => offerRescan(),
     getReviewSettings: () => hltvPick.getState(),
     setReviewSettings: (raw) => hltvPick.setState(raw),
-    onProjectFile: (path) => recentProjects.remember(path),
+    onProjectFile: (path) => recentProjects.remember(path), onSavedAs: setBatchProject,
     offerConvert: createProjectConvert({ persist: () => persistAppSettings() }).offerConvert,
     onProjectRenamed: (oldPath, newPath) => recentProjects.rename(oldPath, newPath),
-    refuseDuringBatch: batchGuard.refuseDuringBatch,
+    refuseDuringBatch: batchGuard.refuseDuringBatch, refuseDuringScan: () => refuseDuringScan(),
     onStatusChange: () => { queue.renderQueue(); queue.redrawSelected(); },
     getDemoGroups: demoGroups.getState, setDemoGroups: (raw) => { demoGroups.setState(raw); queueAttention.reset(); },
     offerCopies: () => coveredDemos.offerOnOpen(), getKeptCopies: () => coveredDemos.getKept(), setKeptCopies: (raw) => coveredDemos.setKept(raw),
@@ -273,7 +274,8 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Wires the Updates tab's buttons regardless of whether settings loaded —
   // only the startup auto-check itself is conditional on settings being
   // present. Not awaited: a background check shouldn't block startup.
-  initUpdater(settings, persistAppSettings, batchGuard);
+  initUpdater({ settings, persistSettings: persistAppSettings, batchGuard, isReviewing: () => reviewMode.isReviewing(),
+    prepareToQuit: createPrepareToQuit({ needsSavePrompt, requestUnsavedChangesConfirmation, flushReviewLibrary: reviewLibrary.flush, persistAppSettings }) });
   startWhatsNew();
   startHelpLinks();
   startCrashNotice(startProblemReport());
@@ -293,7 +295,8 @@ window.addEventListener("DOMContentLoaded", async () => {
     refreshQueue: queue.refreshAfterRelocation,
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
-    renameDemoPath: (from, to) => { renameDemoPath(from, to); renameMapWarningPath(from, to); }, offerOthers: (moved) => offerOthers(moved), onRelocated: (moves) => followRelocated(moves),
+    isInUse: createDemoInUse({ isReviewOf: (path) => reviewMode.isReviewOf(path) }),
+    renameDemoPath: (from, to) => { renameDemoPath(from, to); renameMapWarningPath(from, to); }, offerOthers: (moved, use) => offerOthers(moved, use), onRelocated: (moves) => followRelocated(moves),
   });
   const { checkMissingDemos, pickedDemosPresent, useFoundCopies, offerIdenticalCopies, locateDemoByHand } = projectDemos;
   // Files that go or come back while Studio is open, and Look again (#1964): missing_demos.js.
@@ -371,7 +374,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Add Demo Files / Add Folder, Cancel Scan and the scan itself:
   // queue_scan.js. Declared before anything can start a scan; the earlier
   // callers above reach triggerAutoScan and scanFor through closures.
-  const { triggerAutoScan, scanFor, addDemoFolder, addDroppedPaths, isScanning } = createQueueScan({
+  const { triggerAutoScan, scanFor, addDemoFolder, addDroppedPaths, isScanning, refuseDuringScan } = createQueueScan({
     getDemos: queue.getDemos,
     setSelectedDemoIdx: queue.setSelectedIdx,
     getSelectedDemoIdx: queue.getSelectedIdx,
@@ -507,8 +510,8 @@ window.addEventListener("DOMContentLoaded", async () => {
   // A batch that ran while Studio was closed (#545): mark its finished clips,
   // and offer to capture the ones it never got to (#20).
   createBatchCatchUp({ getDemos: queue.getDemos, getTakeIndex: () => takeIndex,
-    getSessionPath: projectSession.currentPath, onStatusChange: onHighlightStatusChange,
-    openProject, startCapture: startCaptureFromOffer, saveIfOnlyChange: projectSession.saveIfOnlyChange }).start();
+    getSessionPath: projectSession.currentPath, isLoading: projectSession.isLoading, onStatusChange: onHighlightStatusChange,
+    openProject, startCapture: startCaptureFromOffer, isCaptureBusy, saveIfOnlyChange: projectSession.saveIfOnlyChange }).start();
 
   // Window close and page reload with a batch running or unsaved work: close_guard.js.
   startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation,

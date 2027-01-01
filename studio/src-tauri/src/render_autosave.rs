@@ -11,6 +11,7 @@ use lock_recover::lock_or_recover;
 use native::hlcr::autosave::{
     EndedRow, RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus, RenderSessionData,
 };
+use native::hlcr::autosave_lock::{self, Claim};
 use native::hlcr::config::{RenderCodec, RenderColours, RenderConfig};
 use native::hlcr::scanner::{ClipData, ClipType};
 use native::hlcr::take_cleanup::attempt_stream;
@@ -47,6 +48,31 @@ pub(super) fn write_autosave_to(
         jobs: Vec::new(),
     };
     let mut held = lock_or_recover(render_session);
+    let session = session_of_rows(head, jobs, held.as_ref());
+    save_autosave_to(path, &session);
+    *held = Some(session);
+}
+
+/// [`write_autosave_to`] while a batch runs, for a scan, a Retry or a Reset
+/// that changed its rows: the batch keeps the settings it started with, which
+/// the held session has. `config` can be a later scan's (its folder, codec and
+/// rate), and stands in only when no session is held.
+pub(super) fn write_running_autosave_to(
+    path: &Path,
+    render_session: &Arc<Mutex<Option<RenderSessionData>>>,
+    jobs: &[RenderJobRuntime],
+    config: &RenderConfig,
+) {
+    let mut held = lock_or_recover(render_session);
+    let Some(started) = held.as_ref() else {
+        drop(held);
+        write_autosave_to(path, render_session, jobs, config);
+        return;
+    };
+    let head = RenderSessionData {
+        jobs: Vec::new(),
+        ..started.clone()
+    };
     let session = session_of_rows(head, jobs, held.as_ref());
     save_autosave_to(path, &session);
     *held = Some(session);
@@ -153,7 +179,7 @@ pub(super) fn sync_idle_autosave_to(
         None => return,
     };
     if !jobs.iter().any(|j| j.status == "Queued") {
-        let _ = std::fs::remove_file(path);
+        let _ = autosave_lock::remove(path);
         *held = None;
         return;
     }
@@ -254,8 +280,16 @@ fn is_entry_for(rj: &AutosaveJob, clip: &ClipData) -> bool {
 }
 
 /// Writes `session` to the recovery file at `path` (`autosave_path()` in the
-/// app, a scratch file in a test).
+/// app, a scratch file in a test). While another Studio's batch is in it,
+/// being rendered or left unfinished (`autosave_lock`), that one keeps it:
+/// this one's batch isn't saved until a write after that batch is gone.
 pub(super) fn save_autosave_to(path: &Path, session: &RenderSessionData) {
+    if let Claim::Refused { first } = autosave_lock::claim(path) {
+        if first {
+            log_markdown(crate::messages::render::AUTOSAVE_ANOTHER_STUDIOS);
+        }
+        return;
+    }
     let Ok(json) = serde_json::to_string_pretty(session) else {
         return;
     };
@@ -271,27 +305,65 @@ pub(super) fn save_autosave_to(path: &Path, session: &RenderSessionData) {
     }
 }
 
+/// How long a start's recovery check waits for another Studio to let go of the
+/// recovery file: after "Stop renders and close" the old one can hold it for
+/// about 2 s with its window already gone.
+const CLOSING_STUDIO_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The dialog's Discard: removes the recovery file at `path`. Another open
+/// Studio that recovered the batch meanwhile keeps it.
+pub(super) fn discard_autosave_at(path: &Path) -> std::io::Result<()> {
+    if !autosave_lock::take(path) {
+        return Ok(());
+    }
+    autosave_lock::remove(path)
+}
+
+fn read_autosave(path: &Path) -> Result<RenderSessionData, String> {
+    let json = std::fs::read_to_string(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => crate::messages::render::RECOVERY_GONE.to_string(),
+        _ => crate::messages::render::autosave_read_failed(path.display(), e),
+    })?;
+    serde_json::from_str(&json)
+        .map_err(|e| crate::messages::render::autosave_parse_failed(path.display(), e))
+}
+
 impl RenderManager {
     /// Reads the recovery file and installs its batch. The file stays: the
     /// batch is still unfinished, so closing Studio before Start offers it
-    /// again, and the end of the batch removes it (#1690).
+    /// again, and the end of the batch removes it (#1690). Refused when
+    /// another open Studio recovered or discarded the batch while this one's
+    /// dialog was up.
     pub(super) fn recover_from(
         &self,
         path: &Path,
         settings: &RecoverySettings,
     ) -> Result<Vec<RenderJobView>, String> {
-        let json = std::fs::read_to_string(path)
-            .map_err(|e| crate::messages::render::autosave_read_failed(path.display(), e))?;
-        let session: RenderSessionData = serde_json::from_str(&json)
-            .map_err(|e| crate::messages::render::autosave_parse_failed(path.display(), e))?;
+        if !autosave_lock::take(path) {
+            return Err(crate::messages::render::RECOVERED_ELSEWHERE.to_string());
+        }
+        let session = read_autosave(path).inspect_err(|_| autosave_lock::release(path))?;
         Ok(self.install_recovered(session, settings))
     }
 
+    /// The app's recovery check at a start: [`Self::recovery_offer_in`] once a
+    /// Studio that is still closing has let go of the file.
+    pub(super) fn recovery_offer_at_start(&self) -> Option<RenderAutosaveSummary> {
+        let path = autosave_path();
+        autosave_lock::wait_while_held_elsewhere(&path, CLOSING_STUDIO_WAIT);
+        self.recovery_offer_in(&path)
+    }
+
     /// What a start's recovery check offers from the file at `path`: nothing
-    /// while this process still holds a batch (an F5 reload, #771), when
-    /// there is no readable file, or when it has nothing left to render.
+    /// while this process still holds a batch (an F5 reload, #771) or another
+    /// open Studio does (it may be rendering it right now), when there is no
+    /// readable file, or when it has nothing left to render.
     pub(super) fn recovery_offer_in(&self, path: &Path) -> Option<RenderAutosaveSummary> {
         if self.holds_batch() {
+            return None;
+        }
+        if autosave_lock::held_elsewhere(path) {
+            log_markdown(crate::messages::render::RECOVERY_NOT_OFFERED);
             return None;
         }
         let json = std::fs::read_to_string(path).ok()?;
@@ -311,8 +383,8 @@ pub struct RenderAutosaveSummary {
 /// (cancelled rows and ones that had failed before are not, #1730):
 /// a scan into a recovered batch (and any scan of an older build, #2356)
 /// writes the autosave too, so one whose takes were all rendered before
-/// leaves a file with nothing left to render, and the prompt said "didn't
-/// finish cleanly" over "Pending: 0".
+/// leaves a file with nothing left to render, and the prompt
+/// offered a batch with "Pending: 0".
 fn recovery_summary(session: RenderSessionData) -> Option<RenderAutosaveSummary> {
     let pending_count = session
         .jobs

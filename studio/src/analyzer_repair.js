@@ -10,6 +10,7 @@ import { repairDemo } from './ipc_bridge.js';
 import { repairResultText } from './repair_view.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
+import { beginOutsideRepair } from './queue_demo_jobs.js';
 import { splitDoneToastType } from './split_left_out.js';
 import { showToast } from './toast.js';
 import { samePath } from './path_display.js';
@@ -48,7 +49,8 @@ export async function repairAnalyzedDemo(path, update, { relistFolderOf, open })
  * after; opens the first map's demo when it split.
  */
 export async function repairSplitAnalyzedDemo(path, update, { relistFolderOf, open }) {
-  const { result, written, already, cutShort, leftOut } = await repairThenSplit(path, update);
+  const endRepair = beginOutsideRepair(path);
+  const { result, written, already, cutShort, leftOut } = await repairThenSplit(path, update).finally(endRepair);
   if (!written) return repairResultText(result);
   const text = repairSplitDoneText(result, written, leftOut, already, cutShort);
   showToast(text, splitDoneToastType(leftOut), 6000);

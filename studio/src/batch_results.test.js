@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { batchCaughtUp, batchEnded, batchStarted, lastBatch, onLastBatch, resultsOf, takeLabel, preGameLine, deletedTakeKeys, rowAfterDelete, withDeletedTakes } from './batch_results.js';
+import { batchCaughtUp, batchEnded, batchPatched, batchStarted, lastBatch, onLastBatch, resultsOf, takeLabel, preGameLine, deletedTakeKeys, rowAfterDelete, withDeletedTakes } from './batch_results.js';
 import { STRINGS } from './strings.js';
 
 const dispatch = (over = {}) => ({
@@ -124,6 +124,16 @@ describe('resultsOf', () => {
     expect(rows.map((r) => r.status)).toEqual(['ok', 'no_video']);
     expect(totals.captured).toBe(1);
     expect(STRINGS.BATCH_RESULTS.STATUS.no_video).toContain("ffmpeg.ini");
+  });
+
+  it('shows a take of another picture size with both sizes, not Captured', () => {
+    const { rows, totals } = resultsOf({
+      blocks: [block({ captured: false, renderable: false, clip_verdict: null, wrong_size: { asked: [854, 480], got: [640, 480] } })],
+    }, dispatch());
+    expect(rows[0].status).toBe('wrong_size');
+    expect(totals.captured).toBe(0);
+    expect(STRINGS.BATCH_RESULTS.wrongSize(rows[0].wrongSize)).toBe("Came out at 640x480, not 854x480: the game doesn't have that size (not captured)");
+    expect(STRINGS.BATCH_RESULTS.wrongSize({ asked: [854, 480], got: [800, 600] })).toBe('Came out at 800x600, not 854x480 (not captured)');
   });
 
   it("shows an OBS take salvaged after OBS's stop failed as cut off, not Captured (#2066)", () => {
@@ -274,6 +284,30 @@ describe('a batch that ran while Studio was closed', () => {
     expect(last.rows[1].text).toContain('the game closed');
   });
 
+  it("shows an OBS take whose note can't be read as maybe cut off, with its folder", () => {
+    vi.stubGlobal('document', { querySelector: () => null });
+    batchCaughtUp({
+      streak_uids: ['a'],
+      blocks: [block({ captured: false, renderable: false, obs_state_unreadable: true, bytes: 900000, take_folder: 'D:/cap/s1/b0' })],
+    }, []);
+    expect(lastBatch().rows[0]).toMatchObject({
+      status: 'obs_state_unreadable',
+      text: "Its OBS note can't be read, so it may be cut off (partial take, not captured)",
+      folder: 'D:/cap/s1/b0',
+    });
+  });
+
+  it('keeps why a batch played patched copies until the next batch starts', () => {
+    vi.stubGlobal('document', { querySelector: () => null });
+    batchStarted();
+    batchPatched('no hook DLL');
+    batchEnded('completed', '');
+    expect(lastBatch().patchedLine).toBe(STRINGS.BATCH_RESULTS.patched('no hook DLL'));
+    batchStarted();
+    batchEnded('completed', '');
+    expect(lastBatch().patchedLine).toBe('');
+  });
+
   it('says where a setting is as the look that shows does', () => {
     vi.stubGlobal('document', { querySelector: () => null, documentElement: { classList: { contains: () => true } } });
     batchStarted();
@@ -297,11 +331,11 @@ describe('recordedAcrossFreeze (#2388)', () => {
   const text = STRINGS.BATCH_RESULTS.recordedAcrossFreeze;
 
   it("says one freeze's rough length in whole seconds, after the word (#2406's review, findings 2 and 4)", () => {
-    expect(text([40.4])).toBe('Captured, but recorded across a freeze of about 40 s: the video holds a still picture for that time');
-    expect(text([80.2])).toBe('Captured, but recorded across a freeze of about 80 s: the video holds a still picture for that time');
+    expect(text([40.4])).toBe('Captured, but across a freeze of about 40 s: the video holds a still picture for that time');
+    expect(text([80.2])).toBe('Captured, but across a freeze of about 80 s: the video holds a still picture for that time');
   });
 
   it('counts several freezes and adds up their lengths', () => {
-    expect(text([25.4, 30.4])).toBe('Captured, but recorded across 2 freezes, about 56 s in all: the video holds a still picture for that time');
+    expect(text([25.4, 30.4])).toBe('Captured, but across 2 freezes, about 56 s in all: the video holds a still picture for that time');
   });
 });

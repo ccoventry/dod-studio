@@ -3,10 +3,7 @@
 // assembles (#604).
 
 import { counted, plural } from '../plural.js';
-
-/** `text` as the end of a sentence. A clock time can bring its own full stop
- *  ("8:27 p.m." in some of Windows' languages), and then gets no second one. */
-const ended = (text) => (text.endsWith('.') ? text : `${text}.`);
+import { ended } from '../sentence_end.js';
 
 export const REPORT_STRINGS = {
   REPORT: {

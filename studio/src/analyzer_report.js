@@ -12,6 +12,7 @@
 
 import { worldToOverview, engagementByWeapon, engagementOverall, unitsToMetres } from './kill_map.js';
 import { killDistanceLookup, playerDistanceSummaries } from './kill_distance.js';
+import { createOverviewLookup } from './overview_lookup.js';
 import { travelSummary } from './player_travel.js';
 // Its own area's text, not the whole catalog: the web analyzer downloads this.
 import { ANALYZER_STRINGS as STRINGS } from './strings/analyzer.js';
@@ -20,7 +21,7 @@ import { escapeHtml as esc } from './html.js';
 import { renderFlagsTab } from './analyzer_flags.js';
 import { steamIdForms, deathmsgShowOnlyLine } from './steam_ids.js';
 import {
-  teamColor, teamLabel, durSecs, formatDuration, demoPlaybackSecs, formatGameTime,
+  teamColor, teamLabel, durSecs, recordingBegan, clockSpan, formatDuration, demoPlaybackSecs, formatGameTime,
   isConnected, playerClientId, mortalityLifespans, groupConsecutiveWeapons,
 } from './analyzer_report_logic.js';
 
@@ -206,7 +207,7 @@ function renderSummaryTab(container) {
     const last = rounds[rounds.length - 1];
     const startTime = first.Active ? first.Active.start_time : first.Completed.start_time;
     const endTime = last.Completed ? last.Completed.end_time : st.current_time;
-    return formatDuration(Math.max(0, durSecs(endTime.viewdemo_offset) - durSecs(startTime.viewdemo_offset)));
+    return formatDuration(clockSpan(startTime, endTime, recordingBegan(st)).lengthSecs);
   })();
 
   container.innerHTML = `
@@ -704,8 +705,23 @@ function renderTimelineTab(container) {
   const axisSeries = timeline.filter(([, t]) => t === 'Axis').map(([time, , score]) => [durSecs(time.viewdemo_offset), score]);
 
   const canvas = container.querySelector('#analyzer-timeline-canvas');
-  const points = drawTimelineChart(canvas, alliesSeries, axisSeries, alliesColor, axisColor, alliesLabel, STRINGS.ANALYZER.AXIS_LABEL);
-  initTimelineTooltip(canvas, container.querySelector('#analyzer-timeline-tooltip'), points);
+  const tooltip = container.querySelector('#analyzer-timeline-tooltip');
+  let points = [];
+  const draw = () => {
+    points = drawTimelineChart(canvas, alliesSeries, axisSeries, alliesColor, axisColor, alliesLabel, STRINGS.ANALYZER.AXIS_LABEL);
+  };
+  draw();
+  initTimelineTooltip(canvas, tooltip, () => points);
+
+  // The chart is drawn for one width: at another it is stretched, and the
+  // mouse no longer meets the points where they were drawn.
+  const resized = new ResizeObserver(() => {
+    if (!canvas.isConnected) { resized.disconnect(); return; } // Another tab or demo took its place.
+    if (canvas.clientWidth === 0 || canvas.clientWidth === canvas.width) return; // Hidden, or as drawn.
+    draw();
+    tooltip.style.display = 'none';
+  });
+  resized.observe(canvas);
 }
 
 function drawTimelineChart(canvas, seriesA, seriesB, colorA, colorB, labelA, labelB) {
@@ -788,9 +804,10 @@ function drawTimelineChart(canvas, seriesA, seriesB, colorA, colorB, labelA, lab
 }
 
 // Dev's egui_plot had a built-in hover tooltip (label_formatter); the canvas
-// reimplementation needs its own nearest-point hit test.
-function initTimelineTooltip(canvas, tooltip, points) {
-  if (!canvas || !tooltip || points.length === 0) return;
+// reimplementation needs its own nearest-point hit test. `getPoints` gives the
+// points of the chart as last drawn.
+function initTimelineTooltip(canvas, tooltip, getPoints) {
+  if (!canvas || !tooltip) return;
   const HIT_RADIUS_PX = 14;
   canvas.addEventListener('mousemove', (e) => {
     const rect = canvas.getBoundingClientRect();
@@ -798,7 +815,7 @@ function initTimelineTooltip(canvas, tooltip, points) {
     const my = e.clientY - rect.top;
     let nearest = null;
     let nearestDist = HIT_RADIUS_PX;
-    for (const p of points) {
+    for (const p of getPoints()) {
       const d = Math.hypot(p.px - mx, p.py - my);
       if (d < nearestDist) { nearest = p; nearestDist = d; }
     }
@@ -818,17 +835,11 @@ function initTimelineTooltip(canvas, tooltip, points) {
 
 // ── Kill Map (#448) ───────────────────────────────────────────────────────────
 
-// One overview lookup per demo, shared by every visit to the tab: it reads and
-// base64-encodes an image, so it is not redone on each render.
-let overviewLookup = { key: null, promise: null };
+const overviews = createOverviewLookup((...args) => host.loadMapOverview(...args));
 
 function overviewForReport(r) {
-  const key = `${r.file_path}|${r.demo_info.map_name}`;
-  if (overviewLookup.key !== key) {
-    const gamePath = document.querySelector('#hl-path-input')?.value?.trim() || '';
-    overviewLookup = { key, promise: host.loadMapOverview(gamePath, r.file_path, r.demo_info.map_name) };
-  }
-  return overviewLookup.promise;
+  const gamePath = document.querySelector('#hl-path-input')?.value?.trim() || '';
+  return overviews.of(gamePath, r.file_path, r.demo_info.map_name);
 }
 
 function renderKillMapTab(container) {
@@ -949,12 +960,11 @@ function engagementTable(kills) {
 function renderRoundsTab(container) {
   const rounds = report.state.rounds || [];
   const completed = rounds.filter((r) => r.Completed).map((r) => r.Completed);
+  const began = recordingBegan(report.state);
   let matchDurationSecs = 0;
 
   const rows = completed.map((r, i) => {
-    const startSecs = durSecs(r.start_time.viewdemo_offset);
-    const endSecs = durSecs(r.end_time.viewdemo_offset);
-    const roundDurSecs = Math.max(0, endSecs - startSecs);
+    const { startSecs, lengthSecs: roundDurSecs } = clockSpan(r.start_time, r.end_time, began);
     matchDurationSecs += roundDurSecs;
 
     let winnerCell = '', killsCell = '', color = '#ffffff';

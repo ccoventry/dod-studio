@@ -13,12 +13,13 @@ import { refreshMapWarnings } from './map_warnings.js';
 import { refreshTeamsPane } from './teams_pane.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { scanIsCurrent } from './scan_version.js';
-import { fillFileTails, keepWhatItHeld, noteWhatTheyHold, queuedDemo } from './demo_identity.js';
+import { fillFileTails, keepWhatItHeld, noteWhatTheyHold, queuedDemos } from './demo_identity.js';
 import { applyRescanWork, matchRescanHighlights, rescanReport } from './rescan_carry.js';
 import { keepSetAside } from './set_aside.js';
 import { updateStreakVisuals } from './detail_pane.js';
-import { splitIdenticalCopies, splitKeptOriginals } from './demo_copies.js';
-import { fileNameOf, samePath } from './path_display.js';
+import { splitIdenticalCopies, splitKeptOriginals, withoutRemoved, rowsByPath, keepRowsPath } from './demo_copies.js';
+import { fileNameOf, namesApart, samePath } from './path_display.js';
+import { SCAN_HOLDS_PROJECT_LINE } from './project_log.js';
 import { parseClock, timeLeftText, scanEndLogLine, scanFailedLogLine } from './scan_progress.js';
 import { learnFromScan } from './rescan_estimate.js';
 import { forgetRepairTry } from './repair_status.js';
@@ -144,6 +145,9 @@ export function createQueueScan({
   // Scans running or waiting their turn: the buttons are disabled, and a
   // drop waits (#530). Scans run one at a time (`triggerAutoScan`).
   let scansInFlight = 0;
+  // Those whose demos aren't in the queue yet: they go into whichever project
+  // is open when they come, so the project they were added to stays open.
+  let scansToMerge = 0;
   let scanChain = Promise.resolve();
 
   // Draws the queue as it stands: after a failed scan, in place of the
@@ -199,7 +203,7 @@ export function createQueueScan({
   // added anything (e.g. while it was still listing a whole drive's
   // folders, #843), `copies`, the files it left out as identical copies of a
   // row in the queue (`{ demo, sameAs }`, #21), `copiesGone`, those whose row
-  // left the queue while it ran, and `added` (runScan).
+  // left the queue while it ran or whose other file couldn't be read, and `added` (runScan).
   function scanFor(pathsToScan, options = {}) {
     if (!pathsToScan || pathsToScan.length === 0) return Promise.resolve({ ok: false, cancelled: false, addedNothingCancelled: false, added: [] });
     const within = options?.within ?? null;
@@ -209,16 +213,33 @@ export function createQueueScan({
       }));
     }
     scansInFlight += 1;
-    const run = scanChain.then(() => runScan(pathsToScan, options));
+    scansToMerge += 1;
+    let waiting = true;
+    const onMerged = () => {
+      if (waiting) scansToMerge -= 1;
+      waiting = false;
+    };
+    const run = scanChain.then(() => runScan(pathsToScan, { ...options, onMerged })).finally(onMerged);
     scanChain = run.catch(() => {}); // keeps the chain alive; the caller of the run handles its error
     // The copies question waits for the user, so it comes after this
     // scan's turn, not inside it: the next scan need not wait for an answer.
     return run
       .then(async (r) => {
-        if (r.copies.length > 0) await offerIdenticalCopies(r.copies, r.pickedFiles);
+        if (r.copies.length > 0) await askAboutCopies(r);
         return r;
       })
       .finally(() => { scansInFlight -= 1; });
+  }
+
+  // The scan has ended and its demos are in: a question that fails is said and logged,
+  // never the scan's own error.
+  async function askAboutCopies({ copies, pickedFiles }) {
+    try {
+      await offerIdenticalCopies(copies, pickedFiles);
+    } catch (err) {
+      logFrontendEvent(STRINGS.MAIN.identicalCopiesFailedLog(copies.length, err));
+      showToast(STRINGS.MAIN.identicalCopiesFailedToast(copies.length), 'warning', 12000);
+    }
   }
 
   // `onScanId(id)` tells the caller which scan it is waiting for, so it can
@@ -226,6 +247,8 @@ export function createQueueScan({
   // result is the paths of the demos this scan put in as new rows (not the
   // ones it rescanned), and `onAdded(added)` hears them as soon as they are
   // in, so a caller whose wait rejects later still knows them (queue_swap.js).
+  // `onMerged()` is told once its demos are in and the copies settled: another
+  // project can be opened from then on (refuseDuringScan).
   // `beforeGrouping(demos, { cancelled, copies })` is handed the demos the scan put
   // in the queue, in the scan's turn before the match grouping runs: a demo
   // that stands in for another (a repair's, #2081) takes its place in its
@@ -239,7 +262,7 @@ export function createQueueScan({
   // and would be left out as its copy (#21).
   async function runScan(pathsToScan, {
     pickedFiles = false, leaveOutCopies = false, settle = null, besides = null, staysOpen = false, within = null, onScanId = null, onAdded = null,
-    beforeGrouping = null,
+    beforeGrouping = null, onMerged = () => {},
   } = {}) {
     const addedDemos = [];
     const addedPaths = () => addedDemos.map((d) => d.path);
@@ -282,11 +305,11 @@ export function createQueueScan({
       // past the analyzer cache when their file is another one now. One with
       // no key goes too, so its file is never taken for a new one's copy.
       const beside = () => getDemos().filter((d) => !(besides && samePath(d.path, besides.path)));
-      const known = beside().map((d) => queuedDemo(d, !scanIsCurrent(d)));
+      const known = queuedDemos(beside(), scanIsCurrent);
       const outcome = await scanDirectory(mine.id, pathsToScan, known, readScanWorkers(), { includeSubfolders: includeSubfolders(), gamePath: gamePath() });
-      const {
-        demos: scanned, unchanged, copies: unparsedCopies = [], cancelled = false,
-      } = outcome;
+      const { unchanged, copies: unparsedCopies = [], cancelled = false } = outcome;
+      // A swap's scan (`besides`) asked for its pieces itself, whatever their rows did.
+      const scanned = besides ? outcome.demos : withoutRemoved(outcome.demos, known, getDemos());
       const addedNothingCancelled = cancelled && scanned.length === 0;
       const endsFilled = fillFileTails(getDemos(), outcome.file_tails, known);
       if (endsFilled > 0) {
@@ -308,31 +331,34 @@ export function createQueueScan({
       identical.forEach((c) => {
         // `queued`: a row whose file is unchanged. A changed one counts only by
         // its new scan, which a cancel or a failed read leaves out.
-        const sameAs = (c.queued ? getDemos() : newlyScanned).find((d) => samePath(d.path, c.same_as));
+        // One left out itself, as a row's copy, stands for that row.
+        const sameAs = (c.queued ? getDemos() : newlyScanned).find((d) => samePath(d.path, c.same_as))
+          ?? copies.find((other) => samePath(other.demo.path, c.same_as))?.sameAs;
         const demo = { path: c.path, name: fileNameOf(c.path) };
         if (sameAs) copies.push({ demo, sameAs });
-        else copiesGone.push({ demo, sameAs: { path: c.same_as, name: fileNameOf(c.same_as) } });
+        else copiesGone.push({ demo, sameAs: { path: c.same_as, name: fileNameOf(c.same_as) } }); // `sameAs` couldn't be read, or its row is gone
       });
       copies.forEach((c) => { c.queued = getDemos().some((d) => samePath(d.path, c.sameAs.path)); });
 
-      // Merge: replace any existing demo with the same path, append new ones.
+      // Merge: replace any existing demo with the same path (Windows paths: any case, either slash), append new ones.
       // (Prior behavior replaced the whole master list with the result of
       // re-scanning everything in `scanPaths`, which is what caused a single
       // "Add Demo Files" click to report hundreds of demos.)
-      const indexByPath = new Map(getDemos().map((d, i) => [d.path, i]));
+      const rows = rowsByPath(getDemos());
       const rescans = [];
       newlyScanned.forEach((demo) => {
         // Added back, or changed on disk: what a repair of it came to may
         // not hold for the file now (its repair deleted, a fresh copy over
         // it), so Highlight Details offers Repair again (#1974).
         forgetRepairTry(demo.path);
-        const existingIdx = indexByPath.get(demo.path);
+        const existingIdx = rows.of(demo.path);
         if (existingIdx !== undefined) {
           // A re-scan produces brand new streak objects, so replacing
           // outright would wipe every status, mark, note and Kill Range
           // edit on this demo: carry that work across (rescan_carry.js), and
           // keep with the demo what this scan doesn't have.
           const previous = getDemos()[existingIdx];
+          keepRowsPath(demo, previous.path);
           const result = matchRescanHighlights(previous, demo);
           keepWhatItHeld(demo, previous);
           renameUidsInTakeIndex(getTakeIndex(), applyRescanWork(previous, result));
@@ -343,7 +369,7 @@ export function createQueueScan({
           rescans.push({ previous, result });
           getDemos()[existingIdx] = demo;
         } else {
-          indexByPath.set(demo.path, getDemos().length);
+          rows.add(demo.path, getDemos().length);
           getDemos().push(demo);
           addedDemos.push(demo);
         }
@@ -416,6 +442,7 @@ export function createQueueScan({
         document.querySelector('#hl-path-input')?.value?.trim() || ''
       );
       refreshTeamsPane();
+      onMerged();
       // Which match and half each demo is (#685), from the analyzer cache
       // the scan just warmed: the scan's last step, on its bar (#951). It
       // takes a moment, more when the queue is grouped by match and some
@@ -439,6 +466,8 @@ export function createQueueScan({
           name: fileNameOf(c.path), partner: fileNameOf(c.same_as), queued: Boolean(c.queued),
         }))), 'info', 12000);
       }
+      // A swap (`besides`) says itself which of its files stay out (queue_swap.js, copy_switch.js).
+      if (!besides && !cancelled && copiesGone.length > 0) showToast(STRINGS.MAIN.copiesGoneToast(copiesGone.map(copyNames)), 'warning', 12000);
       const { offered, orphaned } = splitByQueuedOriginal(copies);
       if (orphaned.length > 0) logFrontendEvent(STRINGS.COVERED_DEMOS.identicalLeftOutLog(orphaned.length, fileNameOf(orphaned[0].demo.path), fileNameOf(orphaned[0].sameAs.path)));
       return { ok: true, cancelled, addedNothingCancelled, copies: offered, copiesGone: [...copiesGone, ...orphaned], pickedFiles, added: addedPaths() };
@@ -459,6 +488,12 @@ export function createQueueScan({
       if (active === mine) active = null;
       progress.end(job, endLine);
     }
+  }
+
+  // A left-out file and the one it was taken for a copy of, by names that tell them apart.
+  function copyNames({ demo, sameAs }) {
+    const [name, other] = namesApart([demo.path, sameAs.path]);
+    return { name, other };
   }
 
   // The scan's demos are in the queue whatever happens here: a failure
@@ -551,5 +586,14 @@ export function createQueueScan({
     for (const folder of [...folders].reverse()) await rememberRecentFolder(folder);
   }
 
-  return { triggerAutoScan, scanFor, addDemoFolder, addDroppedPaths, isScanning: () => scansInFlight > 0 };
+  /** While a scan's demos are still to come in, refuses to put another project
+   *  in this one's place, with a toast, and returns true (project_session.js). */
+  function refuseDuringScan() {
+    if (scansToMerge === 0) return false;
+    logFrontendEvent(SCAN_HOLDS_PROJECT_LINE);
+    showToast(STRINGS.MAIN.SCAN_HOLDS_PROJECT, 'warning', 8000);
+    return true;
+  }
+
+  return { triggerAutoScan, scanFor, addDemoFolder, addDroppedPaths, refuseDuringScan, isScanning: () => scansInFlight > 0 };
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { coversToday, shellPages, pageAt, configTabFor, isSettingsTab, ownPage, projectCard } from './page_shell_logic.js';
+import { coversToday, shellPages, pageAt, configTabFor, isSettingsTab, ownPage, projectCard, countText, nameWithCount } from './page_shell_logic.js';
 
 const TABS = ['workspace', 'demo-auditor', 'demo-analyzer', 'hd-textures', 'overviews', 'blender'].map((nav) => ({ nav, label: nav }));
 const ids = (group) => group.pages.map((p) => p.id);
@@ -87,11 +87,23 @@ it('covers today’s page with the frame’s own pages, and the queue with every
   expect([demos, blender, null].map(coversToday)).toEqual([false, false, false]);
 });
 
+it('a page\'s count has commas, and is not there for none (part of #2273)', () => {
+  expect([0, undefined, 7, 43053].map(countText)).toEqual(['', '', '7', '43,053']);
+});
+
+it('a page is read out with its count (part of #2273)', () => {
+  expect([0, undefined, 43053].map((n) => nameWithCount('Demos', n))).toEqual(['Demos', 'Demos', 'Demos, 43,053']);
+});
+
 describe('projectCard', () => {
   it('names a saved project after its file and gives the whole path to hover', () => {
     expect(projectCard({ path: 'D:\\Movies\\WSOD 25.dodstudio', unsaved: false, clips: 1, demos: 2 })).toEqual({
       name: 'WSOD 25', line: '1 clip · 2 demos', newer: false, title: 'D:\\Movies\\WSOD 25.dodstudio', unsaved: false,
     });
+  });
+
+  it('writes its counts with commas (part of #2273)', () => {
+    expect(projectCard({ path: null, clips: 1200, demos: 43053 }).line).toBe('1,200 clips · 43,053 demos');
   });
 
   it('takes the ending off an old .json project, and no other', () => {

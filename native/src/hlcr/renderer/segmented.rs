@@ -169,7 +169,8 @@ impl SegmentFolder {
 }
 
 /// Removes segment folder `dir` and everything in it, and the segments root
-/// when that leaves it empty. Returns how many finished segments went.
+/// when that leaves it empty, trying for a moment while another program has
+/// one of them open. Returns how many finished segments went. Blocking.
 fn remove_segment_dir(dir: &Path) -> usize {
     let finished = std::fs::read_dir(dir)
         .map(|entries| {
@@ -179,7 +180,7 @@ fn remove_segment_dir(dir: &Path) -> usize {
                 .count()
         })
         .unwrap_or(0);
-    if let Err(e) = std::fs::remove_dir_all(dir)
+    if let Err(e) = partial_output::retrying(|| std::fs::remove_dir_all(dir))
         && e.kind() != std::io::ErrorKind::NotFound
     {
         crate::log_markdown(&msg::segments_left(dir.display(), e));
@@ -277,8 +278,9 @@ struct Stopped {
 /// `job` as a segmented render, or `None` when it renders in one piece:
 /// "Resumable renders" is off, `segment_plan::plan` says so, FFmpeg isn't
 /// given settings for the codec, or another render (or a sweep) has this
-/// key's folder, which is logged.
-pub(super) fn prepare(job: &RenderJob, fps_used: u32) -> Option<Prepared> {
+/// key's folder, which is logged. Stopped segments are looked for in
+/// `export_dirs`, the export folders that are connected.
+pub(super) fn prepare(job: &RenderJob, fps_used: u32, export_dirs: &[PathBuf]) -> Option<Prepared> {
     if !job.config.resumable_renders {
         return None;
     }
@@ -291,7 +293,7 @@ pub(super) fn prepare(job: &RenderJob, fps_used: u32) -> Option<Prepared> {
         crate::log_markdown(&msg::segments_busy(&job.job_id));
         return None;
     };
-    let stopped = find_stopped(&job.config.export_directories, &key, &plan);
+    let stopped = find_stopped(export_dirs, &key, &plan);
     Some(Prepared {
         plan,
         key,
@@ -868,7 +870,7 @@ async fn join_segments(
         clear_speed();
     }
     match end {
-        RunEnd::Succeeded { last_frame, .. } => {
+        RunEnd::Succeeded { last_frame, log } => {
             let container = count_frames(&output.partial, render.encode.file_ext);
             let check = check_frames(container, last_frame, render.plan.total_frames);
             if matches!(check, FrameCheck::Short(_)) {
@@ -893,10 +895,15 @@ async fn join_segments(
                 FrameCheck::Whole => {}
             }
             crate::log_markdown(&msg::segments_joined(&job.job_id, count, began.elapsed()));
+            if let Some(line) = log
+                .and_then(|log| msg::join_complained(&job.job_id, job.take_folder.display(), &log))
+            {
+                crate::log_markdown(&line);
+            }
             // Named before the segments go: Studio closing in between leaves
             // the clip, or the segments to join again, never neither. The
             // job's `Finished` waits for the removal.
-            let named = name_output(job, output);
+            let named = name_output(job, output, None);
             render.folder.remove().await;
             send_named(job, named);
         }

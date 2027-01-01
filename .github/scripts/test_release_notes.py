@@ -248,12 +248,13 @@ class Supersedes(unittest.TestCase):
         self.assertFalse(any(line.startswith("warning:") for line in log))
 
     def test_superseder_without_a_note_warns_and_still_drops(self):
-        for own in ("Release note: none", "no note line at all"):
+        for own in ("Release note: none", "Release note: Changed: none", "no note line at all"):
             with self.subTest(own=own):
                 prs = [
                     PullRequest(5, "old", "Release note: New: Old thing"),
                     PullRequest(6, "internal", "Release note: none"),
-                    PullRequest(9, "remove", f"{own}\nSupersedes release note: #5 #6"),
+                    PullRequest(7, "internal too", "Release note: Changed: none"),
+                    PullRequest(9, "remove", f"{own}\nSupersedes release note: #5 #6 #7"),
                 ]
                 kept, log = apply_supersedes(prs)
                 self.assertEqual(self.numbers(kept), [9])

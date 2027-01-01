@@ -1,7 +1,7 @@
 //! The filter a render's picture goes through before its encoder, put
 //! together from the modules that each fix one thing about it.
 
-use super::chroma_siting::GivenUp;
+use super::ffmpeg_run::GivenUp;
 use super::{RenderJob, bottom_up_rows, chroma_siting, colour_matrix};
 
 /// `job`'s filter chain, in the order its steps must run: the chroma location

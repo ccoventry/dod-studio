@@ -19,7 +19,7 @@ on:
     # start a run that cancels the PR's own.
     types: [opened, synchronize, reopened, ready_for_review]
     # Deliberately no paths-ignore for **.md/docs/**: dev-protection's
-    # ruleset requires these three checks by name on every PR, and GitHub
+    # ruleset requires these checks by name on every PR, and GitHub
     # only skips a workflow when *every* changed file matches
     # paths-ignore. A PR that manages to do that would trigger no check
     # runs at all and sit stuck as "expected, waiting" with no way to
@@ -422,6 +422,19 @@ jobs:
           npx playwright test --test-list "$RUNNER_TEMP/mine.txt" --list > "$RUNNER_TEMP/found.txt"
           python ../.github/scripts/e2e_shard.py --check "$RUNNER_TEMP/mine.txt" "$RUNNER_TEMP/found.txt"
           npx playwright test --test-list "$RUNNER_TEMP/mine.txt"
+
+      # What Playwright wrote for each failed test, a picture of the page
+      # included (studio/playwright.config.js), so its cause needn't be guessed
+      # from the log. The attempt is in the name so that a re-run's sit beside
+      # the first run's.
+      - name: Keep what the failed tests left
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: page-tests-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: studio/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
   # The check the rulesets require by this name: green only when every shard
   # passed, or were skipped with no frontend change (the same pattern as

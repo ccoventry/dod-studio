@@ -10,7 +10,7 @@
 // later puts them in the same way, without writing them again
 // (queue_split.js, queue_repair.js).
 
-import { logFrontendEvent } from './ipc_bridge.js';
+import { filesExist, logFrontendEvent } from './ipc_bridge.js';
 import { fileNameOf, namesApart, pathKey, samePath } from './path_display.js';
 import { splitStatus } from './split_status.js';
 import { STRINGS } from './strings.js';
@@ -45,10 +45,12 @@ export const COPY_UNUSED = Object.freeze({ LEFT: 'left', FILE_MISSING: 'file-mis
  *
  * Otherwise the original stays, and the demos this scan added come out
  * again (one that was in the queue before, or that another scan added
- * meanwhile, is left in). `app.onMissing(files, copies)`, when given, hears
- * what a finished scan left out, for the caller's toast: the file names, and
- * apart from them the files left out as identical copies of a row that can't
- * stand for them, `[{ file, row, why }]` (`why` a COPY_UNUSED).
+ * meanwhile, is left in). `app.onMissing(files, copies, unread)`, when given, hears
+ * what a finished scan left out, for the caller's toast: the names of the files
+ * that are gone, and apart from them the files left out as identical copies of
+ * a row that can't stand for them, `[{ file, row, why }]` (`why` a
+ * COPY_UNUSED), and the names of those there but not added, as one the scan
+ * couldn't read.
  *
  * `opts.beforeGrouping(rows)`, when given, runs in the scan's turn (as
  * runScan's) only when the swap would go ahead then: not after a Cancel
@@ -145,19 +147,29 @@ export async function swapInScanned(app, original, paths, opts = {}) {
     }
     if (!finished) {
       takeBack();
-      if (!result?.ok) splitStatus.forget(original.path);
+      if (!result?.ok) {
+        splitStatus.forget(original.path);
+        // A scan of files that are all gone fails as a whole, so none was missed one by one.
+        const gone = await goneFrom(paths, original);
+        if (gone.length > 0) {
+          logFrontendEvent(STRINGS.MAIN.queueSwapMissingLog(name, gone));
+          app.onMissing?.(gone, []);
+        }
+      }
       return null;
     }
     const missing = paths.filter((p) => !usableRowOf(p));
     if (missing.length > 0) {
-      const { files, copies } = splitByCopy(missing, [...(result.copies ?? []), ...(result.copiesGone ?? [])], { original, rowOf });
-      if (files.length > 0) {
-        logFrontendEvent(STRINGS.MAIN.queueSwapMissingLog(name, files));
-        splitStatus.forget(original.path);
-      }
-      if (copies.length > 0) logFrontendEvent(STRINGS.MAIN.queueSwapCopyLog(name, copies));
-      app.onMissing?.(files, copies);
+      const { left, copies } = splitByCopy(missing, [...(result.copies ?? []), ...(result.copiesGone ?? [])], { original, rowOf });
       takeBack();
+      const files = left.length > 0 ? await goneFrom(left, original) : [];
+      const unread = left.map(fileNameOf).filter((file) => !files.includes(file));
+      // A piece the scan couldn't read may be cut short, and is then split again.
+      if (left.length > 0) splitStatus.forget(original.path);
+      if (files.length > 0) logFrontendEvent(STRINGS.MAIN.queueSwapMissingLog(name, files));
+      if (unread.length > 0) logFrontendEvent(STRINGS.MAIN.queueSwapUnreadLog(name, unread));
+      if (copies.length > 0) logFrontendEvent(STRINGS.MAIN.queueSwapCopyLog(name, copies));
+      app.onMissing?.(files, copies, unread);
       return null;
     }
     if (!placed) opts.beforeGrouping?.(rows());
@@ -172,6 +184,14 @@ export async function swapInScanned(app, original, paths, opts = {}) {
   } finally {
     underWay.delete(mine);
   }
+}
+
+/** The names of `paths`' files that aren't there any more; none when that
+ *  can't be told, as when `original`'s file isn't there either: the drive may
+ *  only be away. */
+async function goneFrom(paths, original) {
+  const [originalThere, ...there] = await filesExist([original.path, ...paths]) ?? [];
+  return originalThere ? paths.filter((_, i) => !there[i]).map(fileNameOf) : [];
 }
 
 /** `opts.beforeGrouping`'s step for a demo in a demo group (#2081, #2263): the
@@ -237,21 +257,21 @@ function logStandIns(name, paths, rows) {
   if (copies.length > 0) logFrontendEvent(STRINGS.MAIN.queueSwapStandInLog(name, copies));
 }
 
-/** The `missing` paths as onMissing's `{ files, copies }`: a path among
- *  `scanCopies` is there on disk, and was left out as an identical copy of a
- *  row that can't stand for it. */
+/** The `missing` paths as `{ left, copies }`: a path among `scanCopies` is
+ *  there on disk, and was left out as an identical copy of a row that can't
+ *  stand for it (onMissing's `copies`); `left` are the other paths. */
 function splitByCopy(missing, scanCopies, { original, rowOf }) {
-  const files = [];
+  const left = [];
   const copies = [];
   missing.forEach((path) => {
     const copy = scanCopies.find((c) => samePath(c.demo.path, path));
     if (!copy) {
-      files.push(fileNameOf(path));
+      left.push(path);
       return;
     }
     const why = samePath(copy.sameAs.path, original.path) ? COPY_UNUSED.ORIGINAL : rowOf(path) ? COPY_UNUSED.FILE_MISSING : COPY_UNUSED.LEFT;
     const [file, row] = namesApart([path, copy.sameAs.path]);
     copies.push({ file, row, why });
   });
-  return { files, copies };
+  return { left, copies };
 }

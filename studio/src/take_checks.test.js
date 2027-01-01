@@ -1,6 +1,17 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi } from 'vitest';
-import { findingLine, findingLines, checkChip, checksProgress, createTakeChecks, CHECK_STATE } from './take_checks.js';
+import {
+  findingLine,
+  findingLines,
+  checkChip,
+  checksProgress,
+  createTakeChecks,
+  CHECK_STATE,
+  FREEZE_LONGEST,
+  FREEZE_SLACK_SECS,
+} from './take_checks.js';
 import { RECHECK_MS, RETRY_MS } from './take_preview.js';
+import { STRINGS } from './strings.js';
 
 const job = (over = {}) => ({ id: '0', take_folder: 'D:/caps/s/chain_01_b0/take0000', stream_folder: 'all', ...over });
 
@@ -25,11 +36,44 @@ describe('take checks (#1084)', () => {
     expect(findingLine({ check: 'something_new' })).toBeNull();
   });
 
+  it('says whether the demo or a game freeze held the picture still', () => {
+    const still = { check: 'frozen', warn: true, at_secs: 4, secs: 21 };
+    const demo = findingLine({ ...still, cause: 'demo' });
+    expect(demo.text).toContain('no camera data');
+    expect(demo.cause).toContain('The demo itself');
+    const game = findingLine({ ...still, cause: 'capture' });
+    expect(game.text).toBe("The picture doesn't move for 21.0 s from 4.0 s: the game froze while it was being captured.");
+    expect(game.cause).toBe('Capturing again helps');
+  });
+
   it('says a take far off its planned length is a capture problem, with both frame counts', () => {
     const line = findingLine({ check: 'length', cause: 'capture', warn: true, frames: 1500, planned_frames: 5700, secs: 5 });
     expect(line.text).toContain('1500 frames (5.0 s) but 5700 were planned');
     expect(line.cause).toBe('Capturing again helps');
     expect(line.warn).toBe(true);
+  });
+
+  // A clip of 10 s at 60 fps that OBS recorded across a 25 s freeze.
+  const acrossAFreeze = { check: 'length', cause: 'capture', warn: true, frames: 2100, planned_frames: 600, secs: 35 };
+  const lengthLine = (finding, frozenMs) => findingLines({ stream: '', findings: [finding], frozen_ms: frozenMs })[0].text;
+
+  it('puts a take that is longer by a game freeze down to the freeze', () => {
+    expect(lengthLine(acrossAFreeze, 25_400))
+      .toBe('The take has 2100 frames (35.0 s) but 600 were planned: it is longer because the game froze for 25.4 s while it was being captured.');
+  });
+
+  it('blames no freeze for a take that is short, or longer by less or by much more than the freeze', () => {
+    const plain = 'part of the clip is missing or it ran on too long.';
+    expect(lengthLine(acrossAFreeze, null)).toContain(plain);
+    expect(lengthLine(acrossAFreeze, 60_000)).toContain(plain);
+    expect(lengthLine({ ...acrossAFreeze, frames: 300, secs: 5 }, 25_400)).toContain(plain);
+    expect(lengthLine({ ...acrossAFreeze, frames: 7200, secs: 120 }, 25_400)).toContain(plain);
+  });
+
+  it("goes by the freeze lengths the backend puts a still picture down to", () => {
+    const rust = readFileSync(new URL('../../native/src/hlcr/take_checks.rs', import.meta.url), 'utf8');
+    expect(rust).toContain(`const GAME_FREEZE_SLACK_SECS: f64 = ${FREEZE_SLACK_SECS}.0;`);
+    expect(rust).toContain(`- GAME_FREEZE_SLACK_SECS..=freeze * ${FREEZE_LONGEST}.0`);
   });
 
   it('says how many kills are outside the clip and where the first falls', () => {
@@ -44,6 +88,21 @@ describe('take checks (#1084)', () => {
     expect(chip.label).toBe('OK');
     expect(chip.title).toBe("The clip's length and kills weren't checked: this take has no plan recorded (captured before Studio kept one, or from a demo scanned before then).");
     expect(findingLine({ check: 'no_plan', cause: 'unknown', warn: false }).cause).toBe('');
+  });
+
+  it("says nothing about the picture of a take's HUD stream, which is mostly black and still", () => {
+    const FROZEN = { check: 'frozen', cause: 'capture', warn: true, at_secs: 0, secs: 6 };
+    const NO_SOUND = { check: 'no_sound', cause: 'capture', warn: true };
+    const chip = (stream, findings) => checkChip({ status: CHECK_STATE.DONE, result: { stream, findings } });
+    for (const stream of ['hudcolor', 'hudColor']) {
+      expect(findingLines({ stream, findings: [BLACK, FROZEN, HOLDS] })).toEqual([]);
+      for (const findings of [[BLACK], []]) {
+        expect(chip(stream, findings)).toMatchObject({ label: 'OK', title: STRINGS.RENDER.TAKE_CHECK_HUD_GOOD });
+      }
+      expect(findingLines({ stream, findings: [BLACK, NO_SOUND] })).toEqual([findingLine(NO_SOUND)]);
+    }
+    expect(chip('all', [BLACK, FROZEN]).label).toBe('⚠ 2');
+    expect(chip('all', []).title).toBe(STRINGS.RENDER.TAKE_CHECK_ALL_GOOD);
   });
 
   it('lists warnings before notes', () => {

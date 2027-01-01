@@ -14,6 +14,7 @@ import { countsSpan } from './queue_counts.js';
 import { queueTotals } from './queue_totals.js';
 import { clockLong } from './time_format.js';
 import { STRINGS } from './strings.js';
+import { wrapAtUnderscores } from './wrap_file_name.js';
 
 const S = STRINGS.DEMOS_PAGE;
 
@@ -70,13 +71,6 @@ function whoLine(demos, totals) {
   line.append(facts);
   if (totals.highlights) line.append(countsSpan(totals.review, { label: STRINGS.WORKSPACE.TABLE_HEADER_REVIEW }));
   return line;
-}
-
-/** `node`'s file name with a place to wrap after each `_`: a name is one word to
- *  the browser, which would cut it wherever the line ends. */
-export function wrapAtUnderscores(node) {
-  const parts = node.textContent.split(/(?<=_)/);
-  node.replaceChildren(...parts.flatMap((part, i) => (i ? [document.createElement('wbr'), part] : [part])));
 }
 
 function warning({ text, title }) {

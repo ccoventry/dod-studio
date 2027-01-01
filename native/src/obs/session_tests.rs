@@ -298,12 +298,15 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
         take_state::read(&block),
         Some(ObsTakeState {
             recording: true,
+            frozen_ms: None,
             started_late_ms: Some(120),
             salvaged: false,
             not_recorded: false,
             cut_by_batch_end: false,
+            cut_by_demo_end: false,
             lead_ms: None,
             lead_prompt: false,
+            ran_on_ms: None,
         })
     );
     // The stop ends the recording and keeps the late start.
@@ -313,12 +316,15 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
         take_state::read(&block),
         Some(ObsTakeState {
             recording: false,
+            frozen_ms: None,
             started_late_ms: Some(120),
             salvaged: false,
             not_recorded: false,
             cut_by_batch_end: false,
+            cut_by_demo_end: false,
             lead_ms: None,
             lead_prompt: false,
+            ran_on_ms: None,
         })
     );
 
@@ -368,12 +374,15 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
         &block,
         ObsTakeState {
             recording: true,
+            frozen_ms: None,
             started_late_ms: None,
             salvaged: false,
             not_recorded: false,
             cut_by_batch_end: false,
+            cut_by_demo_end: false,
             lead_ms: None,
             lead_prompt: false,
+            ran_on_ms: None,
         },
     );
     let _obs = stops_cleanly(&mut session, &dest);
@@ -396,12 +405,14 @@ fn a_take_salvaged_after_a_failed_stop_is_marked_salvaged() {
     let dest = block.join(TAKE_FOLDER).join(STREAM_FOLDER);
     std::fs::create_dir_all(&dest).unwrap();
     std::fs::write(dest.join("2026-12-17 05-00-00.mp4"), b"x").unwrap();
-    // No client: the stop fails, as it does once OBS's recording ended.
+    // No client, and none to be had: the stop fails, as it does once OBS
+    // is gone.
     let mut session = session_recording(&dest, std::time::Instant::now());
     session.active_late_ms = Some(80);
     session.finish();
     assert_eq!(session.take_salvaged(), vec![block.clone()]);
     assert!(session.take_salvaged().is_empty(), "handed over once");
+    assert!(session.is_dead(), "with no OBS to reach, the batch ends");
     assert_eq!(session.recorded.len(), 1);
     assert!(session.recorded[0].salvaged);
     assert!(dest.join("video.mp4").is_file());
@@ -409,12 +420,15 @@ fn a_take_salvaged_after_a_failed_stop_is_marked_salvaged() {
         take_state::read(&block),
         Some(ObsTakeState {
             recording: false,
+            frozen_ms: None,
             started_late_ms: Some(80),
             salvaged: true,
             not_recorded: false,
             cut_by_batch_end: false,
+            cut_by_demo_end: false,
             lead_ms: None,
             lead_prompt: false,
+            ran_on_ms: None,
         })
     );
 
@@ -463,12 +477,15 @@ fn the_state_says_recording_until_the_stop_answers() {
         &block,
         ObsTakeState {
             recording: true,
+            frozen_ms: None,
             started_late_ms: None,
             salvaged: false,
             not_recorded: false,
             cut_by_batch_end: false,
+            cut_by_demo_end: false,
             lead_ms: None,
             lead_prompt: false,
+            ran_on_ms: None,
         },
     );
     let seen = Arc::new(Mutex::new(None));
@@ -494,12 +511,15 @@ fn the_state_says_recording_until_the_stop_answers() {
         take_state::read(&block),
         Some(ObsTakeState {
             recording: false,
+            frozen_ms: None,
             started_late_ms: None,
             salvaged: true,
             not_recorded: false,
             cut_by_batch_end: false,
+            cut_by_demo_end: false,
             lead_ms: None,
             lead_prompt: false,
+            ran_on_ms: None,
         }),
         "once it failed"
     );
@@ -537,4 +557,169 @@ fn a_clip_after_a_skipped_demo_records_into_its_own_folder() {
     }
     // With no OBS connection the start fails, naming the folder it chose.
     assert_eq!(session.take_unrecorded(), [root.join("chain_02_b0")]);
+}
+
+/// The session of a batch of two demos with a clip each, recording the first
+/// one's, and the OBS it records with.
+fn recording_the_first_of_two_demos(name: &str) -> (Scratch, ObsSession, FakeObs) {
+    let root = scratch(name);
+    let dest = root
+        .join("chain_01_b0")
+        .join(TAKE_FOLDER)
+        .join(STREAM_FOLDER);
+    std::fs::create_dir_all(&dest).unwrap();
+    let file = dest.join("2026-12-31 20-00-00.mp4");
+    std::fs::write(&file, b"x").unwrap();
+    let obs = super::super::fake_obs::serve(move |kind, _| match kind {
+        "StopRecord" => Reply::ok(serde_json::json!({ "outputPath": file }))
+            .then_record_state("OBS_WEBSOCKET_OUTPUT_STOPPED"),
+        // The next clip's start is no part of this.
+        "SetRecordDirectory" => Reply::err("refused"),
+        _ => Reply::ok(serde_json::json!({})),
+    });
+    let mut session = session_recording(&dest, std::time::Instant::now());
+    session.client = Arc::new(Mutex::new(Some(ObsClient::connect(&obs.url, "").unwrap())));
+    session.take_folders = TakeFolders::by_demo(vec![
+        vec![root.join("chain_01_b0")],
+        vec![root.join("chain_02_b0")],
+    ]);
+    session.take_folders.take_next().unwrap();
+    (root, session, obs)
+}
+
+fn hear(session: &mut ObsSession, line: &str) {
+    let line = format!("[dod-studio] {line}");
+    session.on_marker(&super::super::log_tail::parse_marker(&line).unwrap());
+}
+
+/// The demo stops mid-clip, so its `STOP_RECORD` never comes: the recording
+/// ends at the first word of it, and the take says that it isn't the whole
+/// clip. That word is the hook's skip, the next demo's start where there is no
+/// events pipe to bring the skip, or the next demo's trigger when its other
+/// markers were lost.
+#[test]
+fn a_clip_whose_demo_stops_ends_its_recording_and_is_partial() {
+    let skip = "BATCH_PROBLEM\tdemo 1 of 2 skipped: the demo stopped playing";
+    let next_demo = [
+        "DEMO_START 2 2 1",
+        "NEXT_CLIP 2 2 1 1",
+        "AUDIO_SYNC - Tick 800",
+    ];
+    for (case, first_word) in [skip, next_demo[0], next_demo[1], next_demo[2]]
+        .into_iter()
+        .enumerate()
+    {
+        let (root, mut session, obs) =
+            recording_the_first_of_two_demos(&format!("demo_stops_{case}"));
+        hear(&mut session, first_word);
+        assert_eq!(obs.sent("StopRecord"), 1, "stopped at {first_word}");
+        assert!(!session.has_active_block());
+        assert_eq!(
+            take_state::partial_take(&root.join("chain_01_b0").join(TAKE_FOLDER)),
+            Some(take_state::PartialTake::CutByDemoEnd)
+        );
+        assert_eq!(session.recorded.len(), 1, "what it recorded is kept");
+        assert!(session.take_salvaged().is_empty(), "OBS's stop worked");
+        if first_word != next_demo[2] {
+            hear(&mut session, next_demo[2]);
+        }
+        assert_eq!(obs.sent("StopRecord"), 1);
+        assert_eq!(session.take_unrecorded(), [root.join("chain_02_b0")]);
+    }
+}
+
+/// The hook sends a skip at once, and a clip's `STOP_RECORD` only comes when
+/// the engine next prints: for a clip at its demo's end, the word that the
+/// next demo can't be loaded is the first of the two.
+#[test]
+fn a_skip_of_the_next_demo_leaves_the_clip_to_its_own_stop() {
+    let (root, mut session, obs) = recording_the_first_of_two_demos("next_demo_skipped");
+    hear(
+        &mut session,
+        "BATCH_PROBLEM\tdemo 2 of 2 skipped: its file is gone",
+    );
+    assert!(session.has_active_block());
+    hear(&mut session, "STOP_RECORD - Tick 900");
+    assert_eq!(obs.sent("StopRecord"), 1);
+    assert_eq!(
+        take_state::partial_take(&root.join("chain_01_b0").join(TAKE_FOLDER)),
+        None
+    );
+}
+
+/// A `STOP_RECORD` lost between two clips of one demo: the first is whole,
+/// with some of the demo after it, so it isn't marked partial.
+#[test]
+fn a_lost_stop_within_a_demo_leaves_its_clip_whole() {
+    let (root, mut session, obs) = recording_the_first_of_two_demos("stop_lost");
+    let clips = ["chain_01_b0", "chain_01_b1"].map(|clip| root.join(clip));
+    session.take_folders = TakeFolders::by_demo(vec![clips.to_vec()]);
+    session.take_folders.take_next().unwrap();
+    hear(&mut session, "AUDIO_SYNC - Tick 800");
+    assert_eq!(obs.sent("StopRecord"), 1);
+    assert_eq!(take_state::partial_take(&clips[0].join(TAKE_FOLDER)), None);
+}
+
+/// What says nothing of the demo of the clip recording: its own start, a skip
+/// of an earlier demo from a pipe that connected late, and another batch's.
+#[test]
+fn word_of_another_demo_leaves_the_recording_running() {
+    let mut session = session_recording(Path::new("unused"), std::time::Instant::now());
+    session.take_folders = TakeFolders::by_demo(vec![vec!["a".into()], vec!["b".into()]]);
+    session.take_folders.take_next().unwrap();
+    session.take_folders.take_next().unwrap();
+    for line in [
+        "DEMO_START 2 2 1",
+        "NEXT_CLIP 2 2 1 1",
+        "BATCH_PROBLEM\tdemo 1 of 2 skipped: the demo stopped playing",
+        "BATCH_PROBLEM\tdemo 2 of 5 skipped: the demo stopped playing",
+        "DEMO_START 3 5 1",
+    ] {
+        hear(&mut session, line);
+        assert!(session.has_active_block(), "{line}");
+    }
+}
+
+/// OBS gone for good at a clip's end may record on, which the batch's last
+/// word says; gone between two clips, it records nothing.
+#[test]
+fn obs_lost_at_a_clips_end_may_still_be_recording() {
+    let root = scratch("left_recording");
+    let dest = root.join("b0").join(TAKE_FOLDER).join(STREAM_FOLDER);
+    std::fs::create_dir_all(&dest).unwrap();
+    let mut session = session_recording(&dest, std::time::Instant::now());
+    session.finish();
+    assert!(session.is_dead());
+    assert!(session.lost_reason().contains("still be recording"));
+
+    let mut session = ObsSession::planned_for_test(vec![vec![root.join("b1")]]);
+    session.begin_block();
+    assert!(session.is_dead());
+    assert!(!session.lost_reason().contains("still be recording"));
+}
+
+/// The same for an OBS that goes away when asked to start, and not for one
+/// gone before it was asked.
+#[test]
+fn obs_lost_as_a_clip_starts_may_still_be_recording() {
+    for (gone_at, may_record) in [("StartRecord", true), ("SetRecordDirectory", false)] {
+        let root = scratch(&format!("lost_at_{gone_at}"));
+        let gone = std::sync::atomic::AtomicBool::new(false);
+        let obs = super::super::fake_obs::serve_all(move |kind, _| {
+            if kind == gone_at {
+                gone.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            (!gone.load(std::sync::atomic::Ordering::SeqCst))
+                .then(|| Reply::ok(serde_json::json!({ "outputActive": false })))
+        });
+        let mut session = ObsSession::planned_for_test(vec![vec![root.join("b0")]]);
+        session.client = Arc::new(Mutex::new(Some(ObsClient::connect(&obs.url, "").unwrap())));
+        session.begin_block();
+        assert!(session.is_dead(), "{gone_at}");
+        assert_eq!(
+            session.lost_reason().contains("still be recording"),
+            may_record,
+            "{gone_at}"
+        );
+    }
 }

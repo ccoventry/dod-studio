@@ -7,15 +7,18 @@
 //!    a demo's maps, valid while its size and modified time are unchanged.
 //! 2. **The analyzer cache**: an entry written since `signon_maps` existed
 //!    lists every signon's map. Only that one key is read out of the entry,
-//!    not the whole analysis.
+//!    not the whole analysis. An entry of a damaged demo is passed over: its
+//!    analysis stops at the damage, and knows no map after it.
 //! 3. **The demo itself**, byte-scanned for `SvcServerInfo`
 //!    (`demo_split::quick_maps`), about 30 ms for an 85 MB demo once read.
 //!
-//! What 2 and 3 find goes into 1.
+//! What 2 and 3 find goes into 1, but for a demo that lost its directory.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+
+use hl_demo_auditor::repair::{UnreadDemo, lost_directory_in};
 
 use crate::demo_split::{header_protocol, quick_maps};
 use crate::demo_split_pieces::whole_piece;
@@ -64,12 +67,14 @@ pub fn split_files(demo: &Path, maps: &[String]) -> Vec<Option<String>> {
 /// [`split_files`] with only the pieces that are whole. One a split left cut
 /// short (an older build that failed while writing it) is written again by the
 /// next split, so its map is not split yet, unless the whole piece is beside
-/// it as `name (2).dem` ([`whole_piece`]).
+/// it as `name (2).dem`; nor is one that another map's recording has the
+/// piece's name of ([`whole_piece`]).
 pub fn whole_split_files(demo: &Path, maps: &[String]) -> Vec<Option<String>> {
     let dir = demo.parent().unwrap_or_else(|| Path::new(""));
     split_files(demo, maps)
         .into_iter()
-        .map(|found| found.and_then(|name| whole_piece(dir, name)))
+        .zip(maps)
+        .map(|(found, map)| found.and_then(|name| whole_piece(dir, name, map)))
         .collect()
 }
 
@@ -78,7 +83,15 @@ struct Remembered {
     size_bytes: u64,
     modified: u64,
     maps: Vec<String>,
+    /// [`RULES`] when it was found. 0 in one saved before there was any.
+    #[serde(default)]
+    rules: u32,
 }
+
+/// Which rules a remembered answer was found by. Raised when they change, so
+/// the demos are read again. 1: a damaged demo's maps come from its file, not
+/// from an analysis that stops at the damage.
+const RULES: u32 = 1;
 
 fn cache_file() -> PathBuf {
     crate::shared::paths::get_appdata_dir().join("demo_maps.json")
@@ -114,6 +127,14 @@ pub fn signon_maps_in_entry(json: &[u8]) -> Option<Vec<String>> {
     (!maps.is_empty()).then_some(maps)
 }
 
+/// Whether an analyzer cache entry's text is of a demo that stopped being read
+/// partway: `demo_info.damage` holds an object, and nothing else in an entry
+/// has that key with one.
+fn is_of_damaged_demo(json: &[u8]) -> bool {
+    const KEY: &[u8] = b"\"damage\":{";
+    json.windows(KEY.len()).any(|w| w == KEY)
+}
+
 fn from_analyzer_cache(root: &Path, demo: &Path) -> Option<Vec<String>> {
     let (size, modified) = analysis::cache::stamp(demo)?;
     let entry = std::fs::read(analysis::cache::entry_path(root, demo)?).ok()?;
@@ -121,7 +142,9 @@ fn from_analyzer_cache(root: &Path, demo: &Path) -> Option<Vec<String>> {
     let head = String::from_utf8_lossy(&entry[..entry.len().min(200)]).to_string();
     let valid = head.contains(&format!("\"size_bytes\":{size},"))
         && head.contains(&format!("\"modified_unix_secs\":{modified},"));
-    if !valid {
+    // A demo cut off on a frame edge has no damage in an entry from before
+    // #1983: its directory is what is lost.
+    if !valid || is_of_damaged_demo(&entry) || lost_directory_in(demo).unwrap_or(true) {
         return None;
     }
     signon_maps_in_entry(&entry)
@@ -152,39 +175,86 @@ fn listed(demo: &Path, size_bytes: u64, maps: Vec<String>, source: &str) -> Demo
     }
 }
 
-/// Every demo under `folder` with more than one map. `progress(done, total,
-/// demo)` is called before each demo; `cancel` stops between demos.
+/// What [`find_multi_map_demos`] found.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct MultiMapSearch {
+    /// The demos with more than one map.
+    pub demos: Vec<DemoMaps>,
+    /// Those it couldn't read, so it can't say.
+    pub unread: Vec<UnreadDemo>,
+}
+
+/// Every demo under `folder` with more than one map, and every one that
+/// couldn't be read. `progress(done, total, demo)` is called before each demo;
+/// `cancel` stops between demos.
 pub fn find_multi_map_demos(
     folder: &Path,
     recursive: bool,
     analyzer_cache_root: &Path,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(usize, usize, &Path),
-) -> Vec<DemoMaps> {
+) -> MultiMapSearch {
+    let remembered = cache_file();
+    find_remembering(
+        &remembered,
+        folder,
+        recursive,
+        analyzer_cache_root,
+        cancel,
+        progress,
+    )
+}
+
+/// [`find_multi_map_demos`], with its remembered answers in `cache_path`.
+fn find_remembering(
+    cache_path: &Path,
+    folder: &Path,
+    recursive: bool,
+    analyzer_cache_root: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(usize, usize, &Path),
+) -> MultiMapSearch {
     let mut demos = Vec::new();
     demos_in(folder, recursive, &mut demos);
     demos.sort();
-    let cache_path = cache_file();
-    let mut remembered = load_remembered(&cache_path);
-    let mut found = Vec::new();
+    let mut remembered = load_remembered(cache_path);
+    let mut found = MultiMapSearch::default();
     let mut changed = false;
     for (i, demo) in demos.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
         progress(i, demos.len(), demo);
+        let mut unread = |error: String| {
+            found.unread.push(UnreadDemo {
+                path: demo.clone(),
+                error,
+            });
+        };
         let Some((size, modified)) = analysis::cache::stamp(demo) else {
+            let why = std::fs::metadata(demo).err();
+            unread(
+                why.map_or_else(crate::messages::demo_split::no_file_details, |e| {
+                    e.to_string()
+                }),
+            );
             continue;
         };
         let key = demo.to_string_lossy().to_string();
         let (maps, source) = match remembered.get(&key) {
-            Some(r) if r.size_bytes == size && r.modified == modified => (r.maps.clone(), "cache"),
+            Some(r) if r.size_bytes == size && r.modified == modified && r.rules == RULES => {
+                (r.maps.clone(), "cache")
+            }
             _ => {
                 let (maps, source) = match from_analyzer_cache(analyzer_cache_root, demo) {
                     Some(m) => (m, "analyzer"),
                     None => {
-                        let Ok(bytes) = std::fs::read(demo) else {
-                            continue;
+                        let bytes = match std::fs::read(demo) {
+                            Ok(bytes) => bytes,
+                            Err(e) => {
+                                unread(e.to_string());
+                                continue;
+                            }
                         };
                         (
                             quick_maps(&bytes, header_protocol(&bytes).unwrap_or(48)),
@@ -192,25 +262,31 @@ pub fn find_multi_map_demos(
                         )
                     }
                 };
-                remembered.insert(
-                    key,
-                    Remembered {
-                        size_bytes: size,
-                        modified,
-                        maps: maps.clone(),
-                    },
-                );
-                changed = true;
+                // Not of a demo without its directory: a copy that stopped at
+                // full size keeps the size and date of the whole one that is
+                // put in its place.
+                if !lost_directory_in(demo).unwrap_or(true) {
+                    remembered.insert(
+                        key,
+                        Remembered {
+                            size_bytes: size,
+                            modified,
+                            maps: maps.clone(),
+                            rules: RULES,
+                        },
+                    );
+                    changed = true;
+                }
                 (maps, source)
             }
         };
         if maps.len() > 1 {
-            found.push(listed(demo, size, maps, source));
+            found.demos.push(listed(demo, size, maps, source));
         }
     }
     progress(demos.len(), demos.len(), folder);
     if changed {
-        save_remembered(&cache_path, &remembered);
+        save_remembered(cache_path, &remembered);
     }
     found
 }
@@ -284,6 +360,104 @@ mod tests {
             signon_maps_in_entry(entry),
             Some(vec!["dod_anzio".to_string(), "dod_flash".to_string()])
         );
+    }
+
+    /// Writes the analyzer's cache entry of `demo` under `root`: it signed on
+    /// to `maps`, and `damage` is where it stopped being read.
+    fn write_entry(root: &Path, demo: &Path, maps: &[&str], damage: &str) {
+        let (size, modified) = analysis::cache::stamp(demo).unwrap();
+        let entry = analysis::cache::entry_path(root, demo).unwrap();
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        let maps = serde_json::to_string(maps).unwrap();
+        let json = format!(
+            r#"{{"size_bytes":{size},"modified_unix_secs":{modified},"analysis":{{"demo_info":{{"damage":{damage}}},"state":{{"signon_maps":{maps}}}}}}}"#
+        );
+        std::fs::write(entry, json).unwrap();
+    }
+
+    fn find(dir: &Path, root: &Path) -> MultiMapSearch {
+        let cancel = AtomicBool::new(false);
+        let remembered = root.join("demo_maps.json");
+        find_remembering(&remembered, dir, false, root, &cancel, &mut |_, _, _| {})
+    }
+
+    /// The analysis of a damaged demo stops at the damage, so it lists only
+    /// the maps before it: a demo that had been analysed was left out of Split
+    /// Maps, and one that hadn't was listed.
+    #[test]
+    fn an_analysed_damaged_demo_is_listed_with_all_its_maps() {
+        let bytes = crate::test_support::two_map_demo(20.0, false);
+        let (dir, demo) = crate::test_support::demo_in_own_folder("maps_scan_damaged", &bytes);
+        let root = crate::test_support::Scratch::new("maps_scan_damaged_cache");
+        let damage = r#"{"reason":"x","read_up_to_secs":1.0}"#;
+        write_entry(root.path(), &demo, &["dod_anzio"], damage);
+        // And the answer an older build remembered from that entry.
+        let (size_bytes, modified) = analysis::cache::stamp(&demo).unwrap();
+        let key = demo.to_string_lossy().to_string();
+        let old =
+            format!(r#"{{"size_bytes":{size_bytes},"modified":{modified},"maps":["dod_anzio"]}}"#);
+        let old: Remembered = serde_json::from_str(&old).unwrap();
+        let remembered = root.join("demo_maps.json");
+        save_remembered(&remembered, &HashMap::from([(key, old)]));
+        assert_eq!(from_analyzer_cache(root.path(), &demo), None);
+        let found = find(dir.path(), root.path());
+        assert_eq!(found.demos.len(), 1, "{found:?}");
+        assert_eq!(found.demos[0].maps, ["dod_anzio", "dod_anzio"]);
+        assert_eq!(found.demos[0].source, "scan");
+        assert!(found.unread.is_empty(), "{found:?}");
+        // The answer found now is the one remembered.
+        assert_eq!(find(dir.path(), root.path()).demos[0].source, "cache");
+        // A whole demo's entry is still taken as it is.
+        write_entry(root.path(), &demo, &["dod_a", "dod_b"], "null");
+        assert_eq!(
+            from_analyzer_cache(root.path(), &demo),
+            Some(vec!["dod_a".to_string(), "dod_b".to_string()])
+        );
+        // Not when its directory is lost: such a demo was cached with no
+        // damage noted once.
+        std::fs::write(&demo, &bytes[..bytes.len() / 2]).unwrap();
+        write_entry(root.path(), &demo, &["dod_a"], "null");
+        assert_eq!(from_analyzer_cache(root.path(), &demo), None);
+    }
+
+    /// A copy that stopped has its full size, and the good copy put in its
+    /// place its date: the answer for the first is none for the second.
+    #[test]
+    fn a_demo_without_its_directory_is_not_remembered() {
+        let bytes = crate::test_support::two_map_demo(20.0, false);
+        let mut stopped = bytes.clone();
+        let half = stopped.len() / 2;
+        stopped[half..].fill(0);
+        let (dir, demo) = crate::test_support::demo_in_own_folder("maps_scan_stopped", &stopped);
+        let root = crate::test_support::Scratch::new("maps_scan_stopped_cache");
+        let recorded = std::fs::metadata(&demo).unwrap().modified().unwrap();
+        assert!(find(dir.path(), root.path()).demos.is_empty());
+        std::fs::write(&demo, &bytes).unwrap();
+        let file = std::fs::File::options().write(true).open(&demo).unwrap();
+        file.set_modified(recorded).unwrap();
+        assert_eq!(find(dir.path(), root.path()).demos.len(), 1);
+    }
+
+    /// A demo another program holds is named, not passed over as one with a
+    /// single map.
+    #[cfg(windows)]
+    #[test]
+    fn a_demo_that_cannot_be_read_is_named() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let bytes = crate::test_support::ci_fixture();
+        let (dir, demo) = crate::test_support::demo_in_own_folder("maps_scan_held", &bytes);
+        let root = crate::test_support::Scratch::new("maps_scan_held_cache");
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&demo)
+            .unwrap();
+        let found = find(dir.path(), root.path());
+        drop(held);
+        assert!(found.demos.is_empty(), "{found:?}");
+        assert_eq!(found.unread.len(), 1, "{found:?}");
+        assert_eq!(found.unread[0].path, demo);
+        assert!(find(dir.path(), root.path()).unread.is_empty());
     }
 
     #[test]

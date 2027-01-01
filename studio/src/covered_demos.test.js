@@ -26,6 +26,11 @@ describe('findCoveredDemos', () => {
   });
 
   describe('an original that recorded more than one map', () => {
+    it('goes too when its header names a map with a folder (#2273)', () => {
+      const o = original([1, 2], { signon_maps: ['dod_anzio', 'sub/dod_flash'] });
+      expect(leaving([o, piece(), piece2()])).toEqual(['match.dem']);
+    });
+
     it('stays while a later map has no piece here, and so does its first piece', () => {
       const [o, p] = [original(), piece()];
       expect(leaving([o, p])).toEqual([]);

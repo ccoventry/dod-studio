@@ -4,6 +4,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
+import { numberField } from './number_field.js';
 import { previewErrorText } from './preview_error.js';
 import { repairError } from './repair_error.js';
 
@@ -435,12 +436,11 @@ export async function addMapBuild(mapName, sourcePath, gamePath) {
     });
 }
 
-
 // What the pre-roll and post-roll have to cover. Quiet on failure: a timing
 // hint that cannot be computed is not worth interrupting anyone over.
 export async function getRollFloors(preRoll, postRoll, decalFlush, customCommands = []) {
-  const recordStartLead = parseFloat(document.querySelector('#config-record-start-lead')?.value) || 0;
-  const recordStopTrail = parseFloat(document.querySelector('#config-record-stop-trail')?.value) || 0;
+  const recordStartLead = numberField('#config-record-start-lead', 5.0);
+  const recordStopTrail = numberField('#config-record-stop-trail', 5.0);
   return invoke("roll_floors", { preRoll, postRoll, recordStartLead, recordStopTrail, decalFlush, customCommands })
     .catch((err) => {
       console.error("IPC Execution Error (roll_floors):", err);
@@ -460,11 +460,10 @@ export async function scanGameConfigs(
     customCommands,
     captureFps: context.captureFps ?? null,
     decalFlush: context.decalFlush ?? null,
-    hookRunsBatch: context.hookRunsBatch ?? null,
   })
     .catch((err) => {
       console.error("IPC Execution Error (scan_game_configs):", err);
-      return { unseen: [], conflicts: [], asymmetric: [], custom: [], bannedInit: [], bannedScheduled: [], tooLongInit: [], tooLongScheduled: [], decalDefaultRing: null, decalFlushIsNoop: false, noopInit: [], filteredInit: [], filteredScheduled: [], filterApplies: false, missingExec: [], configCfgWritable: false };
+      return { unseen: [], conflicts: [], asymmetric: [], custom: [], bannedInit: [], bannedScheduled: [], tooLongInit: [], tooLongScheduled: [], decalDefaultRing: null, decalFlushIsNoop: false, noopInit: [], filteredInit: [], filteredScheduled: [], filterApplies: false, missingExec: [], configCfgWritable: false, separateHud: false };
     });
 }
 
@@ -480,7 +479,6 @@ export async function settingValues(gamePath, initCommands = [], customCommands 
     customCommands,
     captureFps: context.captureFps ?? null,
     decalFlush: context.decalFlush ?? null,
-    hookRunsBatch: context.hookRunsBatch ?? null,
   }).catch((err) => {
     console.error('IPC Execution Error (setting_values):', err);
     throw err;
@@ -964,8 +962,8 @@ export async function checkRunningGame(request = null) {
  *  (#725): its pid, or null when the batch needs a fresh game (the activity
  *  log says why). `request` as for checkRunningGame. Resolves null when the
  *  check itself fails, which leaves the usual Force Relaunch question. */
-export async function runningGameForBatch(request, captureMode, hookRunsBatch) {
-  return invoke("running_game_for_batch", { request, captureMode, hookRunsBatch })
+export async function runningGameForBatch(request, captureMode) {
+  return invoke("running_game_for_batch", { request, captureMode })
     .catch((err) => {
       console.error("IPC Execution Error (running_game_for_batch):", err);
       return null;
@@ -1001,6 +999,17 @@ export async function previewHookDllMissing(hlaePath, goldsrcHooksDllPath) {
   return invoke("preview_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
     .catch((err) => {
       console.error("IPC Execution Error (preview_hook_dll_missing):", err);
+      return null;
+    });
+}
+
+/** Review's refusal for a missing hook DLL with these paths, or null when
+ *  it's found (review_manager.rs, #2273). Resolves null when the check
+ *  itself fails: the review then goes on as before. */
+export async function reviewHookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("review_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (review_hook_dll_missing):", err);
       return null;
     });
 }
@@ -1114,6 +1123,15 @@ export async function calculateExportPoolSpace(paths) {
   return invoke("calculate_export_pool_space", { paths: paths })
     .catch((err) => {
       console.error("IPC Execution Error (calculate_export_pool_space):", err);
+      throw err;
+    });
+}
+
+/** The picture sizes the screen lists for the game, as `[width, height]`. */
+export async function gameSizes() {
+  return invoke("game_sizes")
+    .catch((err) => {
+      console.error("IPC Execution Error (game_sizes):", err);
       throw err;
     });
 }
@@ -1545,7 +1563,7 @@ export async function demoRenameList(folder) {
   return invoke("demo_rename_list", { folder })
     .catch((err) => {
       console.error("IPC Execution Error (demo_rename_list):", err);
-      showToast(STRINGS.IPC.demoRenameFailed(err), 'error');
+      showToast(STRINGS.IPC.demoRenameListFailed(err), 'error');
       throw err;
     });
 }
@@ -1862,6 +1880,37 @@ export async function catchUpUnwatchedBatches() {
     });
 }
 
+/** Looks again for the clips of the batches `sessionIds` that wait for a
+ *  drive. Resolves to those batches, as catchUpUnwatchedBatches() does. */
+export async function checkWaitingClips(sessionIds) {
+  return invoke("check_waiting_clips", { sessionIds })
+    .catch((err) => {
+      console.error("IPC Execution Error (check_waiting_clips):", err);
+      throw err;
+    });
+}
+
+/** Gives up the clips of the batch `sessionId` that wait for a drive
+ *  (catch_up_forget.js). Resolves to how many did. */
+export async function forgetWaitingClips(sessionId) {
+  return invoke("forget_waiting_clips", { sessionId })
+    .catch((err) => {
+      console.error("IPC Execution Error (forget_waiting_clips):", err);
+      throw err;
+    });
+}
+
+/** Tells the batch running now, if one is, that its project is saved in
+ *  `path`, so it is marked there when Studio closes before it ends. The save
+ *  itself is done: a failure is only logged. */
+export async function setBatchProject(path) {
+  return invoke("set_batch_project", { path })
+    .catch((err) => {
+      console.error("IPC Execution Error (set_batch_project):", err);
+      logFrontendEvent(STRINGS.BATCH_CATCH_UP.projectNotNotedLog(err));
+    });
+}
+
 /** Where the running batch's start stands once it is no longer on its way
  *  to the game, or `timeoutMs` has passed (#545): 'preparing', 'pending',
  *  'sent', 'not_needed', 'needs_studio' (an OBS batch, at once: it can't go
@@ -1916,15 +1965,27 @@ export async function newerHlae(hlaePath) {
     });
 }
 
-/** Downloads and installs whatever update the last checkForUpdate() call
- *  found — throws if none is pending. Progress arrives via the
- *  `update_download_progress`, `update_installing` and `update_ready`
- *  events, not this call's return value. On Windows the installer closes
- *  Studio, so it never returns there. */
-export async function downloadAndInstallUpdate() {
-  return invoke("download_and_install_update")
+/** Downloads whatever update the last checkForUpdate() call found and keeps
+ *  it for installUpdate() — throws if none is pending. Progress arrives via
+ *  `update_download_progress`. A second call for the same version reuses the
+ *  download. */
+export async function downloadUpdate() {
+  return invoke("download_update")
     .catch((err) => {
-      console.error("IPC Execution Error (download_and_install_update):", err);
+      console.error("IPC Execution Error (download_update):", err);
+      showToast(STRINGS.IPC.updateInstallFailed(err), 'error');
+      throw err;
+    });
+}
+
+/** Installs the update downloadUpdate() kept: `update_installing`, then
+ *  `update_ready`. On Windows the installer closes Studio, so it never
+ *  returns there. Two calls, not one, so the frontend can ask about unsaved
+ *  work again once the download ends (#2206). */
+export async function installUpdate() {
+  return invoke("install_update")
+    .catch((err) => {
+      console.error("IPC Execution Error (install_update):", err);
       showToast(STRINGS.IPC.updateInstallFailed(err), 'error');
       throw err;
     });

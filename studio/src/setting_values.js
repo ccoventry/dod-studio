@@ -11,6 +11,7 @@
 import { settingValues } from "./ipc_bridge.js";
 import { STRINGS } from "./strings.js";
 import { placesNow } from "./place_names.js";
+import { createPlainWindow } from "./plain_window.js";
 import { escapeHtml } from "./html.js";
 import { describeSource } from "./cfg_warnings.js";
 
@@ -228,7 +229,7 @@ export function createSettingValues({ getRequest }) {
   const otherHead = modal.querySelector(".setting-values-col-other");
   const search = modal.querySelector("#setting-values-search");
   const refresh = modal.querySelector("#setting-values-refresh");
-  const close = modal.querySelector("#setting-values-close");
+  const { open: openWindow } = createPlainWindow(modal, modal.querySelector("#setting-values-close"));
 
   let view = null;
   let loading = false;
@@ -290,7 +291,7 @@ export function createSettingValues({ getRequest }) {
   }
 
   async function open() {
-    modal.style.display = "flex";
+    openWindow();
     await load();
   }
 
@@ -299,9 +300,6 @@ export function createSettingValues({ getRequest }) {
   });
   refresh.addEventListener("click", () => {
     load();
-  });
-  close.addEventListener("click", () => {
-    modal.style.display = "none";
   });
   onlyChanged.addEventListener("change", draw);
   search.addEventListener("input", draw);

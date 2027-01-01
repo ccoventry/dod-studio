@@ -3,6 +3,8 @@
 
 use std::fmt::Display;
 
+use crate::utils::plural::plural;
+
 /// Why OBS can't be put back while an output runs.
 pub const BUSY: &str = "OBS is recording or streaming";
 
@@ -28,6 +30,9 @@ pub const LEFT_TO_OTHER_LOAN: &str = "🎬 **OBS** — DoD Studio is still using
      Connection or a batch, or another DoD Studio), and puts your own profile, scene and sound \
      back when it is done.";
 
+pub const RECORDING_OF_OTHER_STUDIO: &str = "🎬 **OBS** — another DoD Studio is using this OBS, so \
+     the clip OBS is recording is left to it.";
+
 pub fn profile_created(profile: &str) -> String {
     format!("🎬 **OBS** — created the `{profile}` profile (first run on this OBS install).")
 }
@@ -44,6 +49,83 @@ pub fn scene_switched(scene: &str) -> String {
     format!("🎬 **OBS** — switched to scene `{scene}` (restored afterwards).")
 }
 
+/// OBS is ready to record on after a dropped connection. `sound_heard`: the
+/// warning about OBS's own sound, when not all of it could be muted.
+pub fn set_up_again(sound_heard: Option<&str>) -> String {
+    let (muted, warning) = match sound_heard {
+        None => (", with your own sound muted,", String::new()),
+        Some(warning) => ("", format!(" ⚠️ {warning}")),
+    };
+    format!(
+        "🎬 **OBS** — checked after the dropped connection: on DoD Studio's profile and \
+         scene{muted} for the clips that follow.{warning}"
+    )
+}
+
+/// `ObsError::NotSetUpAgain`.
+pub fn not_set_up_again(why: impl Display) -> String {
+    format!(
+        "the connection to OBS dropped and came back, but DoD Studio couldn't make sure that OBS \
+         records the game again ({why})"
+    )
+}
+
+/// OBS's own desktop sounds and microphones, and what the user put into DoD
+/// Studio's scene, muted while it is used.
+pub fn own_sound_muted(inputs: impl Display) -> String {
+    format!(
+        "🎬 **OBS** — muted your own sound so it isn't in the clips: {inputs} (restored afterwards)."
+    )
+}
+
+pub const NO_OWN_SOUND: &str =
+    "🎬 **OBS** — has no desktop sound or microphone of its own switched on, so none was muted.";
+
+pub fn own_sound_not_listed(why: impl Display) -> String {
+    format!("⚠️ **OBS** — didn't say which desktop sounds and microphones it has: {why}")
+}
+
+pub fn scene_sources_not_listed(scene: &str, why: impl Display) -> String {
+    format!("⚠️ **OBS** — didn't say what is in `{scene}`: {why}")
+}
+
+pub fn own_sound_not_muted(input: &str, why: impl Display) -> String {
+    format!("⚠️ **OBS** — couldn't mute `{input}`: {why}")
+}
+
+pub fn game_audio_unmuted(source: &str) -> String {
+    format!("🎬 **OBS** — `{source}` was muted, so the clips would have been silent: unmuted it.")
+}
+
+pub fn game_audio_not_unmuted(source: &str, why: impl Display) -> String {
+    format!(
+        "⚠️ **OBS** — couldn't make sure that `{source}` isn't muted, so the clips may be silent: \
+         {why}"
+    )
+}
+
+/// The window's warning, before a batch's first clip or at Test Connection.
+pub const OWN_SOUND_UNKNOWN: &str = "DoD Studio couldn't find out which microphones and desktop \
+     sounds OBS has, so they can be heard in your clips. To keep them out, mute them in OBS's \
+     Audio Mixer.";
+
+/// As [`OWN_SOUND_UNKNOWN`], for a scene or group whose sources OBS didn't name.
+pub fn scene_sound_unknown(scene: &str) -> String {
+    format!(
+        "DoD Studio couldn't find out what is in \"{scene}\" in OBS, so a sound you put there can \
+         be heard in your clips. To keep it out, mute it in OBS's Audio Mixer."
+    )
+}
+
+/// As [`OWN_SOUND_UNKNOWN`], for the inputs that OBS did name.
+pub fn own_sound_heard(inputs: &[String]) -> String {
+    let (names, it) = (inputs.join("\", \""), plural(inputs.len(), "it", "them"));
+    format!(
+        "DoD Studio couldn't mute \"{names}\" in OBS, so you can hear {it} in your clips. To keep \
+         {it} out, mute {it} in OBS's Audio Mixer."
+    )
+}
+
 pub fn given_back(what: impl Display) -> String {
     format!("🎬 **OBS** — put your own setup back: {what}.")
 }
@@ -58,6 +140,14 @@ pub fn given_scene(scene: &str) -> String {
 
 pub fn given_sound(input: &str) -> String {
     format!("`{input}` unmuted")
+}
+
+/// OBS knows a source only by its name, so one renamed meanwhile isn't found.
+pub fn sound_not_given_back(input: &str, why: impl Display) -> String {
+    format!(
+        "⚠️ **OBS** — couldn't unmute `{input}` again: {why}. If you renamed it while DoD Studio \
+         used OBS, unmute it in OBS's Audio Mixer under its new name."
+    )
 }
 
 /// The log's line for the warnings below and a failed Test Connection, which
@@ -83,6 +173,20 @@ pub fn waits_for_collection(collection: &str) -> String {
     format!(
         "The scene and sound of your OBS scene collection \"{collection}\" go back the next time \
          DoD Studio uses OBS with that collection open."
+    )
+}
+
+pub fn trying_to_reconnect(within_seconds: u64) -> String {
+    format!(
+        "🔌 **OBS** — the connection dropped and OBS doesn't answer yet; trying again for up to \
+         {within_seconds} s."
+    )
+}
+
+pub fn reconnected(after: std::time::Duration) -> String {
+    format!(
+        "🔌 **OBS** — the connection dropped and was re-established after {:.1} s.",
+        after.as_secs_f64()
     )
 }
 

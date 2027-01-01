@@ -1,4 +1,4 @@
-// Presses a list's ⋯ button, for the specs whose menu closes on any scroll (context_menu.js).
+// Presses a list's ⋯ button, for the specs whose menu closes when a scroll moves its row (context_menu.js).
 import { expect } from './fixtures.js';
 
 /** How long each step may look for the button, and the button stay covered, before the next try. */

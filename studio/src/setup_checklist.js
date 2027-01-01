@@ -32,9 +32,9 @@ function stepsFor(use) {
 
 /**
  * Whether `hlPath` is the hl.exe in Steam's own `steamapps/common/Half-Life`
- * folder -- normally the copy people play online with, which must never have
- * HLAE or our hook DLL loaded into it (docs/vac_safety.md, #373). A warning,
- * not a block: someone may keep only that one install and never play online.
+ * folder -- normally the copy people play online with. Capturing from it
+ * works; a copy of the dod folder is recommended, not required, to keep movie
+ * files out of the game they play (docs/vac_safety.md, #373).
  */
 export function isSteamPlayInstall(hlPath) {
   const normalised = (hlPath || '').trim().replace(/\\/g, '/').toLowerCase();

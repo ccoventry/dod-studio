@@ -146,9 +146,10 @@ jobs:
       # results instead of running the Rust and frontend tests again (~2.5-10
       # min, #915): every required check of `main`'s ruleset must have passed on
       # this commit or on a commit with the same tree (its PR head; a merge
-      # commit has no CI of its own). It waits while a run is still going, at
-      # most 25 minutes: the wait plus the slowest build (17 min) and the
-      # symbols' steps stay under the job's 60-minute limit (#2155). CI's own jobs stop at 30.
+      # commit has no CI of its own), and none may be red on any of them. It
+      # waits while a run is still going, at most 25 minutes: the wait plus
+      # the slowest build (17 min) and the symbols' steps stay under the job's
+      # 60-minute limit (#2155). CI's own jobs stop at 30.
       - name: Require passing CI on this commit
         shell: bash
         env:

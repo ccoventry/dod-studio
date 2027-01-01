@@ -81,6 +81,20 @@ impl<'a> BatchEnd<'a> {
         }
     }
 
+    /// The batch ended for `reason` rather than at its end or by a Cancel. A
+    /// wrong picture size is a failure: what was captured isn't what was asked.
+    pub(crate) fn stopped_for(
+        records: Records,
+        reason: &'a native::capture_engine::StopReason,
+    ) -> BatchEnd<'a> {
+        use native::capture_engine::StopReason;
+        match reason {
+            StopReason::Room { clip, why } => Self::stopped_for_room(records, *clip, why.clone()),
+            StopReason::AfterClip => Self::stopped_after_clip(records),
+            StopReason::WrongSize(why) => BatchEnd::failed(why, records, false),
+        }
+    }
+
     /// The footer's last `capture_status` event, with how many clips landed
     /// (`None` when no takes were checked). A stop for room adds its keys
     /// (#1685); the frontend reads them to say it was not a Cancel.
@@ -124,7 +138,9 @@ impl<'a> BatchEnd<'a> {
         (self.outcome != "complete").then_some(self.cut_by)
     }
 
-    pub(crate) fn with_clips(self, clips: ClipEvidence) -> BatchEnd<'a> {
+    /// With what was heard about the clips, all of it now that the batch ends.
+    pub(crate) fn with_clips(self, mut clips: ClipEvidence) -> BatchEnd<'a> {
+        clips.end_freeze();
         BatchEnd { clips, ..self }
     }
 

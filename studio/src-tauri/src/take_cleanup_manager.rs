@@ -31,6 +31,7 @@
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
 use crate::take_delete_manager::{DeletedTake, capture_dirs, send_takes_deleted, session_in_use};
+use crate::take_delete_turn::{ROOM_DELETES, delete_in_turn};
 use crate::take_leaving::leave_then;
 use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
@@ -879,13 +880,15 @@ pub(crate) fn make_room(
             out
         },
         |folder| {
-            stop_take_readers(app, folder);
-            let outcome = delete_take_permanently(folder, &dirs);
-            let deleted = outcome.is_ok();
-            done.record(why, AfterFinish::Delete, folder, outcome, |s| {
-                session_in_use(app, s)
-            });
-            deleted
+            delete_in_turn(&ROOM_DELETES, folder, cancel, || {
+                stop_take_readers(app, folder);
+                let outcome = delete_take_permanently(folder, &dirs);
+                let deleted = outcome.is_ok();
+                done.record(why, AfterFinish::Delete, folder, outcome, |s| {
+                    session_in_use(app, s)
+                });
+                deleted
+            })
         },
     );
     let newly_failed = planned_last_next(&failed, &aside.failed_lately);
@@ -1057,6 +1060,7 @@ mod tests {
                 take_key: String::new(),
                 recycle: vec![],
                 size_bytes: 1,
+                preview_bytes: 0,
                 removes_block: false,
                 record: None,
                 session_folder: None,

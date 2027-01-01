@@ -47,6 +47,12 @@ pub fn not_in_a_session_folder(folder: impl Display) -> String {
     format!("{folder} isn't inside a session folder, so it was not deleted")
 }
 
+/// The file that keeps a take out of the Recycle Bin: what [`could_not_recycle`]
+/// gives as its `errors`.
+pub fn kept_by_a_file(file: impl Display, err: impl Display) -> String {
+    format!("{file}: {err}")
+}
+
 pub fn could_not_recycle(folder: impl Display, errors: impl Display) -> String {
     format!("Couldn't move {folder} to the Recycle Bin: {errors}")
 }
@@ -102,6 +108,7 @@ mod tests {
             not_in_a_session_folder("t"),
             "t isn't inside a session folder, so it was not deleted"
         );
+        assert_eq!(kept_by_a_file("f", "e"), "f: e");
         assert_eq!(
             could_not_recycle("t", "a; b"),
             "Couldn't move t to the Recycle Bin: a; b"

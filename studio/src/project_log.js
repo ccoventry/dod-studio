@@ -38,6 +38,9 @@ export function batchRefusedLine() {
   return '[project] refused a project change: a batch is running';
 }
 
+/** A project change was turned away while a scan's demos were still to come. */
+export const SCAN_HOLDS_PROJECT_LINE = '[project] refused a project change: a scan is running';
+
 /** What the search for a project's missing demos found. */
 export function missingDemosLine(checked, missing, foundElsewhere) {
   if (missing === 0) return `[project] ${plural(checked, 'the 1 demo is', `all ${checked} demos are`)} where the project says`;
@@ -119,7 +122,17 @@ export function projectBackupStartedLine(path, fromSchema, toSchema) {
   return `[project] updating ${path} from format ${fromSchema} to ${toSchema}: backing it up first`;
 }
 
-/** The backup before a format change is on disk. */
+/** A save found the file changed since this window read or wrote it. */
+export function projectChangedOutsideLine(path) {
+  return `[project] ${path} was changed outside this window since it was opened or saved here: backing it up before saving over it`;
+}
+
+/** A save ended after another project or a new session took its project's place. */
+export function projectSavedBehindLine(path, demoCount) {
+  return `${projectSavedLine(path, demoCount)}, which is no longer the open one`;
+}
+
+/** The backup before a save over the file is on disk. */
 export function projectBackedUpLine(backup, elapsedMs) {
   return `[project] backed up to ${backup} (${elapsedMs} ms)`;
 }

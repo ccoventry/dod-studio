@@ -35,12 +35,15 @@ use dem::types::{
     NetMessage, NetworkMessageType,
 };
 
+use crate::demo_split_check::refuse_damage_taken_for_the_end;
+pub use crate::demo_split_quick::quick_segments;
+
 /// `svc_serverinfo`.
-const SVC_SERVERINFO: u8 = 11;
+pub(crate) const SVC_SERVERINFO: u8 = 11;
 /// From the message id to the game folder string: protocol, spawn count,
 /// map checksum (4 each), client.dll hash (16), max players, player index,
 /// deathmatch (1 each).
-const TO_GAME_DIR: usize = 1 + 4 + 4 + 4 + 16 + 3;
+pub(crate) const TO_GAME_DIR: usize = 1 + 4 + 4 + 4 + 16 + 3;
 
 /// One map in a demo.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -76,12 +79,12 @@ pub fn map_stem(file: &str) -> String {
 /// reads it. HLAE's demo tools leave their watermark text after the NUL
 /// (#1541), so trimming only the trailing NULs kept it and the map read as
 /// `dod_railroad\0anced Effects...`.
-fn header_map(field: &[u8]) -> String {
+pub(crate) fn header_map(field: &[u8]) -> String {
     let name = field.split(|&b| b == 0).next().unwrap_or_default();
     String::from_utf8_lossy(name).into_owned()
 }
 
-fn c_string(bytes: &[u8], at: usize, max: usize) -> Option<(&[u8], usize)> {
+pub(crate) fn c_string(bytes: &[u8], at: usize, max: usize) -> Option<(&[u8], usize)> {
     let rest = bytes.get(at..)?;
     let end = rest.iter().take(max + 1).position(|&b| b == 0)?;
     Some((&rest[..end], at + end + 1))
@@ -124,7 +127,7 @@ pub fn quick_maps(bytes: &[u8], network_protocol: i32) -> Vec<String> {
     maps
 }
 
-fn memchr_seq(hay: &[u8], needle: &[u8]) -> Option<usize> {
+pub(crate) fn memchr_seq(hay: &[u8], needle: &[u8]) -> Option<usize> {
     let first = needle[0];
     let mut from = 0;
     while from + needle.len() <= hay.len() {
@@ -176,7 +179,7 @@ fn has_full_snapshot(frame: &Frame) -> bool {
 
 /// Where each map starts in a parsed demo: (entry, frame) of its
 /// `SvcServerInfo`. The first map starts at entry 0, frame 0.
-fn starts(demo: &Demo) -> Vec<(usize, usize)> {
+pub(crate) fn starts(demo: &Demo) -> Vec<(usize, usize)> {
     let mut out = vec![(0, 0)];
     for (ei, e) in demo.directory.entries.iter().enumerate().skip(1) {
         for (fi, f) in e.frames.iter().enumerate() {
@@ -189,14 +192,14 @@ fn starts(demo: &Demo) -> Vec<(usize, usize)> {
 }
 
 /// A directory entry's type for playback frames (`DEMO_NORMAL`).
-const PLAYBACK_ENTRY: i32 = 1;
+pub(crate) const PLAYBACK_ENTRY: i32 = 1;
 
 /// Where the last map ends: the last playback entry, given every entry's
 /// type in order, or the last entry when none is one. HLAE's demo tools add
 /// a 9-byte entry of type 2 after the playback one, read as garbage from the
 /// original directory (#1541); ending there gave the map a length of 0 and
 /// counted that entry's frames for the playback's.
-fn last_playback_entry(types: impl Iterator<Item = i32>) -> usize {
+pub(crate) fn last_playback_entry(types: impl Iterator<Item = i32>) -> usize {
     let mut last = None;
     let mut count = 0;
     for (i, kind) in types.enumerate() {
@@ -216,7 +219,7 @@ fn last_playback_entry(types: impl Iterator<Item = i32>) -> usize {
 /// Split left that map out as too short. A closing frame past the start is
 /// kept even when the frame before carries a later time: that one may be a
 /// frame the damage reached, stamped far ahead.
-fn map_end(last: f32, closing: bool, before: Option<f32>, start: f32) -> f32 {
+pub(crate) fn map_end(last: f32, closing: bool, before: Option<f32>, start: f32) -> f32 {
     match before {
         Some(before) if closing && last <= start && before > last => before,
         _ => last,
@@ -451,7 +454,9 @@ pub fn extract(
 
 /// The file name for map `segment` of `demo_stem`:
 /// `<demo>_split<N>_<map>`, `N` the map's place in the original (from 1)
-/// so the pieces sort in playing order, and the map without its `dod_`.
+/// so the pieces sort in playing order, and the map without its folder and
+/// its `dod_`. A character of the map's that Windows refuses in a file name is
+/// a `_`: the name comes from the demo, which any program can have written.
 pub fn split_name(demo_stem: &str, segments: &[MapSegment], segment: &MapSegment) -> String {
     let maps: Vec<&str> = segments.iter().map(|s| s.map.as_str()).collect();
     split_name_at(demo_stem, &maps, segment.index)
@@ -460,8 +465,12 @@ pub fn split_name(demo_stem: &str, segments: &[MapSegment], segment: &MapSegment
 /// [`split_name`] from the demo's map names alone (`maps[index]` is the
 /// piece's map), for knowing a piece's file before the demo is parsed.
 pub fn split_name_at(demo_stem: &str, maps: &[&str], index: usize) -> String {
-    let map = maps.get(index).copied().unwrap_or_default();
-    let short = map.strip_prefix("dod_").unwrap_or(map);
+    let map = map_stem(maps.get(index).copied().unwrap_or_default());
+    let short = map.strip_prefix("dod_").unwrap_or(&map);
+    let short = short.replace(
+        |c: char| crate::shared::paths::REFUSED_IN_FILE_NAMES.contains(&c) || c.is_control(),
+        "_",
+    );
     format!("{demo_stem}_split{}_{short}", index + 1)
 }
 
@@ -469,8 +478,8 @@ pub fn split_name_at(demo_stem: &str, maps: &[&str], index: usize) -> String {
 /// map's place added when the same map appears twice. Only for finding
 /// pieces a split already wrote.
 pub fn old_split_name_at(demo_stem: &str, maps: &[&str], index: usize) -> String {
-    let map = maps.get(index).copied().unwrap_or_default();
-    let repeats = maps.iter().filter(|m| **m == map).count() > 1;
+    let map = map_stem(maps.get(index).copied().unwrap_or_default());
+    let repeats = maps.iter().filter(|m| map_stem(m) == map).count() > 1;
     if repeats {
         format!("{demo_stem}_{map}_{}", index + 1)
     } else {
@@ -510,181 +519,10 @@ pub(crate) fn segments_in(bytes: &[u8]) -> Result<Vec<MapSegment>, String> {
         Some(segs) => Ok(segs),
         None => {
             let demo = dem::open_demo_from_bytes(bytes).map_err(|e| read_error(bytes, e))?;
+            refuse_damage_taken_for_the_end(&demo, bytes)?;
             Ok(segments(&demo))
         }
     }
-}
-
-/// One frame as [`quick_segments`] sees it: its time, and the map it signs
-/// on to when it carries a `SvcServerInfo`.
-struct QuickFrame {
-    time: f32,
-    signon: Option<(String, u32)>,
-    /// A `NextSection`: the frame that closes its entry.
-    closing: bool,
-}
-
-/// [`segments`] from the file's bytes: each directory entry's frames walked
-/// by their headers to the `NextSection`, a network frame's message checked
-/// for a `SvcServerInfo` as [`quick_maps`] recognises one. `None` when a
-/// frame can't be walked.
-pub fn quick_segments(bytes: &[u8]) -> Option<Vec<MapSegment>> {
-    let i32_at = |at: usize| dod::le::i32_at(bytes, at);
-    let protocol = header_protocol(bytes)?;
-    // As `segments` reads the parsed header's map_name.
-    let header_map = header_map(bytes.get(16..276)?);
-    let header_crc = i32_at(536)? as u32;
-    let directory = usize::try_from(i32_at(540)?).ok()?;
-    let count = i32_at(directory)?;
-    if !(1..=crate::patch::MAX_DIR_ENTRIES).contains(&count) {
-        return None;
-    }
-    let count = usize::try_from(count).ok()?;
-    let mut needle = vec![SVC_SERVERINFO];
-    needle.extend_from_slice(&protocol.to_le_bytes());
-    let mut entries: Vec<Vec<QuickFrame>> = Vec::with_capacity(count);
-    let mut types = Vec::with_capacity(count);
-    for e in 0..count {
-        let entry = directory + 4 + e * 92;
-        types.push(i32_at(entry)?);
-        let mut at = usize::try_from(i32_at(entry + 84)?).ok()?;
-        let mut frames = Vec::new();
-        loop {
-            let kind = *bytes.get(at)?;
-            let time = dod::le::f32_at(bytes, at + 1)?;
-            let body = at + 9;
-            let (next, signon) = match kind {
-                0 | 1 => {
-                    let size = usize::try_from(i32_at(body + 464)?).ok()?;
-                    let msg = bytes.get(body + 468..body + 468 + size)?;
-                    (body + 468 + size, signon_in(msg, &needle))
-                }
-                2 => (body, None),
-                3 => (body + 64, None),
-                4 => (body + 32, None),
-                5 => (body, None),
-                6 => (body + 84, None),
-                7 => (body + 8, None),
-                8 => {
-                    let sample = usize::try_from(i32_at(body + 4)?).ok()?;
-                    (body + 8 + sample + 16, None)
-                }
-                9 => (body + 4 + usize::try_from(i32_at(body)?).ok()?, None),
-                _ => return None,
-            };
-            frames.push(QuickFrame {
-                time,
-                signon,
-                closing: kind == 5,
-            });
-            at = next;
-            if kind == 5 {
-                break;
-            }
-        }
-        entries.push(frames);
-    }
-    let last = last_playback_entry(types.into_iter());
-    Some(segments_from_frames(&entries, last, header_map, header_crc))
-}
-
-/// The map a network message signs on to, when it carries a `SvcServerInfo`
-/// that passes [`quick_maps`]' checks: (map, the checksum it carries).
-fn signon_in(msg: &[u8], needle: &[u8]) -> Option<(String, u32)> {
-    let printable = |s: &[u8]| s.iter().all(|&b| (0x20..0x7f).contains(&b));
-    let mut at = 0;
-    while let Some(found) = memchr_seq(msg.get(at..)?, needle) {
-        let start = at + found;
-        at = start + 1;
-        let Some((game_dir, next)) = c_string(msg, start + TO_GAME_DIR, 32) else {
-            continue;
-        };
-        if game_dir.is_empty() || !printable(game_dir) {
-            continue;
-        }
-        let Some((_host, next)) = c_string(msg, next, 256) else {
-            continue;
-        };
-        let Some((map_file, _)) = c_string(msg, next, 128) else {
-            continue;
-        };
-        let map_file = String::from_utf8_lossy(map_file);
-        if map_file.starts_with("maps/") && map_file.ends_with(".bsp") {
-            let crc = dod::le::u32_at(msg, start + 9)?;
-            return Some((map_stem(&map_file), crc));
-        }
-    }
-    None
-}
-
-/// [`segments`]' rules over walked frames: the first map starts at entry 0,
-/// frame 0 and is the header's; a later one at each signon past entry 0.
-/// The last map ends with entry `last` ([`last_playback_entry`]).
-fn segments_from_frames(
-    entries: &[Vec<QuickFrame>],
-    last: usize,
-    header_map: String,
-    header_crc: u32,
-) -> Vec<MapSegment> {
-    let mut starts = vec![(0usize, 0usize)];
-    for (ei, frames) in entries.iter().enumerate().skip(1) {
-        for (fi, f) in frames.iter().enumerate() {
-            if f.signon.is_some() {
-                starts.push((ei, fi));
-            }
-        }
-    }
-    let end_of = |i: usize| -> (usize, usize) {
-        starts
-            .get(i + 1)
-            .copied()
-            .unwrap_or((last, entries.get(last).map_or(0, Vec::len)))
-    };
-    let frame_time = |(ei, fi): (usize, usize)| {
-        entries
-            .get(ei)
-            .and_then(|e| e.get(fi).or_else(|| e.last()).map(|f| f.time))
-    };
-    let end_time = |(ei, fi): (usize, usize), start: f32| {
-        let frames = entries.get(ei)?;
-        let at = fi.min(frames.len().checked_sub(1)?);
-        Some(map_end(
-            frames[at].time,
-            frames[at].closing,
-            at.checked_sub(1).map(|b| frames[b].time),
-            start,
-        ))
-    };
-    starts
-        .iter()
-        .enumerate()
-        .map(|(i, &(ei, fi))| {
-            let (map, crc) = if i == 0 {
-                (header_map.clone(), header_crc)
-            } else {
-                entries[ei][fi].signon.clone().unwrap_or_default()
-            };
-            let end = end_of(i);
-            let start = if i == 0 {
-                0.0
-            } else {
-                frame_time((ei, fi)).unwrap_or(0.0)
-            };
-            let frames = if i == 0 {
-                entries.first().map_or(0, Vec::len) + if end.0 >= 1 { end.1 } else { 0 }
-            } else {
-                end.1.saturating_sub(fi)
-            };
-            MapSegment {
-                index: i,
-                map,
-                map_checksum: crc,
-                start_seconds: start,
-                end_seconds: end_time((end.0, end.1.saturating_sub(1)), start).unwrap_or(0.0),
-                frames,
-            }
-        })
-        .collect()
 }
 
 /// The maps of the demo at `path`, from a full parse.
@@ -692,6 +530,7 @@ pub fn demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, String> 
     let bytes =
         std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
     let demo = dem::open_demo_from_bytes(&bytes).map_err(|e| read_error(&bytes, e))?;
+    refuse_damage_taken_for_the_end(&demo, &bytes)?;
     Ok(segments(&demo))
 }
 

@@ -27,8 +27,9 @@
 //!   `TextMsg` a demo carries, is centre text like any other and goes.)
 //!   `ds_spec_hide_text` hides both.
 //! - The viewport's own way in: entry 13 of the function table at
-//!   `+0xc1aa0` (`+0x20480`) also calls `MsgFunc_TextMsg` directly. What, if
-//!   anything, uses it has not been looked into.
+//!   `+0xc1aa0` (`+0x20480`) also calls `MsgFunc_TextMsg` directly. The
+//!   spectator panel calls other entries of that table (`map_name_guard`);
+//!   what, if anything, uses this one has not been looked into.
 //! - The clan-match countdown: `ClanTimer` posts to the same object every
 //!   frame without a `TextMsg`; `ds_hud_hide_clan_text` covers it.
 //! - The engine's own `svc_centerprint`, which `client.dll` never sees:
@@ -46,6 +47,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::names::console_name;
+use crate::plural::plural;
 use crate::setting::Cvar;
 
 pub const NAME: &str = console_name!("hud_hide_center_text");
@@ -179,8 +181,9 @@ pub fn status_line() -> Option<String> {
         "; the engine's svc_centerprint is NOT hidden (see the log)"
     };
     Some(format!(
-        "{NAME} = {} -- {hidden} TextMsg centre line(s) hidden this session{engine}",
-        u8::from(wanted)
+        "{NAME} = {} -- {hidden} TextMsg centre {} hidden this session{engine}",
+        u8::from(wanted),
+        plural(hidden, "line", "lines")
     ))
 }
 

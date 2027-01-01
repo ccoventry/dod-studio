@@ -97,6 +97,34 @@ fn an_unreadable_export_folder_still_takes_a_reservation() {
     assert!(fits.picked.is_some());
 }
 
+/// #2273: a render, and the room made for it, goes to the folder that is
+/// there, though the one before it is on a drive letter nothing is at.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_unplugged_export_drive_is_passed_over() {
+    let root = scratch("unplugged_export");
+    let gone = (b'D'..=b'Z')
+        .map(|letter| PathBuf::from(format!(r"{}:\", letter as char)))
+        .find(|drive| !drive.exists())
+        .expect("a free drive letter");
+    let mut job = job_for(
+        take_clip(&root.join("take0000")),
+        &root,
+        RenderCodec::ProRes,
+    );
+    // A size that is known, so no room is asked for one that isn't.
+    (job.clip.width, job.clip.height) = (1, 1);
+    job.config
+        .export_directories
+        .insert(0, gone.join("Exports"));
+    let (dir, _guard, _) = reserve_room(&job, &Arc::default()).await.unwrap();
+    assert_eq!(dir, root.to_path_buf());
+    assert_eq!(
+        connected_export_folders(&job.config.export_directories),
+        [root.to_path_buf()]
+    );
+}
+
 /// #1430: the Windows drive (here C:) keeps its larger margin, so a job
 /// that fits there by the usual margin goes on to D: instead.
 #[cfg(windows)]
@@ -314,15 +342,74 @@ fn nvenc_job(take_folder: &Path, export_dir: &Path, width: u32, height: u32) -> 
 
 /// Ends `job`'s render as FFmpeg's end does, its file `bytes` long.
 fn end_render(job: &RenderJob, export_dir: &Path, bytes: usize) {
+    end_render_at(job, export_dir, bytes, None);
+}
+
+/// [`end_render`] for a video that stops `short` of its take, if it does.
+fn end_render_at(
+    job: &RenderJob,
+    export_dir: &Path,
+    bytes: usize,
+    short: Option<crate::hlcr::take_meta::StopsShort>,
+) {
     let output = OutputNaming::new(job).reserve(job, export_dir, ".mp4");
     std::fs::write(&output.partial, vec![0u8; bytes]).unwrap();
-    super::ffmpeg_run::name_output(job, &output).expect("the render is named");
+    super::ffmpeg_run::name_output(job, &output, short).expect("the render is named");
 }
 
 /// Writes the take's `dodstudio_take.json`, captured at `capture_fps`.
 fn write_take_file(take_folder: &Path, capture_fps: i32) {
     let meta = crate::hlcr::take_meta::SessionMeta::new("s", capture_fps);
     crate::hlcr::take_meta::write(take_folder, &meta).unwrap();
+}
+
+/// A video that stops early is small for its take's frames: the next render
+/// keeps the raw estimate until a whole one has finished.
+#[test]
+fn a_video_that_stops_short_teaches_no_size() {
+    let root = scratch("rate_of_a_short_video");
+    let (take_folder, export_dir) = take_dirs(&root);
+    // A frame size no other test uses, since the rates are session-wide.
+    let job = nvenc_job(&take_folder, &export_dir, 1250, 585);
+    let reserved = || reservation_at_rate(&job.clip, RenderCodec::NvencH264, "", job.fps_used);
+    let raw = 1250 * 585 * 3 * 100;
+
+    let short = crate::hlcr::take_meta::StopsShort { frames: 5, of: 100 };
+    end_render_at(&job, &export_dir, 5_000, Some(short));
+    assert_eq!(reserved(), raw);
+
+    end_render(&job, &export_dir, 100_000);
+    assert_eq!(
+        reserved(),
+        (1000.0 * INTER_FRAME_RATE_MARGIN * 100.0).ceil() as u64
+    );
+}
+
+/// Frames that outlast their sound, as when they are read at a lower rate than
+/// they were captured at, end with it: the video is whole, and its size is that
+/// of the frames it holds.
+#[test]
+fn a_video_ended_by_its_sound_teaches_the_size_of_the_frames_it_holds() {
+    let root = scratch("rate_of_a_video_ended_by_its_sound");
+    let (take_folder, export_dir) = take_dirs(&root);
+    // A frame size no other test uses, since the rates are session-wide.
+    let mut job = nvenc_job(&take_folder, &export_dir, 1250, 587);
+    job.clip.wav_file = Some("sound.wav".to_string());
+    // 0.25 s by its header: 75 of the take's 100 frames at 300 a second.
+    let mut wav = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+    for part in [16u32, 0x0001_0001, 1_000, 1_000, 0x0008_0001] {
+        wav.extend_from_slice(&part.to_le_bytes());
+    }
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&250u32.to_le_bytes());
+    wav.extend_from_slice(&[0; 250]);
+    std::fs::write(take_folder.join("sound.wav"), wav).unwrap();
+
+    end_render(&job, &export_dir, 75_000);
+    assert_eq!(
+        reservation_at_rate(&job.clip, RenderCodec::NvencH264, "", job.fps_used),
+        (1000.0 * INTER_FRAME_RATE_MARGIN * 100.0).ceil() as u64
+    );
 }
 
 /// #1918 review: a take whose file says 60 fps, rendered with Render
@@ -690,7 +777,10 @@ async fn a_render_with_no_export_folder_is_refused() {
     let updates = drain(&rx);
     assert_eq!(
         last_finished(&updates),
-        Some((false, Some(NO_EXPORT_FOLDER.to_string()))),
+        Some((
+            false,
+            Some(crate::messages::render::NO_EXPORT_FOLDER.to_string())
+        )),
         "{:?}",
         updates
     );
@@ -818,6 +908,29 @@ fn the_reserved_and_partial_names_are_the_cut_clip_name() {
         let units = reserved.partial.to_string_lossy().encode_utf16().count();
         assert!(units <= OUTPUT_PATH_LIMIT, "{units} units");
     }
+}
+
+/// #2273: a take with no clip name got another file name each render, so the
+/// `.partial` file of a render that a crash ended stayed for good beside the
+/// one started again.
+#[test]
+fn an_unnamed_take_started_again_after_a_crash_replaces_its_unfinished_file() {
+    let root = scratch("reserve_unnamed_again");
+    let export_dir = root.join("export");
+    std::fs::create_dir_all(&export_dir).unwrap();
+    let name_for = |session: &str| {
+        let take = root.join(session).join("dodstudio_chain_01_b0/take0000");
+        let job = job_for(take_clip(&take), &export_dir, RenderCodec::ProRes);
+        let reserved = OutputNaming::new(&job).reserve(&job, &export_dir, ".mov");
+        (reserved.out_file.clone(), reserved.partial.clone())
+    };
+    let (first, first_partial) = name_for("session_1");
+    std::fs::write(&first_partial, b"half").unwrap();
+    assert_eq!(name_for("session_1"), (first.clone(), first_partial));
+    assert_ne!(name_for("session_2").0, first, "another take, named alike");
+
+    std::fs::write(&first, b"done").unwrap();
+    assert_ne!(name_for("session_1").0, first, "a finished video stays");
 }
 
 #[test]
@@ -1069,6 +1182,43 @@ async fn remove_partial_output_removes_the_jobs_partial_file() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Makes `file` and holds it open so that it can't be deleted.
+#[cfg(windows)]
+pub(super) fn held_open(file: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut alone = std::fs::OpenOptions::new();
+    alone.write(true).create_new(true).share_mode(0);
+    alone.open(file).unwrap()
+}
+
+/// #2273: a file another program has open for a moment goes once it is let go.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_partial_file_in_use_for_a_moment_still_goes() {
+    let root = scratch("partial_in_use");
+    let partial = root.join("soon.partial.mp4");
+    let open = held_open(&partial);
+    tokio::join!(remove_partial_output(&partial), async {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        drop(open);
+    });
+    assert!(!partial.exists());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_partial_file_that_cannot_be_removed_is_logged() {
+    let root = scratch("partial_stays");
+    let partial = root.join("stays.partial.mp4");
+    let open = held_open(&partial);
+    remove_partial_output(&partial).await;
+    drop(open);
+    assert!(partial.exists());
+    let log = std::fs::read_to_string(crate::activity_log_path()).unwrap();
+    let line = crate::messages::render::partial_not_removed(partial.display(), "");
+    assert!(log.contains(line.trim_end()), "{line}");
+}
+
 // ── Whole-job behaviour, pinned before #1177 split `run_render_job` ──────
 
 /// A take folder `<root>/demo/take0000` with an `all` stream folder, and
@@ -1259,6 +1409,23 @@ async fn a_job_too_big_for_every_export_folder_is_refused_with_the_space_it_need
     );
 }
 
+/// The only export folder can't be made: the refusal says which one it is.
+#[tokio::test]
+async fn an_export_folder_that_cannot_be_made_is_named() {
+    let root = scratch("export_not_made");
+    let (take_folder, _) = take_dirs(&root);
+    std::fs::write(take_folder.join("all/video.mp4"), b"whole video").unwrap();
+    let mut clip = take_clip(&take_folder);
+    clip.video_file = Some("video.mp4".to_string());
+    std::fs::write(root.join("a_file"), b"").unwrap();
+    let exports = root.join("a_file").join("exports");
+    let updates = run(clip, source_copy_config(&exports), false).await;
+    let (finished, reason) = last_finished(&updates).unwrap();
+    let reason = reason.unwrap();
+    let named = format!("Failed to create output folder {}: ", exports.display());
+    assert!(!finished && reason.starts_with(&named), "{reason}");
+}
+
 /// Custom with no arguments is refused after the export folder is
 /// picked, with nothing written into it.
 #[tokio::test]
@@ -1391,8 +1558,8 @@ fn make_bmp_take_sized(ffmpeg: &Path, take_folder: &Path, size: &str) {
     assert!(made.success());
 }
 
-/// Cancel set before FFmpeg's first progress line: killed on the first
-/// poll, its partial file removed.
+/// Cancel set before the job looks for its FFmpeg: none is started, the row
+/// never says Rendering, and nothing is written.
 #[tokio::test]
 #[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn an_ffmpeg_render_cancelled_at_once_leaves_no_file() {
@@ -1411,11 +1578,7 @@ async fn an_ffmpeg_render_cancelled_at_once_leaves_no_file() {
     let updates = run(clip, config, true).await;
     assert_eq!(
         describe(&updates),
-        vec![
-            "7 status Rendering",
-            "7 status Cancelled",
-            "7 finished false Cancelled by user",
-        ]
+        vec!["7 status Cancelled", "7 finished false Cancelled by user"]
     );
     assert!(files_in(&export_dir).is_empty());
 }
@@ -2071,6 +2234,112 @@ fn a_take_with_no_sound_passes_the_input_checks_and_others_without_sound_do_not(
         check_inputs(&job_for(hud, &export_dir, RenderCodec::ProRes)),
         Err(crate::messages::render::hud_needs_separate_audio())
     );
+}
+
+/// The picked FFmpeg is looked for beside the async worker: a drive that is
+/// slow to answer must not hold up the other renders. The runtime here has one
+/// worker, so the look only sees the other task's word when it isn't on it.
+#[tokio::test]
+async fn a_slow_look_for_the_ffmpeg_does_not_hold_the_worker() {
+    static OTHERS_RUN: AtomicBool = AtomicBool::new(false);
+    let is_file = |_: &Path| {
+        (0..500).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            OTHERS_RUN.load(Ordering::SeqCst)
+        })
+    };
+    let root = scratch("slow_ffmpeg_look");
+    let mut job = job_for(take_clip(&root), &root.join("export"), RenderCodec::ProRes);
+    job.config.ffmpeg_path = "Z:/no-such-drive/ffmpeg.exe".to_string();
+    let others = async { OTHERS_RUN.store(true, Ordering::SeqCst) };
+    let (there, ()) = tokio::join!(ffmpeg_run::ffmpeg_is_there(&job, is_file), others);
+    assert!(matches!(there, Ok(true)));
+    let there = ffmpeg_run::ffmpeg_is_there(&job, |_| false).await;
+    assert!(matches!(there, Ok(false)));
+}
+
+/// Cancel is seen while the drive is still silent.
+#[tokio::test]
+async fn cancel_ends_the_wait_for_a_slow_look_for_the_ffmpeg() {
+    static CANCEL_SEEN: AtomicBool = AtomicBool::new(false);
+    // Ends as soon as the test is done with it, or after 5 s if it waits.
+    let is_file = |_: &Path| {
+        (0..500).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            CANCEL_SEEN.load(Ordering::SeqCst)
+        })
+    };
+    let root = scratch("cancelled_ffmpeg_look");
+    let mut job = job_for(take_clip(&root), &root.join("export"), RenderCodec::ProRes);
+    job.config.ffmpeg_path = "Z:/no-such-drive/ffmpeg.exe".to_string();
+    let started = std::time::Instant::now();
+    let (there, ()) = tokio::join!(ffmpeg_run::ffmpeg_is_there(&job, is_file), async {
+        job.cancel.store(true, Ordering::Relaxed);
+    });
+    let waited = started.elapsed();
+    CANCEL_SEEN.store(true, Ordering::SeqCst);
+    assert!(there.is_err());
+    assert!(waited < std::time::Duration::from_secs(3), "{waited:?}");
+}
+
+/// The same for an export folder on a share that doesn't answer.
+#[tokio::test]
+async fn cancel_ends_the_wait_for_a_slow_look_at_the_export_folders() {
+    static CANCEL_SEEN: AtomicBool = AtomicBool::new(false);
+    let look = |dirs: &[PathBuf]| {
+        for _ in 0..500 {
+            if CANCEL_SEEN.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        dirs.to_vec()
+    };
+    let root = scratch("cancelled_folder_look");
+    let job = job_for(take_clip(&root), &root.join("export"), RenderCodec::ProRes);
+    let started = std::time::Instant::now();
+    let (folders, ()) = tokio::join!(unplugged::folders_for(&job, look), async {
+        job.cancel.store(true, Ordering::Relaxed);
+    });
+    let waited = started.elapsed();
+    CANCEL_SEEN.store(true, Ordering::SeqCst);
+    assert!(folders.is_err());
+    assert!(waited < std::time::Duration::from_secs(3), "{waited:?}");
+}
+
+/// A render cancelled during the look ends as cancelled, not as one that
+/// found no FFmpeg.
+#[tokio::test]
+async fn a_render_cancelled_during_the_ffmpeg_look_is_not_a_failed_one() {
+    let root = scratch("cancelled_not_failed");
+    let config = RenderConfig {
+        target_codec: RenderCodec::ProRes,
+        ffmpeg_path: "Z:/no-such-drive/ffmpeg.exe".to_string(),
+        ..source_copy_config(&root.join("export"))
+    };
+    for (cancelled, reason) in [
+        (true, crate::messages::render::CANCELLED.to_string()),
+        (
+            false,
+            crate::messages::render::ffmpeg_not_found_at(&config.ffmpeg_path),
+        ),
+    ] {
+        let (tx, rx) = mpsc::channel();
+        run_render_job(
+            "0".to_string(),
+            take_clip(&root),
+            config.clone(),
+            tx,
+            Arc::new(AtomicBool::new(cancelled)),
+            Arc::new(Mutex::new(HashMap::new())),
+        )
+        .await;
+        let ended = rx.try_iter().find_map(|update| match update {
+            RenderUpdate::Finished(_, false, reason) => reason,
+            _ => None,
+        });
+        assert_eq!(ended, Some(reason));
+    }
 }
 
 /// Skip would copy a video with no sound track: refused for a take with no

@@ -204,6 +204,17 @@ fn a_seek_typed_during_the_load_moves_the_landing() {
     assert_eq!(moved_target(605.0, -30.0, true), 575.0);
 }
 
+/// The demo has just loaded again, so the way back passes over everything the
+/// client is told of its players.
+#[test]
+fn the_seek_back_never_skips_what_lies_between() {
+    let _held = crate::demo_seek::tests::hold_queue_for_test();
+    let asked = crate::demo_seek::tests::seeks_with_skip_between_on(|| {
+        let _ = seek_back(600.0);
+    });
+    assert_eq!(asked, [(600.0, false)]);
+}
+
 #[test]
 fn the_camera_counts_only_once_it_has_held() {
     let mut c = Camera::default();

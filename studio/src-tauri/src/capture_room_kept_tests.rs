@@ -96,6 +96,7 @@ impl RoomDrive for Kept<'_> {
                 status: status.into(),
                 output_path: String::new(),
                 output_size_bytes: None,
+                video_stops_short: false,
             })
             .into_iter()
             .collect()

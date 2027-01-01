@@ -15,4 +15,17 @@ describe('main.js wires the close guard (#2012)', () => {
     expect(call).toMatch(/[{,]\s*persistAppSettings\s*[,}]/);
     expect(call).not.toMatch(/persistAppSettings:/);
   });
+
+  it("passes the updater's own steps the same two unwrapped (#2206)", () => {
+    const updater = main.match(/createPrepareToQuit\(\{[^}]*\}\)/s)?.[0];
+    expect(updater).toBeDefined();
+    expect(updater).toMatch(/flushReviewLibrary: reviewLibrary\.flush\b/);
+    expect(updater).toMatch(/[{,]\s*persistAppSettings\s*[,}]/);
+    expect(updater).not.toMatch(/persistAppSettings:/);
+  });
+
+  it('hands the updater what says a Review is running (#2206)', () => {
+    const updater = main.match(/initUpdater\(\{.*?\}\) \}\);/s)?.[0];
+    expect(updater).toMatch(/isReviewing: \(\) => reviewMode\.isReviewing\(\)/);
+  });
 });

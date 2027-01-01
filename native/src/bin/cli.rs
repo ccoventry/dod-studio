@@ -1,6 +1,8 @@
 //! Demo analyzer that runs in a terminal and produces text output.
 
-use analysis::{Analysis, AnalyzerState, Mortality, MortalityState, Round, SteamId, Team};
+use analysis::{
+    Analysis, AnalyzerState, Mortality, MortalityState, Round, SteamId, Team, clock_span,
+};
 use clap::{Parser, Subcommand, ValueEnum};
 use humantime::{format_duration, format_rfc3339_seconds};
 use native::patch::{PatchOptions, patch_demo_highlights};
@@ -726,18 +728,23 @@ impl Display for Markdown {
                 "Kills by Winner",
             ]);
 
-            for (i, round) in self.1.state.rounds.iter().enumerate() {
+            let began = self.1.state.recording_began();
+            // Counted over the finished rounds alone, as Studio's Rounds tab does.
+            let mut number = 0;
+            for round in &self.1.state.rounds {
                 if let Round::Completed {
                     start_time,
                     end_time,
                     winner_stats,
                 } = round
                 {
-                    let duration = Duration::new((end_time - start_time).as_secs(), 0);
-                    let start_time = Duration::new(start_time.viewdemo_offset.as_secs(), 0);
+                    number += 1;
+                    let (start, length) = clock_span(start_time, end_time, began);
+                    let duration = Duration::new(length.as_secs(), 0);
+                    let start_time = Duration::new(start.as_secs(), 0);
 
                     table_builder.push_record([
-                        (i + 1).to_string(),
+                        number.to_string(),
                         format_duration(start_time).to_string(),
                         format_duration(duration).to_string(),
                         if let Some((winner, _)) = winner_stats {
@@ -973,6 +980,42 @@ mod tests {
         let line =
             r"- Maps recorded: 2 (dod\_anzio, dod\_flash). This report covers only the first";
         assert!(report.contains(line), "{report}");
+    }
+
+    /// A round reset before it ended has no row, and takes no number.
+    #[test]
+    fn the_rounds_are_numbered_over_the_finished_ones() {
+        let mut analysis = fixture();
+        let at = analysis.state.current_time.clone();
+        let finished = || super::Round::Completed {
+            start_time: at.clone(),
+            end_time: at.clone(),
+            winner_stats: None,
+        };
+        let cut_off = super::Round::Active {
+            allies_kills: 0,
+            axis_kills: 0,
+            start_time: at.clone(),
+        };
+        analysis.state.rounds = vec![cut_off, finished(), finished()];
+        let file = super::FileInfo {
+            created_at: std::time::SystemTime::UNIX_EPOCH,
+            name: "one.dem".into(),
+            path: "demos/one.dem".into(),
+            size_bytes: 1,
+        };
+        let report = super::Markdown(file, analysis).to_string();
+        let (_, rounds) = report.split_once("## Rounds").unwrap();
+        let (rounds, _) = rounds.split_once("## Team Weapon").unwrap();
+        // Past the header and the line under it.
+        let numbers: Vec<&str> = rounds
+            .lines()
+            .filter(|line| line.starts_with('|'))
+            .skip(2)
+            .filter_map(|line| line.split('|').nth(1))
+            .map(str::trim)
+            .collect();
+        assert_eq!(numbers, ["1", "2"], "{rounds}");
     }
 
     /// The stats JSON carries each player's distance walked (#448), pinned on

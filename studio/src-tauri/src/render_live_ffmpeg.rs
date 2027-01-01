@@ -46,6 +46,20 @@ pub(crate) fn resolve_ffmpeg(override_path: Option<&String>) -> PathBuf {
     PathBuf::from("ffmpeg")
 }
 
+/// The FFmpeg an async command runs for `picked`, Settings' path: `look`
+/// ([`resolve_ffmpeg`]) on the blocking pool, since a drive or network address
+/// that doesn't answer can hold it for some 20 seconds. Takes the path, not
+/// the settings, so their lock is free by then.
+pub(crate) async fn resolve_off_worker(
+    picked: Option<String>,
+    look: fn(Option<&String>) -> PathBuf,
+) -> PathBuf {
+    tokio::task::spawn_blocking(move || look(picked.as_ref()))
+        .await
+        // Only a look that panicked: what no pick runs.
+        .unwrap_or_else(|_| PathBuf::from("ffmpeg"))
+}
+
 /// The FFmpeg renders run for a Settings value, and the picked path that is
 /// not there, when it isn't.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -87,14 +101,13 @@ pub(crate) fn choose_with(
     fallback: &str,
     on_path: &dyn Fn(&str) -> Option<String>,
 ) -> Choice {
-    let picked = setting.as_deref().map(str::trim).unwrap_or_default();
-    if picked.is_empty() || picked.eq_ignore_ascii_case("ffmpeg") {
+    let Some(picked) = picked(setting) else {
         return Choice {
             path: fallback.to_string(),
             missing: None,
             ..Default::default()
         };
-    }
+    };
     let found = |path: String| Choice {
         path,
         missing: None,
@@ -117,9 +130,31 @@ pub(crate) fn choose_with(
     }
 }
 
-/// [`choose`]'s path alone: what the queue and a recovered batch use.
+/// The FFmpeg picked in Settings, `None` for none or the bare default
+/// `ffmpeg`, any case.
+fn picked(setting: &Option<String>) -> Option<&str> {
+    let picked = setting.as_deref().map(str::trim).unwrap_or_default();
+    (!picked.is_empty() && !picked.eq_ignore_ascii_case("ffmpeg")).then_some(picked)
+}
+
+/// The path a scan or a recovered batch queues its takes with: the picked
+/// FFmpeg as it is written, else the one renders fall back to. It isn't
+/// looked for: a network address that doesn't answer takes Windows some 16
+/// seconds, and the list would wait for it. Start looks before anything
+/// renders ([`LiveFfmpegPath::start`]).
 pub(crate) fn path_for_setting(setting: &Option<String>) -> String {
-    choose(setting).path
+    match picked(setting) {
+        Some(picked) => picked.to_string(),
+        None => resolve_ffmpeg(None).to_string_lossy().into_owned(),
+    }
+}
+
+/// Whether `choice`, what `setting` runs now, is another FFmpeg than the takes
+/// were `queued` with. A pick queued as written ([`path_for_setting`]) that is
+/// still the setting isn't, whatever file the look found for it: a missing one
+/// has a line of its own ([`announce_missing`]).
+fn changed_since_queueing(setting: &Option<String>, queued: &str, choice: &Choice) -> bool {
+    choice.path != queued && picked(setting) != Some(queued)
 }
 
 /// Whether a render with `path` for its FFmpeg finds a file to start. Only the
@@ -252,22 +287,24 @@ impl LiveFfmpegPath {
         choose: fn(&Option<String>) -> Choice,
     ) -> (RenderConfig, FfmpegInUse, Option<Choice>) {
         let mut slow = None;
+        let mut changed = false;
         let choice = self.snapshot().map(|setting| {
             let started = Instant::now();
             let choice = choose(&setting);
+            changed = changed_since_queueing(&setting, &config.ffmpeg_path, &choice);
             slow = SlowMiss::of(&setting, &choice, started.elapsed());
             choice
         });
         if let Some(slow) = &slow {
             slow.log();
         }
-        if let Some(choice) = &choice
-            && choice.path != config.ffmpeg_path
-        {
-            native::log_markdown(&crate::messages::render::ffmpeg_path_refreshed(
-                &config.ffmpeg_path,
-                choice.shown(),
-            ));
+        if let Some(choice) = &choice {
+            if changed {
+                native::log_markdown(&crate::messages::render::ffmpeg_path_refreshed(
+                    &config.ffmpeg_path,
+                    choice.shown(),
+                ));
+            }
             config.ffmpeg_path = choice.path.clone();
         }
         let follower = FfmpegInUse {
@@ -1089,13 +1126,53 @@ mod tests {
         assert!(!live.clone().take_announce(&choice));
     }
 
-    /// A refresh and a recovered batch use the same rule: a stale setting is
-    /// not a change since queueing.
+    /// The takes are queued with the pick as Settings has it, there or not:
+    /// looking for one on a network address that doesn't answer held back Scan
+    /// for Takes' list for 16 seconds.
+    #[test]
+    fn a_scan_queues_the_pick_as_written_and_start_looks_for_it() {
+        let typed = Some(format!(" {GONE} "));
+        assert_eq!(path_for_setting(&typed), GONE);
+        // A name PATH has here: looked for, it would come back as a full path.
+        let on_path = format!("cargo{}", std::env::consts::EXE_SUFFIX);
+        assert_eq!(path_for_setting(&Some(on_path.clone())), on_path);
+        let fallback = path_for_setting(&None);
+        assert_eq!(path_for_setting(&Some("FFmpeg".into())), fallback);
+        let live = LiveFfmpegPath::default();
+        live.saved(&typed);
+        let queued = RenderConfig {
+            ffmpeg_path: path_for_setting(&typed),
+            ..RenderConfig::default()
+        };
+        let (config, _, _) = live.start_with(queued, |setting| {
+            choose_with(setting, "C:/bundled/ffmpeg.exe", &none_on_path)
+        });
+        assert_eq!(config.ffmpeg_path, "C:/bundled/ffmpeg.exe");
+    }
+
+    /// Only another setting is a change since queueing, not the file a look
+    /// finds for the same one.
     #[test]
     fn a_stale_setting_does_not_read_as_a_change_since_queueing() {
-        let stale = Some(GONE.to_string());
-        let queued = path_for_setting(&stale);
-        let (_, config, _) = started(Some(stale), &queued);
-        assert_eq!(config.ffmpeg_path, queued);
+        let bundled = "C:/bundled/ffmpeg.exe";
+        let on_path = |name: &str| Some(format!("C:/tools/{name}"));
+        for picked in [GONE, "ffmpeg.exe", " ffmpeg.exe ", "ffmpeg", ""] {
+            let setting = Some(picked.to_string());
+            let queued = match super::picked(&setting) {
+                Some(_) => path_for_setting(&setting),
+                None => bundled.to_string(),
+            };
+            let choice = choose_with(&setting, bundled, &on_path);
+            assert!(
+                !changed_since_queueing(&setting, &queued, &choice),
+                "{picked:?}"
+            );
+        }
+        let setting = Some(existing_file());
+        let choice = choose_with(&setting, bundled, &on_path);
+        assert!(changed_since_queueing(&setting, GONE, &choice));
+        assert!(changed_since_queueing(&setting, bundled, &choice));
+        let none = choose_with(&None, bundled, &on_path);
+        assert!(changed_since_queueing(&None, GONE, &none));
     }
 }

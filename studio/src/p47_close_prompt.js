@@ -40,6 +40,9 @@ export async function confirmCloseDuringP47({
     confirmLabel: P.CLOSE_BUTTON,
     cancelLabel: P.KEEP_OPEN_BUTTON,
     destructive: true,
+    // As in render_close_prompt.js. The boxes below need none: whatever takes
+    // their place, the run's own end settles the wait.
+    replacedAnswer: false,
   });
   log(P.closeLogLine(kind, close));
   if (!close) return false;

@@ -28,7 +28,7 @@ test('a finished batch lists each take: what it was, whether it landed, its size
   const rows = panel.locator('tbody tr');
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText('Captured');
-  await expect(rows.nth(0)).toContainText('anzio.dem · krod · 4 kills · 12:34 (+1 more, recorded as one take)');
+  await expect(rows.nth(0)).toContainText('anzio.dem · krod · 4 kills · 12:34 (+1 more, captured as one take)');
   await expect(rows.nth(0)).toContainText('1.50 GB');
   await expect(rows.nth(1)).toContainText("Captured, can't render yet");
   await expect(rows.nth(1)).toContainText('300.0 MB');
@@ -37,6 +37,20 @@ test('a finished batch lists each take: what it was, whether it landed, its size
   await rows.nth(0).getByRole('button', { name: 'Open folder' }).click();
   const opened = await page.evaluate(() => window.__mockInvocations.find((c) => c.cmd === 'reveal_in_explorer')?.args.path);
   expect(opened).toBe('C:\caps\a');
+});
+
+test('a batch on patched copies still says why once it ended, and the next batch clears it', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(([p, d]) => {
+    window.__started();
+    window.__patched("this game's DemoPlayer.dll is missing or not a build DoD Studio knows");
+    window.__ended('completed', '');
+    window.__verified(p, d);
+  }, [PAYLOAD, DISPATCH]);
+  const summary = page.locator('.batch-results-summary');
+  await expect(summary).toContainText("couldn't jump to its clips: this game's DemoPlayer.dll is missing or not a build DoD Studio knows.");
+  await page.evaluate(() => { window.__started(); window.__ended('completed', ''); });
+  await expect(summary).not.toContainText('patched');
 });
 
 test('a cancelled batch shows the clips it never reached as not reached, not missing (#1434)', async ({ page }) => {

@@ -1,5 +1,5 @@
 //! Demos on another drive than the game, copied as they are into the game's
-//! `dod` folder for a Seek Between Clips batch (#434), when the hook DLL is
+//! `dod` folder for a seeking batch (#434), when the hook DLL is
 //! older than #779. A demo on the game's drive is played where it is, by a
 //! path relative to that folder (`preview_in_place::viewdemo_arg`). One on
 //! another drive has no such path: a hook DLL from #779 on sends it to
