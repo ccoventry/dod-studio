@@ -11,8 +11,8 @@
 
 /** The highlights batches were sent with, and those that took their places. */
 const sent = new WeakSet();
-/** A replaced one -> `{ streak, demoPath, shift, arrived }` of the highlight in its
- *  place: how far its kills' numbers moved (null when not all of them went along),
+/** A replaced one -> `{ streak, demoPath, moved, arrived }` of the highlight in its
+ *  place: which kill there is its kill `k` (null when not all of them went along),
  *  and `arrivals`' note on it. */
 const inPlaceOf = new WeakMap();
 /** One that took a place -> `{ joined }`, whether it stands for two of the sent ones. */
@@ -44,8 +44,9 @@ export function rangeOf({ start_index, end_index, kills = [] }) {
 
 /** Takes a match of the kill matcher (split_carry.js): `to`, of the demo
  *  `piece`, takes `from`'s place in the queue, and `from`'s Kill Range is
- *  `start_index` to `end_index` in it. */
-export function takesPlace({ from, to, piece, start_index, end_index, narrowed }) {
+ *  `start_index` to `end_index` in it. `at`, where more kills came between
+ *  `from`'s, is where each of them sits in `to`. */
+export function takesPlace({ from, to, piece, start_index, end_index, narrowed, at }) {
   if (from === to || !sent.has(from)) return;
   // Two in one: two that a repair joined into one life, or `to`, queued
   // already, was sent with a clip of its own. The kills of both are in it.
@@ -56,10 +57,11 @@ export function takesPlace({ from, to, piece, start_index, end_index, narrowed }
   const shift = start_index - (from.start_index ?? 0);
   sent.add(to);
   inPlaceOf.delete(to); // Nothing stands for it, so no chain comes round to its start.
-  inPlaceOf.set(from, { streak: to, demoPath: piece.path, shift: narrowed ? null : shift, arrived });
+  const moved = at ? (k) => at[k] : (k) => k + shift;
+  inPlaceOf.set(from, { streak: to, demoPath: piece.path, moved: narrowed ? null : moved, arrived });
   // Replaced before: its range was every kill, the batch's may be fewer.
   const own = sentKills.get(from);
-  const kills = own ? { start_index: own.start_index + shift, end_index: own.end_index + shift } : { start_index, end_index };
+  const kills = own ? { start_index: moved(own.start_index) ?? start_index, end_index: moved(own.end_index) ?? end_index } : { start_index, end_index };
   matched.set(to, { start_index, end_index });
   sentKills.set(to, other ? {
     start_index: Math.min(other.start_index, kills.start_index),
@@ -81,9 +83,9 @@ export function killsSentFor(streak) {
 
 /** `range`, `{ start, end }` in the kills of a replaced highlight, in those of the one in
  *  its `place`; null when that one doesn't hold them all, or holds another clip's too. */
-function rangeAt(range, { streak, shift, arrived }) {
-  if (!range || shift === null || arrived.joined) return null;
-  const [start, end] = [range.start + shift, range.end + shift];
+function rangeAt(range, { streak, moved, arrived }) {
+  if (!range || !moved || arrived.joined) return null;
+  const [start, end] = [moved(range.start), moved(range.end)];
   return start >= 0 && end < (streak.kills || []).length ? { start, end } : null;
 }
 

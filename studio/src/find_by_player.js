@@ -11,7 +11,7 @@ import { pickPath } from './pick_path.js';
 import { showToast } from './toast.js';
 import { clockLong, durationTextMs } from './time_format.js';
 import { fileNameOf, pathKey, shownPath } from './path_display.js';
-import { KINDS, playerQuery, defaultFolders, withoutNested, rowsFor, tickedAtStart, inProjectCell, progressView, summaryText, typeLabel, typeTitle, sameMatchCell, sameMatchCount } from './find_by_player_logic.js';
+import { KINDS, playerQuery, defaultFolders, searchedFolders, withoutNested, rowsFor, tickedAtStart, inProjectCell, progressView, summaryText, typeLabel, typeTitle, sameMatchCell, sameMatchCount } from './find_by_player_logic.js';
 import { STRINGS } from './strings.js';
 
 /**
@@ -37,8 +37,7 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
   let ticked = new Set();
 
   function currentFolders() {
-    const all = withoutNested([...defaultFolders(getDemos(), getPinnedFolders()), ...added]);
-    return all.filter((f) => !removed.has(pathKey(f)));
+    return searchedFolders(defaultFolders(getDemos(), getPinnedFolders()), added, removed);
   }
 
   function renderFolders() {
