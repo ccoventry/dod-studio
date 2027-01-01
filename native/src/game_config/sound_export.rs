@@ -77,16 +77,21 @@ fn is_off(value: &str) -> bool {
 pub struct ScheduledSoundExport {
     pub value: String,
     pub offset_seconds: f32,
+    pub relation: CommandRelation,
 }
 
-/// The Scheduled Commands that set `mirv_movie_export_sound`: the last one
-/// to fire before each highlight, which is the value recording sees, and
-/// the last one after each highlight, which a later highlight of the same
-/// demo starts with.
+/// The Scheduled Commands that set `mirv_movie_export_sound`. HLAE reads it
+/// as a recording starts and not again, so a command that runs once the
+/// clip is being captured changes only the clips after it (measured in the
+/// game: a 0 set 1 s before the kill, inside the 5 s start lead, left that
+/// clip its `sound.wav`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ScheduledSoundExports {
-    pub before: Option<ScheduledSoundExport>,
-    pub after: Option<ScheduledSoundExport>,
+    /// The last one to run ahead of each clip's recording: the value it sees.
+    pub before_clip: Option<ScheduledSoundExport>,
+    /// The last one to run once the recording has started, before or after
+    /// the highlight: what a later highlight of the same demo starts with.
+    pub from_clip_on: Option<ScheduledSoundExport>,
 }
 
 /// The `mirv_movie_export_sound` the user states for `config`'s batch, if
@@ -140,10 +145,16 @@ pub fn scheduled_sound_export(config: &PatcherConfig) -> ScheduledSoundExports {
             let found = Some(ScheduledSoundExport {
                 value,
                 offset_seconds: scheduled.offset,
+                relation: scheduled.relation,
             });
-            match scheduled.relation {
-                CommandRelation::Before => out.before = found,
-                CommandRelation::After => out.after = found,
+            // One at the record start itself is moved a tick past it
+            // (`schedule::custom_command_tick`).
+            let ahead = scheduled.relation == CommandRelation::Before
+                && scheduled.offset > config.record_start_lead;
+            if ahead {
+                out.before_clip = found;
+            } else {
+                out.from_clip_on = found;
             }
         }
     }
@@ -228,8 +239,8 @@ pub fn sound_export_line(
     };
     let cvar = SOUND_EXPORT_CVAR;
     // The value recording sees, and where it comes from: a Scheduled Command
-    // before each highlight runs after everything else.
-    let line = match (&scheduled.before, stated) {
+    // ahead of each clip runs after everything else.
+    let line = match (&scheduled.before_clip, stated) {
         (None, None) => text::on_by_studio(cvar, STUDIO_VALUE, agr),
         (Some(before), _) => {
             let source = text::scheduled_before(before.offset_seconds);
@@ -237,16 +248,17 @@ pub fn sound_export_line(
         }
         (None, Some(stated)) => on_or_off(&stated.value, &source_text(&stated.source), agr),
     };
-    let on = match (&scheduled.before, stated) {
+    let on = match (&scheduled.before_clip, stated) {
         (Some(before), _) => !is_off(&before.value),
         (None, Some(stated)) => !stated.is_off(),
         (None, None) => true,
     };
-    // A value an After leaves behind matters only when it turns sound the
-    // other way, and only when no Before sets it again first.
-    Some(match (&scheduled.before, &scheduled.after) {
-        (None, Some(after)) if is_off(&after.value) == on => {
-            text::after_turns_it(&line, cvar, &after.value, after.offset_seconds, !on)
+    // A value left for a later clip matters only when it turns sound the
+    // other way, and only when no command ahead of that clip sets it again.
+    Some(match (&scheduled.before_clip, &scheduled.from_clip_on) {
+        (None, Some(left)) if is_off(&left.value) == on => {
+            let when = text::once_capturing(left.relation, left.offset_seconds);
+            text::turned_for_later_clips(&line, cvar, &left.value, when, !on)
         }
         _ => line,
     })

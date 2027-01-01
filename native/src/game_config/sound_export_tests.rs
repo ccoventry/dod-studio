@@ -239,8 +239,8 @@ fn scheduled_commands_are_read_in_firing_order() {
     let found = scheduled_sound_export(&config);
     // Befores furthest back first, so the 1 s one fires last; Afters nearest
     // first, so the 2 s one fires last.
-    assert_eq!(found.before.unwrap().value, "1");
-    assert_eq!(found.after.unwrap().value, "0");
+    assert_eq!(found.before_clip.unwrap().value, "1");
+    assert_eq!(found.from_clip_on.unwrap().value, "0");
 }
 
 #[test]
@@ -254,9 +254,12 @@ fn a_patched_batch_reads_no_scheduled_line_the_demo_filter_drops() {
         hook_runs_batch: false,
         ..PatcherConfig::default()
     };
-    assert_eq!(scheduled_sound_export(&config).before, None);
+    assert_eq!(scheduled_sound_export(&config).before_clip, None);
     config.hook_runs_batch = true;
-    assert_eq!(scheduled_sound_export(&config).before.unwrap().value, "0");
+    assert_eq!(
+        scheduled_sound_export(&config).before_clip.unwrap().value,
+        "0"
+    );
 }
 
 fn line(mode: CaptureMode, found: Option<&StatedSoundExport>) -> Option<String> {
@@ -332,11 +335,12 @@ fn the_off_warning_in_agr_mode_names_the_agr_s_sound() {
 fn a_scheduled_before_decides_what_recording_sees() {
     let on = stated("1", movie_cfg(3));
     let found = ScheduledSoundExports {
-        before: Some(ScheduledSoundExport {
+        before_clip: Some(ScheduledSoundExport {
             value: "0".to_string(),
             offset_seconds: 2.0,
+            relation: CommandRelation::Before,
         }),
-        after: None,
+        from_clip_on: None,
     };
     let text = sound_export_line(CaptureMode::FrameSequence, Some(&on), &found).unwrap();
     assert!(text.starts_with("⚠️ **No sound"), "{text}");
@@ -347,11 +351,12 @@ fn a_scheduled_before_decides_what_recording_sees() {
     // And a scheduled 1 over a config's 0 records sound.
     let off = stated("0", movie_cfg(3));
     let found = ScheduledSoundExports {
-        before: Some(ScheduledSoundExport {
+        before_clip: Some(ScheduledSoundExport {
             value: "1".to_string(),
             offset_seconds: 2.0,
+            relation: CommandRelation::Before,
         }),
-        after: None,
+        from_clip_on: None,
     };
     let text = sound_export_line(CaptureMode::FrameSequence, Some(&off), &found).unwrap();
     assert!(text.starts_with("🔊 **Sound**: on"), "{text}");
@@ -360,10 +365,11 @@ fn a_scheduled_before_decides_what_recording_sees() {
 #[test]
 fn a_scheduled_after_that_turns_sound_the_other_way_is_noted() {
     let after = |value: &str| ScheduledSoundExports {
-        before: None,
-        after: Some(ScheduledSoundExport {
+        before_clip: None,
+        from_clip_on: Some(ScheduledSoundExport {
             value: value.to_string(),
             offset_seconds: 1.5,
+            relation: CommandRelation::After,
         }),
     };
     let text = sound_export_line(CaptureMode::FrameSequence, None, &after("0")).unwrap();
@@ -376,6 +382,59 @@ fn a_scheduled_after_that_turns_sound_the_other_way_is_noted() {
     );
     let same = sound_export_line(CaptureMode::FrameSequence, None, &after("1")).unwrap();
     assert!(!same.contains("Scheduled"), "{same}");
+}
+
+/// A batch with a 5 s start lead whose Scheduled Commands are `commands`.
+fn leading_by_5(exe: &std::path::Path, commands: Vec<CustomCommand>) -> PatcherConfig {
+    PatcherConfig {
+        record_start_lead: 5.0,
+        custom_commands: commands,
+        ..config_for(exe, &[])
+    }
+}
+
+/// Seen in the game: with a 0 set 1 s before the kills, the first take had its
+/// `sound.wav` and the next one none, under a line that said no take gets one.
+#[test]
+fn a_before_inside_the_clip_changes_only_later_highlights() {
+    let (_root, exe) = fake_game("sound_inside_clip", "echo hi\n", None);
+    let config = leading_by_5(&exe, vec![scheduled("0", 1.0, CommandRelation::Before)]);
+    let text = line_for(&config).unwrap();
+    assert!(text.starts_with("🔊 **Sound**: on."), "{text}");
+    assert!(
+        text.ends_with(
+            "A Scheduled Command 1 s before each highlight, once its capture has started, then \
+             sets `mirv_movie_export_sound 0`, which turns sound off for any later highlight of \
+             the same demo."
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_before_counts_for_its_own_clip_only_ahead_of_the_start_lead() {
+    let (_root, exe) = fake_game("sound_ahead_of_clip", "echo hi\n", None);
+    for (offset, own_clip) in [(4.9, false), (5.0, false), (5.1, true)] {
+        let before = scheduled("0", offset, CommandRelation::Before);
+        let found = scheduled_sound_export(&leading_by_5(&exe, vec![before]));
+        assert_eq!(found.before_clip.is_some(), own_clip, "{offset}");
+        assert_eq!(found.from_clip_on.is_some(), !own_clip, "{offset}");
+    }
+}
+
+#[test]
+fn an_after_runs_later_than_a_before_inside_the_clip() {
+    let (_root, exe) = fake_game("sound_inside_then_after", "echo hi\n", None);
+    let config = leading_by_5(
+        &exe,
+        vec![
+            scheduled("1", 2.0, CommandRelation::After),
+            scheduled("0", 1.0, CommandRelation::Before),
+        ],
+    );
+    // Off inside each clip and on again after it: every take has sound.
+    let text = line_for(&config).unwrap();
+    assert!(!text.contains("Scheduled"), "{text}");
 }
 
 #[test]

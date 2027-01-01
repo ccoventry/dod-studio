@@ -5,6 +5,8 @@
 
 use std::fmt::Display;
 
+use crate::patch::types::CommandRelation;
+
 /// Where a value came from, for a value Initial Commands state.
 pub const INITIAL_COMMANDS: &str = "Initial Commands";
 
@@ -62,18 +64,29 @@ pub fn off(cvar: &str, value: &str, source: impl Display, agr: bool) -> String {
     )
 }
 
-/// `line` with a note added for a Scheduled Command after each highlight
-/// that turns sound the other way for a later highlight of the same demo.
-pub fn after_turns_it(
+/// When a Scheduled Command that runs once the clip is being captured does.
+pub fn once_capturing(relation: CommandRelation, offset_seconds: f32) -> String {
+    match relation {
+        CommandRelation::Before => {
+            format!("{offset_seconds} s before each highlight, once its capture has started,")
+        }
+        CommandRelation::After => format!("{offset_seconds} s after each highlight"),
+    }
+}
+
+/// `line` with a note added for a Scheduled Command that runs `when`
+/// ([`once_capturing`]) and turns sound the other way for a later highlight of
+/// the same demo.
+pub fn turned_for_later_clips(
     line: &str,
     cvar: &str,
     value: &str,
-    offset_seconds: f32,
+    when: impl Display,
     on: bool,
 ) -> String {
     let turns = if on { "on" } else { "off" };
     format!(
-        "{line} A Scheduled Command {offset_seconds} s after each highlight then sets `{cvar} \
+        "{line} A Scheduled Command {when} then sets `{cvar} \
          {value}`, which turns sound {turns} for any later highlight of the same demo."
     )
 }
