@@ -105,6 +105,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // before its take does, which nobody can count, is noted beside "stops
     // short" (`note_on_render`; the rule is `native`'s, `renderer::stops_short`).
     ("studio/src-tauri/src/render_manager.rs", 2180),
+    // Over the prompt with part of #2273: a chosen take that stays after all
+    // gets a start one more pass, and one out of reach keeps its rows. Still one
+    // job, when takes go by themselves; which may is `native`'s (`take_cleanup`).
+    ("studio/src-tauri/src/take_cleanup_manager.rs", 1064),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's

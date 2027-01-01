@@ -37,7 +37,6 @@ use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::capture_room::FREEING_BYTES;
 use native::hlcr::render_locate::own_video_in_place;
-use native::hlcr::scanner::is_take_folder;
 use native::hlcr::take_cleanup::{
     AfterFinish, CleanupPolicy, FAILED_TRIED_LAST_FOR, FailedDeletes, KeptAfterFinish, RoomPlan,
     RoomStep, SpaceNeed, TakesAside, folder_key, format_gb, kept_after_finish, plan_room,
@@ -49,6 +48,7 @@ use native::hlcr::take_delete::{
 };
 use native::log_markdown;
 use native::sys::cloud_file::CloudCheck;
+use native::sys::file_presence::{FilePresence, FolderLook};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -425,6 +425,23 @@ fn still_finished(take_folder: &Path, cloud: &mut CloudCheck) -> bool {
     };
     log_markdown(&stays);
     false
+}
+
+/// [`still_finished`] for a take [`make_room`] chose, which another clean-up may
+/// have deleted meanwhile: then there is nothing left to keep, only its rows to
+/// take out. One whose drive can't be reached is still there, and stays.
+fn may_still_go(take_folder: &Path, cloud: &mut CloudCheck) -> bool {
+    match FilePresence::new().look_at_folder(take_folder) {
+        FolderLook::Gone => true,
+        FolderLook::There => still_finished(take_folder, cloud),
+        FolderLook::OutOfReach => {
+            log_markdown(&crate::messages::take_cleanup::take_cleanup_stays(
+                take_folder.display(),
+                native::messages::take_delete::OUT_OF_REACH,
+            ));
+            false
+        }
+    }
 }
 
 /// After a render batch: the takes in `finished_takes` (each had a job finish
@@ -889,8 +906,7 @@ pub(crate) fn make_room(
             }
             true
         },
-        // One another clean-up deleted meanwhile has nothing left to keep.
-        |folder| !is_take_folder(folder) || still_finished(folder, &mut cloud),
+        |folder| may_still_go(folder, &mut cloud),
         |folder| {
             let out = take_out_of_list(app, &render, folder);
             if let Err(e) = &out {
@@ -1288,6 +1304,26 @@ mod tests {
         assert_eq!(taken_out, others);
         assert_eq!(tried, others);
         assert_eq!((failed, kept), (vec![], 1));
+    }
+
+    /// A drive that drops out between the plan and the delete keeps the rows of
+    /// its takes; one deleted meanwhile has only its rows left. The drive is a
+    /// junction's target, so the test can take it away.
+    #[test]
+    fn a_chosen_take_out_of_reach_stays_and_a_deleted_one_loses_its_rows() {
+        let dir = crate::test_support::Scratch::new("cleanup_drive_unplugged");
+        let (drive, captures) = (dir.path().join("drive"), dir.path().join("captures"));
+        let take = drive.join("session_1").join("b0").join("take0000");
+        std::fs::create_dir_all(&take).unwrap();
+        native::sys::junction::create(&captures, &drive).unwrap();
+        let chosen = captures.join("session_1").join("b0").join("take0000");
+        let may_go = || may_still_go(&chosen, &mut CloudCheck::new());
+
+        std::fs::rename(&drive, dir.path().join("unplugged")).unwrap();
+        assert!(!may_go(), "unplugged");
+        std::fs::rename(dir.path().join("unplugged"), &drive).unwrap();
+        std::fs::remove_dir_all(&take).unwrap();
+        assert!(may_go(), "deleted");
     }
 
     /// Runs [`once_more_after_a_take_stayed`] over `passes` in turn, not
