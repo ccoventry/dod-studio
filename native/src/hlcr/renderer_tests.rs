@@ -314,15 +314,74 @@ fn nvenc_job(take_folder: &Path, export_dir: &Path, width: u32, height: u32) -> 
 
 /// Ends `job`'s render as FFmpeg's end does, its file `bytes` long.
 fn end_render(job: &RenderJob, export_dir: &Path, bytes: usize) {
+    end_render_at(job, export_dir, bytes, None);
+}
+
+/// [`end_render`] for a video that stops `short` of its take, if it does.
+fn end_render_at(
+    job: &RenderJob,
+    export_dir: &Path,
+    bytes: usize,
+    short: Option<crate::hlcr::take_meta::StopsShort>,
+) {
     let output = OutputNaming::new(job).reserve(job, export_dir, ".mp4");
     std::fs::write(&output.partial, vec![0u8; bytes]).unwrap();
-    super::ffmpeg_run::name_output(job, &output).expect("the render is named");
+    super::ffmpeg_run::name_output(job, &output, short).expect("the render is named");
 }
 
 /// Writes the take's `dodstudio_take.json`, captured at `capture_fps`.
 fn write_take_file(take_folder: &Path, capture_fps: i32) {
     let meta = crate::hlcr::take_meta::SessionMeta::new("s", capture_fps);
     crate::hlcr::take_meta::write(take_folder, &meta).unwrap();
+}
+
+/// A video that stops early is small for its take's frames: the next render
+/// keeps the raw estimate until a whole one has finished.
+#[test]
+fn a_video_that_stops_short_teaches_no_size() {
+    let root = scratch("rate_of_a_short_video");
+    let (take_folder, export_dir) = take_dirs(&root);
+    // A frame size no other test uses, since the rates are session-wide.
+    let job = nvenc_job(&take_folder, &export_dir, 1250, 585);
+    let reserved = || reservation_at_rate(&job.clip, RenderCodec::NvencH264, "", job.fps_used);
+    let raw = 1250 * 585 * 3 * 100;
+
+    let short = crate::hlcr::take_meta::StopsShort { frames: 5, of: 100 };
+    end_render_at(&job, &export_dir, 5_000, Some(short));
+    assert_eq!(reserved(), raw);
+
+    end_render(&job, &export_dir, 100_000);
+    assert_eq!(
+        reserved(),
+        (1000.0 * INTER_FRAME_RATE_MARGIN * 100.0).ceil() as u64
+    );
+}
+
+/// Frames that outlast their sound, as when they are read at a lower rate than
+/// they were captured at, end with it: the video is whole, and its size is that
+/// of the frames it holds.
+#[test]
+fn a_video_ended_by_its_sound_teaches_the_size_of_the_frames_it_holds() {
+    let root = scratch("rate_of_a_video_ended_by_its_sound");
+    let (take_folder, export_dir) = take_dirs(&root);
+    // A frame size no other test uses, since the rates are session-wide.
+    let mut job = nvenc_job(&take_folder, &export_dir, 1250, 587);
+    job.clip.wav_file = Some("sound.wav".to_string());
+    // 0.25 s by its header: 75 of the take's 100 frames at 300 a second.
+    let mut wav = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+    for part in [16u32, 0x0001_0001, 1_000, 1_000, 0x0008_0001] {
+        wav.extend_from_slice(&part.to_le_bytes());
+    }
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&250u32.to_le_bytes());
+    wav.extend_from_slice(&[0; 250]);
+    std::fs::write(take_folder.join("sound.wav"), wav).unwrap();
+
+    end_render(&job, &export_dir, 75_000);
+    assert_eq!(
+        reservation_at_rate(&job.clip, RenderCodec::NvencH264, "", job.fps_used),
+        (1000.0 * INTER_FRAME_RATE_MARGIN * 100.0).ceil() as u64
+    );
 }
 
 /// #1918 review: a take whose file says 60 fps, rendered with Render

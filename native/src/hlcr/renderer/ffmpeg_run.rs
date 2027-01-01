@@ -20,6 +20,7 @@ use super::{
     stops_short,
 };
 use crate::hlcr::ffmpeg_stall::{AfterStall, Run, RunWatch, StoodStill, end};
+use crate::hlcr::take_meta::StopsShort;
 use crate::messages::ffmpeg_stall as stall_msg;
 
 /// Runs FFmpeg with `args` for `job` and sends every update up to its
@@ -38,8 +39,8 @@ pub(super) async fn run_ffmpeg(job: &RenderJob, args: Vec<String>, output: &Rese
     };
     match run_to_end(job, args, &job.take_folder, Some(whole_take), None).await {
         RunEnd::Succeeded { last_frame, log } => {
-            stops_short::report(job, &output.partial, last_frame, log.as_deref());
-            finish_render(job, output);
+            let short = stops_short::report(job, &output.partial, last_frame, log.as_deref());
+            finish_render(job, output, short);
         }
         RunEnd::Exiting => {}
         RunEnd::NotStarted(reason) => job.refuse(reason),
@@ -56,16 +57,23 @@ pub(super) async fn run_ffmpeg(job: &RenderJob, args: Vec<String>, output: &Rese
 }
 
 /// Ends a render whose FFmpeg wrote `output.partial` successfully: names
-/// it ([`name_output`]) and sends the job's last updates.
-pub(super) fn finish_render(job: &RenderJob, output: &Reserved<'_>) {
-    send_named(job, name_output(job, output));
+/// it ([`name_output`]) and sends the job's last updates. `short` is where the
+/// video stops, for one that ends before its take does.
+fn finish_render(job: &RenderJob, output: &Reserved<'_>, short: Option<StopsShort>) {
+    send_named(job, name_output(job, output, short));
 }
 
-/// Learns a finished render's size for later reservations and gives it its
-/// real name: where it is, or the error to finish the job with. The render
-/// itself is good either way: on a failed rename it stays under its partial
-/// name for the user to rename, and the error says where.
-pub(super) fn name_output(job: &RenderJob, output: &Reserved<'_>) -> Result<String, String> {
+/// Learns a finished render's size for later reservations, unless it stops
+/// `short` of its take (a cut-off file over the whole take's frames is too
+/// small a size for each, and the next render would reserve too little), and
+/// gives it its real name: where it is, or the error to finish the job with.
+/// The render itself is good either way: on a failed rename it stays under its
+/// partial name for the user to rename, and the error says where.
+pub(super) fn name_output(
+    job: &RenderJob,
+    output: &Reserved<'_>,
+    short: Option<StopsShort>,
+) -> Result<String, String> {
     let partial = output.partial.as_path();
     if let Ok(meta) = std::fs::metadata(partial)
         // The rate `run_render_job` read the frames at, so the key matches
@@ -76,8 +84,14 @@ pub(super) fn name_output(job: &RenderJob, output: &Reserved<'_>) -> Result<Stri
             &job.config.custom_codec_args,
             job.fps_used,
         )
+        && short.is_none()
     {
-        record_output_size(key, job.clip.frame_count, meta.len());
+        // Sound that ends before the frames do ends the video there, so its
+        // size is of fewer frames than the take has.
+        let frames = stops_short::frames_when_whole(job)
+            .filter(|&frames| frames > 0)
+            .unwrap_or(job.clip.frame_count);
+        record_output_size(key, frames, meta.len());
     }
     partial_output::in_flight()
         .finish(output)
@@ -661,7 +675,7 @@ mod tests {
             read(&["fps=0.0", "speed=1.5x", "fps=240"], 100),
             [
                 "3 speed 0.0 fps (0x)",
-                "3 speed 0.0 fps (1.5x)",
+                "3 speed 1.5x",
                 "3 speed 240 fps (1.5x)",
             ]
         );
