@@ -565,8 +565,20 @@ fn default_notify_error() -> bool {
 fn default_notify_updates() -> bool {
     true
 }
+/// The channel this build came from, until the user picks one: an
+/// experimental build's version ends in its run number
+/// (`release_experimental.yml`), a stable one's never does. Starting such a
+/// build on Stable offered it the older stable release as its update.
 fn default_update_channel() -> String {
-    "stable".to_string()
+    channel_of_build(env!("CARGO_PKG_VERSION")).to_string()
+}
+
+pub(crate) fn channel_of_build(version: &str) -> &'static str {
+    if version.contains('-') {
+        "experimental"
+    } else {
+        "stable"
+    }
 }
 /// Keep in step with `DEFAULT_TEMPLATE` in `studio/src/clip_name.js`.
 fn default_clip_name_template() -> String {

@@ -450,6 +450,20 @@ fn fresh_install_defaults_and_missing_fields_match() {
     assert_eq!(saved.scan_read_bytes_per_sec, 0.0);
 }
 
+/// A build starts on the channel it came from, so its first check doesn't
+/// offer an older release of the other one.
+#[test]
+fn the_update_channel_starts_as_the_builds_own() {
+    assert_eq!(channel_of_build("0.3.1-30"), "experimental");
+    assert_eq!(channel_of_build("0.3.1"), "stable");
+    let own = channel_of_build(env!("CARGO_PKG_VERSION"));
+    assert_eq!(AppSettings::default().update_channel, own);
+    assert_eq!(
+        crate::settings_load::defaults_for_existing_install().update_channel,
+        own
+    );
+}
+
 #[test]
 fn the_scan_read_rate_roundtrips() {
     let original = AppSettings {

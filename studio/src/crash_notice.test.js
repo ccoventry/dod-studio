@@ -51,7 +51,24 @@ describe('the crash prompt', () => {
     await notice.look({ force: true });
     actionsOf(deps)[0].onClick();
     expect(deps.openReport).toHaveBeenCalledWith(expect.objectContaining({ where: 'game' }));
-    expect(deps.dismiss).toHaveBeenCalledWith('crash_1.dmp');
+    await vi.waitFor(() => expect(deps.dismiss).toHaveBeenCalledWith('crash_1.dmp'));
+  });
+
+  it('a crash the dialog did not take stays waiting, and says so', async () => {
+    const { notice, deps } = setUp({ prompt: 'ask', pending: [CRASH] });
+    deps.openReport.mockResolvedValue(false);
+    await notice.look({ force: true });
+    actionsOf(deps)[0].onClick();
+    await vi.waitFor(() => expect(deps.toast).toHaveBeenLastCalledWith(R.CRASH_NOT_TAKEN, 'info', expect.any(Number)));
+    expect(deps.dismiss).not.toHaveBeenCalled();
+  });
+
+  it('goes on looking after the clock is put back', async () => {
+    const { notice, deps, advance } = setUp({ prompt: 'ask', pending: [] });
+    await notice.look({ force: true });
+    advance(-3 * 60 * 60 * 1000);
+    await notice.look();
+    expect(deps.look).toHaveBeenCalledTimes(2);
   });
 
   it('Not now keeps the notice for the next start, not the next look', async () => {

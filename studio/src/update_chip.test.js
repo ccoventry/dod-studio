@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { updateChipView, updateButtonsView, RECHECK_MS } from './update_chip.js';
+import { isOlderVersion, updateChipView, updateButtonsView, RECHECK_MS } from './update_chip.js';
 
 describe('update_chip (#868)', () => {
   it('stays hidden with no update', () => {
@@ -33,6 +33,22 @@ describe('update_chip (#868)', () => {
 
   it('still names an update it has not downloaded during a batch', () => {
     expect(updateChipView({ version: '0.2.1', batchRunning: true }).text).toBe('Update 0.2.1 available');
+  });
+
+  it('says it goes back when the version found is older', () => {
+    const view = updateChipView({ version: '0.2.2', older: true });
+    expect(view.text).toBe('Go back to 0.2.2');
+    expect(view.title).toMatch(/older/);
+  });
+
+  it('puts an experimental build below the release of its number', () => {
+    expect(isOlderVersion('0.2.2', '0.3.0-27')).toBe(true);
+    expect(isOlderVersion('0.3.0-26', '0.3.0-27')).toBe(true);
+    expect(isOlderVersion('0.3.0-27', '0.3.0')).toBe(true);
+    expect(isOlderVersion('0.3.0', '0.3.0-27')).toBe(false);
+    expect(isOlderVersion('0.10.0', '0.9.9')).toBe(false);
+    expect(isOlderVersion('0.3.0', '0.3.0')).toBe(false);
+    expect(isOlderVersion('next', '0.3.0')).toBe(false);
   });
 
   it('checks again every few hours, not every few minutes', () => {

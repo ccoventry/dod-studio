@@ -2,8 +2,9 @@ use crate::download_progress::DownloadMeter;
 use lock_recover::lock_or_recover;
 use semver::Version;
 use serde::Serialize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
@@ -17,6 +18,12 @@ const STABLE_ENDPOINT: &str =
     "https://github.com/ccoventry/dod-studio/releases/latest/download/latest.json";
 const EXPERIMENTAL_ENDPOINT: &str =
     "https://github.com/ccoventry/dod-studio/releases/download/experimental-latest/latest.json";
+
+/// How long an update check or download waits on a silent connection before it
+/// fails: the plugin sets no limit, so a connection that died without a word
+/// left the window at "Downloading the update…", its button off, until Studio
+/// was closed. Counted from the last data, so a slow download goes on.
+const SILENCE_LIMIT: Duration = Duration::from_secs(30);
 
 /// An update channel, parsed once from the IPC string the check is given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +120,9 @@ pub struct UpdaterState {
     /// about unsaved work between them: on Windows the install closes Studio
     /// (#2206).
     downloaded: Mutex<Option<Downloaded<Update>>>,
+    /// The checks begun so far. Only the newest may say what is pending: one
+    /// of the channel picked before can end after it.
+    checks: AtomicU64,
 }
 
 /// A downloaded installer with the update it is of. The install goes by this
@@ -133,6 +143,7 @@ pub async fn check_for_update(
 ) -> Result<Option<UpdateInfo>, String> {
     let channel = Channel::parse(&channel)?;
     let endpoint = endpoint_for_channel(channel)?;
+    let check = state.checks.fetch_add(1, Ordering::SeqCst) + 1;
     let quitting = app.clone();
     let updater = app
         .updater_builder()
@@ -149,6 +160,11 @@ pub async fn check_for_update(
         })
         .endpoints(vec![endpoint])
         .map_err(crate::messages::failed_to_set_updater_endpoint)?
+        .configure_client(|client| {
+            client
+                .connect_timeout(SILENCE_LIMIT)
+                .read_timeout(SILENCE_LIMIT)
+        })
         // A debug build only reports what is published (`refuse_debug_build`),
         // whatever its own placeholder version is.
         .version_comparator(move |current, remote| {
@@ -171,6 +187,7 @@ pub async fn check_for_update(
             .map(|u| (u.current_version.as_str(), u.version.as_str())),
     ));
 
+    let newest = state.checks.load(Ordering::SeqCst) == check;
     match update {
         Some(update) => {
             let info = UpdateInfo {
@@ -179,15 +196,15 @@ pub async fn check_for_update(
                 notes: update.body.clone(),
                 pub_date: update.date.map(|d| d.to_string()),
             };
-            let pending = Arc::clone(&state.pending);
-            let mut guard = lock_or_recover(&pending);
-            *guard = Some(update);
+            if newest {
+                *lock_or_recover(&state.pending) = Some(update);
+            }
             Ok(Some(info))
         }
         None => {
-            let pending = Arc::clone(&state.pending);
-            let mut guard = lock_or_recover(&pending);
-            *guard = None;
+            if newest {
+                *lock_or_recover(&state.pending) = None;
+            }
             Ok(None)
         }
     }
@@ -198,6 +215,22 @@ pub async fn check_for_update(
 /// Taking it out made every retry fail with "no update available".
 fn pending_update<T: Clone>(slot: &Mutex<Option<T>>) -> Option<T> {
     lock_or_recover(slot).clone()
+}
+
+/// Refuses an install while another window of this Studio is open. The
+/// installer closes every process of the file it replaces and asks nobody
+/// (Tauri's `CheckIfAppIsRunning`, with the `/P` the updater passes), so that
+/// window's unsaved project, its renders and its watch over a batch would go
+/// without a word.
+fn refuse_other_windows() -> Result<(), String> {
+    let others = std::env::current_exe()
+        .map(|exe| native::sys::process::others_running(&exe).len())
+        .unwrap_or(0);
+    if others == 0 {
+        return Ok(());
+    }
+    native::log_markdown(&crate::messages::update::other_windows_open_log(others));
+    Err(crate::messages::update::other_windows_open(others))
 }
 
 /// Undoes what the install's `on_before_exit` hook did, for an install that
@@ -245,6 +278,7 @@ pub async fn download_update(
     refuse_debug_build()?;
     let update =
         pending_update(&state.pending).ok_or(crate::messages::NO_UPDATE_AVAILABLE_TO_INSTALL)?;
+    refuse_other_windows()?;
     if is_downloaded(&state.downloaded, &update.version) {
         return Ok(());
     }
@@ -284,6 +318,8 @@ pub async fn install_update(
     state: tauri::State<'_, UpdaterState>,
 ) -> Result<(), String> {
     refuse_debug_build()?;
+    // Again: one can be opened during the download, which is kept.
+    refuse_other_windows()?;
     // Left in place, for another press after an install that failed.
     let held = lock_or_recover(&state.downloaded)
         .clone()
