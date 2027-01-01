@@ -708,7 +708,7 @@ saved `0` (the Settings tab's `settings.cfg`, or a config) still turns it off.
 | `src/sprite_blend.rs` | `ds_view_fix_dark_sprites` | No dark, dotted crosshair and sprites after `gl_spriteblend 0` at the first sprite load (#467). Both builds; reaches sprites loaded after it is set, so it is read at start-up from `settings.cfg`. | `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` |
 | `src/strafe_twitch.rs` | `ds_player_fix_model_flicker` | An HLTV demo's strafing players' models no longer flicker round for a frame (#927). | none |
 | `src/spectator_chase_pvs.rs` | `ds_spec_fix_chase_culling` | An HLTV demo's chase cameras draw the players and models the engine culled from the map's origin (#918). | `GOLDSRC_HOOKS_CHASE_PVS=0` |
-| `src/env_models.rs` | `ds_map_fix_forcehltv_models` | A POV demo played as HLTV draws the map's own models. | `GOLDSRC_HOOKS_ENV_MODELS=0` |
+| `src/env_models.rs` | `ds_map_fix_forcehltv_models` | A POV demo played as HLTV draws the map's own models. Whatever the cvar says, `env_models/forgotten.rs` ends the copies of them a jump back leaves, which slowed the game down (#2481). | `GOLDSRC_HOOKS_ENV_MODELS=0` |
 | `src/map_old_build.rs` | `ds_map_fix_old_build` | A demo recorded on an older build of its map draws each piece it spawned, and hides what today's map no longer has (#1540). | none |
 | `src/lightmap_rebuild.rs` | `ds_map_relight_on_gamma` | PRE: a gamma change relights the map (#662). | `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` |
 | `src/anim_fix/recorded_resets.rs` | `ds_spec_skip_recorded_gun_resets` | With `ds_spec_match_pov` driving the view, the gun resets a spectator's recording holds are dropped (#1768). Read only then, so match POV switches it; `0` is for a diagnosis. | none |

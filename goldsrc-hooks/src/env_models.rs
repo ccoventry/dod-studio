@@ -52,6 +52,8 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
+pub(crate) mod forgotten;
+
 use crate::engine;
 use crate::names::console_name;
 use crate::plural::{counted, plural};
@@ -222,6 +224,18 @@ fn needs_carrier(count: i32, carrier: usize) -> bool {
 #[cfg(target_arch = "x86")]
 type ThinkFn = unsafe extern "thiscall" fn(*mut u8);
 
+/// The carrier the client knows of, or `None` with none, or while
+/// `env_models` is off for the session.
+fn carrier() -> Option<usize> {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return None;
+    }
+    let code = locate()?;
+    // Safety: as in `poll`.
+    let carrier = unsafe { *((code.object + CARRIER_OFFSET) as *const usize) };
+    (carrier != 0).then_some(carrier)
+}
+
 /// Calls the game's `Think` on its object.
 ///
 /// # Safety
@@ -292,12 +306,22 @@ pub fn poll() {
 
 /// One `ds_debug_status` line, once it has acted.
 pub fn status_line() -> Option<String> {
+    let mut said = Vec::new();
     let created = CREATED.load(Ordering::Relaxed);
-    (created > 0).then(|| {
-        format!(
-            "map models fix: the map's models drawn again in a demo played as HLTV, {} this session", counted(created, "time", "times")
-        )
-    })
+    if created > 0 {
+        said.push(format!(
+            "the map's models drawn again in a demo played as HLTV, {} this session",
+            counted(created, "time", "times")
+        ));
+    }
+    let ended = forgotten::ended();
+    if ended > 0 {
+        said.push(format!(
+            "{} the game had forgotten ended",
+            counted(ended, "carrier", "carriers")
+        ));
+    }
+    (!said.is_empty()).then(|| format!("map models fix: {}", said.join("; ")))
 }
 
 #[cfg(test)]
