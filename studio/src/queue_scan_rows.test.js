@@ -2,12 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // Which row a demo scanned again goes to: the one it has, however its path is
 // written, and none when the user took the demo out while it was read.
-const h = vi.hoisted(() => ({ finish: null }));
+const h = vi.hoisted(() => ({ finish: null, known: null }));
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('./pick_path.js', () => ({ pickPath: vi.fn() }));
 vi.mock('./ipc_bridge.js', () => ({
-  scanDirectory: () => new Promise((resolve) => { h.finish = resolve; }),
+  scanDirectory: (_id, _paths, known) => new Promise((resolve) => { h.known = known; h.finish = resolve; }),
   cancelScan: vi.fn(),
   logFrontendEvent: vi.fn(),
 }));
@@ -24,6 +24,7 @@ vi.mock('./queue_progress.js', async (orig) => ({
 }));
 
 import { createQueueScan } from './queue_scan.js';
+import { HIGHLIGHTS_VERSION } from './scan_version.js';
 
 const highlight = (more = {}) => ({ player_index: 1, kills: [[1000, 10, 'K98']], start_index: 0, end_index: 0, status: 'None', ...more });
 const demo = (path, file_key, streaks = [highlight()]) => ({ path, name: 'x.dem', file_key, streaks: streaks.map((s) => ({ ...s, source_demo: path })) });
@@ -61,6 +62,20 @@ describe('a queued demo scanned again', () => {
     expect(demos[0]).toBe(again);
     expect(again.streaks[0].curation).toBe('Keep');
     expect(demos[1]).toBe(other);
+
+    const otherAgain = demo('d:/demos/a.dem', '1-a');
+    await scan(demos, ['d:/demos/a.dem'], [otherAgain]);
+    expect(demos).toEqual([again, otherAgain]);
+    expect(demos[0]).toBe(again);
+  });
+
+  it('is read again while either of its two rows is outdated', async () => {
+    const current = {
+      map_name: 'dod_anzio', teams: [], signon_maps: [], no_camera_data: false, damage: null, lost_directory: false, highlights_version: HIGHLIGHTS_VERSION,
+    };
+    const demos = [demo('D:\\Demos\\A.dem', '1-a', []), { ...demo('d:/demos/a.dem', '1-a', []), ...current }, { ...demo('D:\\b.dem', '2-b', []), ...current }];
+    await scan(demos, ['D:\\Demos'], []);
+    expect(h.known.map((d) => d.outdated)).toEqual([true, true, false]);
   });
 
   it('is one new row when one scan finds it under two ways to write its path', async () => {

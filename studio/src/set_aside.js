@@ -36,14 +36,13 @@ export function keepSetAside(demo, highlights) {
  * take what a cut moves it by, or at the same time, which Repair keeps where
  * it moves the ticks, when the file's clock runs (#920). The rest stays set
  * aside. Work or a file (`key`) from before keys were kept goes by its kills
- * alone. `isProven(match)` says of one that it is shown some other way.
+ * alone.
  */
-export function withinRecording(found, key, isProven = () => false) {
+export function withinRecording(found, key) {
   const isSameKill = (hasClock, [tick, secs], [otherTick, otherSecs]) => Math.abs(otherTick - tick) <= CUT_FRAME_TOLERANCE
     || (hasClock && secs >= FIRST_KILL_SECONDS && Math.abs(otherSecs - secs) <= KILL_TIME_TOLERANCE_SECONDS);
-  const isWithin = (match) => {
-    const { from, to, piece, exact } = match;
-    if (exact || !from.source_key || !key || isProven(match)) return true;
+  const isWithin = ({ from, to, piece, exact }) => {
+    if (exact || !from.source_key || !key) return true;
     const hasClock = hasKillClock(piece);
     return (from.kills || []).some((kill) => (to.kills || []).some((other) => isSameKill(hasClock, kill, other)));
   };

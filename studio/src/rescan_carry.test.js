@@ -109,6 +109,26 @@ describe('carrying work across a rescan', () => {
     expect(carried(worked(), cut)).toBe(3);
     // One life that fits says nothing.
     expect(carried(worked().slice(1), cut.slice(1))).toBe(0);
+    // The lives with no work on them count, for a highlight a batch was sent with too.
+    const one = worked({ notes: undefined });
+    one[0].notes = 'n';
+    noteSent([one[1]]);
+    const result = matchRescanHighlights({ ...demo(one), file_key: KEY }, { ...demo(cut), file_key: '200-new' });
+    expect([result.carried, result.pick].map((l) => l.map((c) => c.from))).toEqual([[one[0]], [one[1]]]);
+    // Nor do lives that each moved by something else, or a clock that stands still.
+    const apart = cut.map((s, i) => hl(s.kills.map(([tick, secs, weapon]) => [tick, secs + i * 200, weapon])));
+    expect(carried(worked(), apart)).toBe(0);
+    const still = (streaks) => streaks.map((s, i) => ({ ...s, kills: s.kills.map(([tick, , weapon]) => [tick, 5, `${weapon} ${i}`]) }));
+    expect(carried(still(worked()), still(cut))).toBe(0);
+  });
+
+  it('a match turned down doesn\'t keep the place from the work that belongs there', () => {
+    const KEY = '100-old';
+    const [one, two] = [1000, 6000].map((tick) => hl([[tick, tick / 100, 'K98']], { notes: `at ${tick}`, source_key: KEY }));
+    const to = hl([[5500, 55, 'BAR'], [6000, 60, 'K98']]);
+    const result = matchRescanHighlights({ ...demo([one, two]), file_key: KEY }, { ...demo([to]), file_key: '200-new' });
+    expect(result.carried).toEqual([expect.objectContaining({ from: two, to })]);
+    expect(result.uncarried).toEqual([{ from: one, reason: UNCARRIED_REASON.OTHER_MOMENT }]);
   });
 
   it('a highlight a batch was sent with isn\'t followed into another recording', () => {
