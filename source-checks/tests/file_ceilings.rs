@@ -168,8 +168,10 @@ const CEILINGS: &[(&str, usize)] = &[
     ("goldsrc-hooks/src/deathmsg/even.rs", 1325),
     // review_keys.rs lowered from 1096 to 928 by #1601, which moved its
     // 32-bit draw to review_keys_draw.rs, and to 902 by the keys' places on the
-    // player's own keyboard (#1799), which are review_key_places.rs's.
-    ("goldsrc-hooks/src/review_keys.rs", 902),
+    // player's own keyboard (#1799), which are review_key_places.rs's. Raised
+    // to 937 for the keys bound to chat, which the same hook keeps from the
+    // game while the review takes keys.
+    ("goldsrc-hooks/src/review_keys.rs", 937),
     // Raised to 1100 by #2265: the notes on the held pause and the lead-in
     // wait say the events pipe can also be missing because another program
     // took its name.
