@@ -457,13 +457,9 @@ fn same_side(left: &Team, right: &Team) -> bool {
     norm(left) == norm(right)
 }
 
-fn is_playing(team: &Team) -> bool {
-    matches!(team, Team::Allies | Team::British | Team::Axis)
-}
-
 /// Both teams are playing teams, on different sides.
 fn opposes(left: &Team, right: &Team) -> bool {
-    is_playing(left) && is_playing(right) && !same_side(left, right)
+    left.is_playing() && right.is_playing() && !same_side(left, right)
 }
 
 fn wire_team(state: &AnalyzerState, team: &Team) -> Team {

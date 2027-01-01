@@ -203,6 +203,13 @@ pub enum Team {
     British,
 }
 
+impl Team {
+    /// Whether this is a side of the match, not the spectators or nobody's.
+    pub fn is_playing(&self) -> bool {
+        matches!(self, Team::Allies | Team::British | Team::Axis)
+    }
+}
+
 /// A player class, as the mod numbers them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Class {

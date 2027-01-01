@@ -7,7 +7,8 @@
 use crate::maps::crossing::WallMap;
 use crate::maps::wall_check::Through;
 use analysis::{
-    Analysis, Connection, FlagTag, Headshot, RecorderShot, Team, flag_tags_of, headshot_of, kill_at,
+    Analysis, Connection, FlagTag, Headshot, Player, RecorderShot, Team, flag_tags_of, headshot_of,
+    kill_at, side_played,
 };
 
 /// The shot behind a kill by a POV demo's recorder, and how far it carried.
@@ -57,9 +58,9 @@ pub fn faction_name(team: Option<&Team>, allies_are_british: bool) -> &'static s
 /// from, as `CaptureStreak.player_index` holds it) started at
 /// `first_kill_tick`, or `None` when no such streak is in the analysis.
 ///
-/// Sides are each player's team at the end of the demo, which is the side
-/// they played for a demo that is one half of a match. `map` is the demo's
-/// own map (`WallMaps::of`), which `through` needs.
+/// Sides are the ones `team_tags` counts each player on (`side_played`), so a
+/// clip name's team tag is the killer's own. `map` is the demo's own map
+/// (`WallMaps::of`), which `through` needs.
 pub fn streak_facts(
     analysis: &Analysis,
     map: Option<&WallMap>,
@@ -83,8 +84,12 @@ pub fn streak_facts(
         })?;
         Some((p, streak))
     })?;
+    let side = |player: &Player| {
+        let team = side_played(&analysis.state, player).or(player.team.as_ref());
+        faction_name(team, british).to_string()
+    };
     let mut facts = StreakFacts {
-        faction: faction_name(player.team.as_ref(), british).to_string(),
+        faction: side(player),
         ..StreakFacts::default()
     };
     for (time, _, victim_id) in &streak.kills {
@@ -112,7 +117,7 @@ pub fn streak_facts(
             .push(victim.map(|v| v.name.clone()).unwrap_or_default());
         facts
             .victim_factions
-            .push(faction_name(victim.and_then(|v| v.team.as_ref()), british).to_string());
+            .push(victim.map_or_else(|| faction_name(None, british).to_string(), side));
     }
     Some(facts)
 }
@@ -218,5 +223,29 @@ mod tests {
         assert!(headshots > 0);
         // The recorder scored three kills on a flag (#1132).
         assert_eq!(while_capping, 3);
+    }
+
+    /// Going to the spectators before the recording stops is how many demos
+    /// end: the clip name keeps the side the kills were made on.
+    #[test]
+    fn a_killer_and_a_victim_who_end_as_spectators_keep_their_side() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-fixtures/ci_fixture.dem"
+        );
+        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let mut analysis = Analysis::try_from_bytes(&bytes).unwrap();
+        let highlights = analysis::highlights::highlights(&analysis);
+        let highlight = highlights.shown().next().unwrap();
+        let first = highlight.kills[0].frame_index as i32;
+        let slot = usize::from(highlight.slot.unwrap());
+        let before = streak_facts(&analysis, None, slot, first).unwrap();
+        for player in &mut analysis.state.players {
+            player.team = Some(Team::Spectators);
+        }
+        let after = streak_facts(&analysis, None, slot, first).unwrap();
+        assert!(matches!(after.faction.as_str(), "Allies" | "Axis"));
+        assert_eq!(after.faction, before.faction);
+        assert_eq!(after.victim_factions, before.victim_factions);
     }
 }
