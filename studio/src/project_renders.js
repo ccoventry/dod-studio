@@ -70,7 +70,9 @@ export function createProjectRenders({ getTakeIndex, markDirty, io = defaultIo }
     let added = 0;
     const takeKeys = [];
     takes.forEach((take, i) => {
-      const history = states[i]?.renders || [];
+      // One that can't be a render of this take (#2365) is another take's video: it
+      // doesn't show these highlights.
+      const history = (states[i]?.renders || []).filter((render) => render.may_be_its_render !== false);
       const pictures = recordTakeFolderRenders(takeIndex, take.takeKey, history.filter((render) => !isHudRender(render)));
       if (pictures > 0) takeKeys.push(take.takeKey);
       added += pictures + recordTakeFolderRenders(takeIndex, take.takeKey, history.filter(isHudRender));

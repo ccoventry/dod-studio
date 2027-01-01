@@ -162,3 +162,41 @@ fn a_write_beside_a_whole_partial_is_what_the_next_read_finds() {
     write(&block, &SessionMeta::new("session_x", 120)).expect("write");
     assert_eq!(recorded_fps(&take), Some(120));
 }
+
+/// A take recorded by hand straight into the Destination, `<root>/take0000`,
+/// has its file in the Destination itself, two folders above every block.
+fn hand_made_take_rendered(root: &Scratch) -> PathBuf {
+    let hand_made = root.join("take0000");
+    std::fs::create_dir_all(&hand_made).expect("take dir");
+    record_render_start(&hand_made, &attempt_at(1, "all")).expect("start");
+    assert!(root.join(TAKE_FILE).is_file());
+    hand_made
+}
+
+#[test]
+fn the_batchs_end_takes_no_renders_from_a_take_recorded_into_the_destination() {
+    let (root, block, take) = block_with_take("no_foreign_renders");
+    let hand_made = hand_made_take_rendered(&root);
+    write_keeping_renders(&block, SessionMeta::new("session_x", 120)).expect("write");
+    assert_eq!(read_history(&take), []);
+    assert_eq!(recorded_fps(&take), Some(120));
+    assert_eq!(read_history(&hand_made).len(), 1);
+}
+
+#[test]
+fn a_noted_plan_goes_into_the_clips_own_file_not_the_destinations() {
+    let (root, block, take) = block_with_take("plan_own_file");
+    let hand_made = hand_made_take_rendered(&root);
+    let plan = super::super::take_plan::TakePlan {
+        length_secs: 10.0,
+        kill_offsets_secs: vec![2.0],
+        sped_up: Vec::new(),
+        lead_secs: None,
+        kills: Vec::new(),
+    };
+    note_plan(&block, Some(plan.clone()), None);
+    assert!(block.join(TAKE_FILE).is_file());
+    assert_eq!(read_for_take(&take).and_then(|m| m.plan), Some(plan));
+    assert_eq!(read_history(&take), []);
+    assert_eq!(read_for_take(&hand_made).and_then(|m| m.plan), None);
+}

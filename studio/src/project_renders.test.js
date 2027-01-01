@@ -73,6 +73,16 @@ describe('opening a project', () => {
     expect(markDirty).toHaveBeenCalledTimes(1);
   });
 
+  it("leaves out a video that can't be a render of the take as it is now (#2365)", async () => {
+    const { index, renders, markDirty } = setUp([
+      { exists: true, renders: [{ ...finished(1), may_be_its_render: false }] },
+      { exists: true, renders: [{ ...finished(2), may_be_its_render: true }] },
+    ]);
+    expect(await renders.pickUpTakeFolderRenders()).toEqual({ added: 1, takeKeys: ['s/b1'] });
+    expect(rendersOf(index, 's/b0')).toEqual([]);
+    expect(markDirty).toHaveBeenCalledTimes(1);
+  });
+
   it("a HUD's own video is picked up but does not render its take", async () => {
     const hud = { ...finished(3), stream: 'hud:hudcolor' };
     const alone = setUp([{ exists: true, renders: [hud] }, { exists: false, renders: null }]);

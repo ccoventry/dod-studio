@@ -75,8 +75,9 @@ pub fn is_metadata(file_name: &std::ffi::OsStr) -> bool {
 /// How far up from a take folder to look. HLAE nests its own `take0000` inside
 /// the block folder, and callers hand out either — Render Studio's scanner
 /// admits both — so the file is one level up about as often as it is in the
-/// folder given. Two is enough to cover that and stops well short of the
-/// session folder, where a file would describe a batch rather than this take.
+/// folder given. Two is enough to cover that. From a block folder two up is
+/// the capture folder itself, whose file is that of a take recorded there by
+/// hand, so what knows a clip's block folder looks in it alone.
 const MAX_ANCESTOR_DEPTH: usize = 2;
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
@@ -211,10 +212,13 @@ pub struct RenderAttempt {
 
 /// Writes a take's capture settings into its block folder at the batch's end,
 /// keeping the renders its file already lists: a take can be rendered while
-/// the batch runs (#861). One step to the file's other writers and readers.
+/// the batch runs (#861). Only its own file's: one further up is another
+/// take's. One step to the file's other writers and readers.
 pub fn write_keeping_renders(block_folder: &Path, meta: SessionMeta) -> std::io::Result<()> {
     with_file_lock(|| {
-        let renders = read_unlocked(block_folder)
+        let renders = read_in(&[block_folder.to_path_buf()])
+            .map(|(_, on_disk)| on_disk)
+            .or_else(|| super::take_record::read_for_take(block_folder))
             .map(|on_disk| on_disk.renders)
             .unwrap_or_default();
         write(block_folder, &SessionMeta { renders, ..meta })
@@ -282,7 +286,8 @@ pub(super) fn holds_file(dir: &Path) -> bool {
 /// Adds what a take was planned to hold, and what it was captured with, to
 /// its file while its batch still runs, for a render that starts before the
 /// batch's end writes the whole record (Render While Capturing, #861): its
-/// kill times come from the plan. The capture rate stays unknown (#2010)
+/// kill times come from the plan. Never into a file further up, which is
+/// another take's. The capture rate stays unknown (#2010)
 /// and the history as it is. A file that already has a plan keeps it: the
 /// batch's end got there first, and knows more (a clip that came up short).
 /// Logged, not returned, when it can't be saved: the video then only lacks
@@ -292,7 +297,7 @@ pub fn note_plan(
     plan: Option<super::take_plan::TakePlan>,
     settings: Option<super::take_settings::CaptureSettings>,
 ) {
-    let saved = update_file(block_folder, |meta, _| {
+    let saved = update_file(block_folder, &[block_folder.to_path_buf()], |meta, _| {
         if meta.plan.is_none() {
             meta.plan = plan;
             meta.settings = settings;
@@ -374,7 +379,12 @@ pub fn with_file_lock<T>(f: impl FnOnce() -> T) -> T {
 /// The nearest file beside the take, ignoring any kept record, and the
 /// folder holding it.
 fn read_on_disk(take_folder: &Path) -> Option<(PathBuf, SessionMeta)> {
-    for dir in search_path(take_folder) {
+    read_in(&search_path(take_folder))
+}
+
+/// The first readable file in `dirs`, and the folder holding it.
+fn read_in(dirs: &[PathBuf]) -> Option<(PathBuf, SessionMeta)> {
+    for dir in dirs {
         let candidate = dir.join(TAKE_FILE);
         let Ok(bytes) = read_file(&candidate) else {
             continue;
@@ -383,7 +393,7 @@ fn read_on_disk(take_folder: &Path) -> Option<(PathBuf, SessionMeta)> {
             continue;
         };
         if (OLDEST_FORMAT..=FORMAT).contains(&meta.format) {
-            return Some((dir, meta));
+            return Some((dir.clone(), meta));
         }
     }
     None
@@ -403,12 +413,12 @@ enum HistoryTarget {
     Kept(PathBuf),
 }
 
-/// Where a take's file is, or would go: the nearest existing one, else the
+/// Where a take's file is, or would go: the first one in `dirs`, else the
 /// kept record of a removed block folder, else the block folder (the folder
-/// given, or its parent for HLAE's nested `take*`). `None` when the nearest
+/// given, or its parent for HLAE's nested `take*`). `None` when the first
 /// file exists but can't be read, so it is never overwritten with a fresh one.
-fn history_file(take_folder: &Path) -> Option<(HistoryTarget, SessionMeta)> {
-    for dir in search_path(take_folder) {
+fn history_file(take_folder: &Path, dirs: &[PathBuf]) -> Option<(HistoryTarget, SessionMeta)> {
+    for dir in dirs {
         let candidate = dir.join(TAKE_FILE);
         let Ok(bytes) = read_file(&candidate) else {
             continue;
@@ -776,23 +786,29 @@ fn update_history(
     take_folder: &Path,
     change: impl FnOnce(&mut Vec<RenderAttempt>, &TakeInRecord),
 ) -> std::io::Result<()> {
-    update_file(take_folder, |meta, record_dir| {
-        change(
-            &mut meta.renders,
-            &TakeInRecord::of(take_folder, record_dir),
-        )
-    })
+    update_file(
+        take_folder,
+        &search_path(take_folder),
+        |meta, record_dir| {
+            change(
+                &mut meta.renders,
+                &TakeInRecord::of(take_folder, record_dir),
+            )
+        },
+    )
 }
 
-/// Applies `change` to a take's record, new when it has none, and saves it.
+/// Applies `change` to a take's record, the first in `dirs`, new when it has
+/// none, and saves it.
 /// `change` is given the folder the record describes too, as `read_located`
 /// returns it.
 fn update_file(
     take_folder: &Path,
+    dirs: &[PathBuf],
     change: impl FnOnce(&mut SessionMeta, &Path),
 ) -> std::io::Result<()> {
     let _guard = lock_or_recover(&TAKE_FILES);
-    let Some((target, mut meta)) = history_file(take_folder) else {
+    let Some((target, mut meta)) = history_file(take_folder, dirs) else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "the take's dodstudio_take.json is unreadable or from a newer build; left as it is",
