@@ -22,6 +22,7 @@ import { streakUid, pruneTakeIndex, markTakesRendered } from './take_index.js';
 import { attachCaptures, capturesToSave } from './take_record.js';
 import { attachRenders, rendersToSave } from './take_renders.js';
 import { createProjectRenders } from './project_renders.js';
+import { createGoneTakes } from './gone_takes.js';
 import { emptyProjectTeams, normalizeProjectTeams } from './project_teams.js';
 import { refreshTeamsPane } from './teams_pane.js';
 import { projectFolders } from './project_paths.js';
@@ -222,6 +223,7 @@ export function createProjectSession({
   // renders finish, and filled from the take folders when a project opens.
   const projectRenders = createProjectRenders({ getTakeIndex, markDirty: markProjectDirty });
   projectRenders.startRecording();
+  createGoneTakes({ getTakeIndex, markDirty: markProjectDirty }).start();
 
   // Where this save writes. A project that needs a newer build to save over
   // it has only Save a copy, so a quiet save has nowhere to go and is refused:

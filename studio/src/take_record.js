@@ -17,6 +17,9 @@
 // entries). A take without it was captured before
 // it existed: "not recorded", never a difference.
 //
+// `gone`, only ever true, says Studio deleted the take (gone_takes.js). Older
+// builds keep it and take no notice.
+//
 // In memory the map rides on the take index object as a non-enumerable
 // property, so every module that already passes the index around reaches it
 // without new plumbing, and JSON.stringify of the index never includes it.
@@ -81,6 +84,18 @@ export function recordCapture(takeIndex, takeKey, meta) {
     if (value !== undefined && value !== null && value !== '') record[field] = value;
   });
   if (Object.keys(record).length > 0) captureMapOf(takeIndex)[takeKey] = record;
+}
+
+/** Whether Studio deleted `takeKey`'s take and no scan has found it since. */
+export const isTakeGone = (takeIndex, takeKey) => captureOf(takeIndex, takeKey)?.gone === true;
+
+/** Notes that `takeKey`'s take is `gone`, or there again. Only for a take the
+ *  project knows. Returns true when that is news. */
+export function setTakeGone(takeIndex, takeKey, gone) {
+  if (!Object.prototype.hasOwnProperty.call(takeIndex || {}, takeKey) || isTakeGone(takeIndex, takeKey) === gone) return false;
+  const { gone: _before, ...record } = captureOf(takeIndex, takeKey) || {};
+  captureMapOf(takeIndex)[takeKey] = gone ? { ...record, gone } : record;
+  return true;
 }
 
 /** Puts a loaded project's `takeCaptures` onto its take index. */

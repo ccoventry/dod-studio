@@ -5,7 +5,7 @@
 // takes it, and a skipped one with a take, since the take is still on the disk.
 
 import { CURATION, isClipInProject, isSkipped, streakUid } from './take_index.js';
-import { capturedAtOf, captureOf } from './take_record.js';
+import { capturedAtOf, captureOf, isTakeGone } from './take_record.js';
 import { isHudRender, rendersOf } from './take_renders.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { JOB_STATUS } from './render_jobs.js';
@@ -33,15 +33,28 @@ export function clipStatus(streak) {
   return streak.status === CAPTURED || streak.status === RENDERED ? streak.status : PENDING;
 }
 
-/** uid -> its take keys, the newest first. */
+/** Compares two take keys, the one captured last first. */
+function byNewest(takeIndex) {
+  const when = (key) => capturedAtOf(takeIndex, key) ?? 0;
+  return (a, b) => when(b) - when(a) || b.localeCompare(a);
+}
+
+/** A clip's `keys` by when they were captured, with no heed to which are gone. */
+function byCapture(takeIndex, keys) {
+  return keys.some((key) => isTakeGone(takeIndex, key)) ? [...keys].sort(byNewest(takeIndex)) : keys;
+}
+
+/** uid -> its take keys, the newest first and those whose take is gone after the rest,
+ *  so the first is the one to render, open or delete. */
 function takesByClip(takeIndex) {
   const takes = new Map();
   Object.entries(takeIndex || {}).forEach(([key, uids]) => uids.forEach((uid) => {
     if (!takes.has(uid)) takes.set(uid, []);
     takes.get(uid).push(key);
   }));
-  const when = (key) => capturedAtOf(takeIndex, key) ?? 0;
-  takes.forEach((keys) => { if (keys.length > 1) keys.sort((a, b) => when(b) - when(a) || b.localeCompare(a)); });
+  const newest = byNewest(takeIndex);
+  const gone = (key) => Number(isTakeGone(takeIndex, key));
+  takes.forEach((keys) => { if (keys.length > 1) keys.sort((a, b) => gone(a) - gone(b) || newest(a, b)); });
   return takes;
 }
 
@@ -95,19 +108,20 @@ export function renderState(jobs, running) {
   return null;
 }
 
-/** The folder of a clip's newest take that has one: the render list's, else the project's. */
+/** The folder of a clip's newest take that is there and has one: the render list's, else
+ *  the project's. */
 export function takeFolderOf(takeIndex, keys, byTake) {
-  for (const key of keys) {
+  for (const key of keys.filter((one) => !isTakeGone(takeIndex, one))) {
     const folder = byTake.get(key)?.find((job) => job.take_folder)?.take_folder || captureOf(takeIndex, key)?.take_folder;
     if (folder) return { key, folder };
   }
   return null;
 }
 
-/** The newest finished render of a clip's takes, for its video, or null. The HUD's own is
- *  not the clip's. A listed one that is in no history has only its path. */
+/** The newest finished render of a clip's takes, gone ones too, for its video, or null.
+ *  The HUD's own is not the clip's. A listed one that is in no history has only its path. */
 export function videoOf(takeIndex, keys, byTake) {
-  for (const key of keys) {
+  for (const key of byCapture(takeIndex, keys)) {
     const listed = byTake.get(key)?.find((job) => job.status === JOB_STATUS.FINISHED && job.output_path && job.stream !== HUD_STREAM);
     if (listed) return listed.history?.findLast((render) => render.output_path === listed.output_path) ?? { output_path: listed.output_path };
     const recorded = rendersOf(takeIndex, key).findLast((render) => !render.forgotten && !isHudRender(render));
@@ -115,6 +129,11 @@ export function videoOf(takeIndex, keys, byTake) {
   }
   return null;
 }
+
+/** The take that says whether a clip is done with: its newest one, but for those deleted
+ *  with no video to show for it. Undefined for none. */
+export const decidingTake = (takeIndex, keys, byTake) =>
+  byCapture(takeIndex, keys).find((key) => !isTakeGone(takeIndex, key) || videoOf(takeIndex, [key], byTake));
 
 /** Whether a take is one for Blender (AGR), which has no picture to render here. */
 export const isBlenderTake = (takeIndex, take) => captureOf(takeIndex, take?.key)?.capture_mode === 'agr';
