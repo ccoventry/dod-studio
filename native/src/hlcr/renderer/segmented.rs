@@ -277,8 +277,9 @@ struct Stopped {
 /// `job` as a segmented render, or `None` when it renders in one piece:
 /// "Resumable renders" is off, `segment_plan::plan` says so, FFmpeg isn't
 /// given settings for the codec, or another render (or a sweep) has this
-/// key's folder, which is logged.
-pub(super) fn prepare(job: &RenderJob, fps_used: u32) -> Option<Prepared> {
+/// key's folder, which is logged. Stopped segments are looked for in
+/// `export_dirs`, the export folders that are connected.
+pub(super) fn prepare(job: &RenderJob, fps_used: u32, export_dirs: &[PathBuf]) -> Option<Prepared> {
     if !job.config.resumable_renders {
         return None;
     }
@@ -291,7 +292,7 @@ pub(super) fn prepare(job: &RenderJob, fps_used: u32) -> Option<Prepared> {
         crate::log_markdown(&msg::segments_busy(&job.job_id));
         return None;
     };
-    let stopped = find_stopped(&job.config.export_directories, &key, &plan);
+    let stopped = find_stopped(export_dirs, &key, &plan);
     Some(Prepared {
         plan,
         key,

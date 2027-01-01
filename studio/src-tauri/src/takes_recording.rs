@@ -4,7 +4,6 @@
 //! those takes out, and take clean-up leaves them alone.
 
 use crate::capture_manager::{CaptureManager, CaptureManifest, Records};
-use crate::capture_room_manager::SETTLE_LIMIT;
 use lock_recover::lock_or_recover;
 use native::hlcr::take_writing::{BatchOf, CaptureLook, ClosedBy, WatchedBlocks};
 use std::path::{Path, PathBuf};
@@ -38,11 +37,10 @@ pub(crate) fn clip_started(manifest: &Mutex<Option<CaptureManifest>>, records: R
 }
 
 /// `STOP_RECORD`. `settles`: Render While Capturing waits for the take to
-/// stop changing, for [`SETTLE_LIMIT`] at most, and then calls
-/// [`clip_settled`].
+/// stop changing, and then calls [`clip_settled`] or [`clip_never_settled`].
 pub(crate) fn clip_stopped(settles: bool) {
     let closed_by = if settles {
-        ClosedBy::Settling(SETTLE_LIMIT)
+        ClosedBy::Settling
     } else {
         ClosedBy::Time
     };
@@ -52,6 +50,11 @@ pub(crate) fn clip_stopped(settles: bool) {
 /// Render While Capturing saw the take in `block_folder` stop changing.
 pub(crate) fn clip_settled(block_folder: &Path) {
     WATCHED.settled(block_folder);
+}
+
+/// Render While Capturing gave up on the take in `block_folder`.
+pub(crate) fn clip_never_settled(block_folder: &Path) {
+    WATCHED.never_settled(block_folder, Instant::now());
 }
 
 /// The batch this Studio runs, at one moment.

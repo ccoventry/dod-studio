@@ -656,6 +656,100 @@ fn a_row_whose_render_is_still_ending_is_not_taken_out() {
     assert_eq!(row_count(&manager), 0);
 }
 
+fn take_of(manager: &RenderManager, folder_end: char) -> String {
+    let id = id_of(manager, folder_end);
+    let jobs = lock_or_recover(&manager.jobs);
+    let job = jobs.iter().find(|j| j.id == id).expect("a row");
+    job.clip.take_folder.clone()
+}
+
+/// Each row's take (its folder's last letter) and status, in list order.
+fn rows_of(manager: &RenderManager) -> Vec<(char, String)> {
+    lock_or_recover(&manager.jobs)
+        .iter()
+        .map(|j| (j.clip.take_folder.chars().last().unwrap(), j.status.clone()))
+        .collect()
+}
+
+/// Four takes, of which b and d are queued.
+fn four_takes(tag: &str) -> (RenderManager, crate::test_support::Scratch, PathBuf) {
+    recovered_manager_of(
+        tag,
+        vec![
+            autosave_job("a", AutosaveJobStatus::Completed, true),
+            autosave_job("b", AutosaveJobStatus::Pending, true),
+            autosave_job("c", AutosaveJobStatus::Completed, true),
+            autosave_job("d", AutosaveJobStatus::Pending, true),
+        ],
+    )
+}
+
+/// A take Delete Take couldn't delete is still on disk, so its row goes back
+/// where it was; the one that went stays off the list (#2273). A queued render
+/// left the queue with the delete, as the question before it says.
+#[test]
+fn a_take_that_could_not_be_deleted_keeps_its_place_in_the_list() {
+    let (manager, _dir, _path) = four_takes("rm_delete_failed");
+    let [a, b, c] = ['a', 'b', 'c'].map(|take| take_of(&manager, take));
+    let taken = manager.take_rows_of(&[a, b.clone(), c.clone()]).unwrap();
+    assert_eq!(rows_of(&manager), [('d', "Queued".to_string())]);
+
+    let stayed = [b, c];
+    assert_eq!(manager.put_back(taken, &stayed), stayed);
+    let listed = [('b', "Cancelled"), ('c', "Finished"), ('d', "Queued")];
+    assert_eq!(rows_of(&manager), listed.map(|(t, s)| (t, s.to_string())));
+}
+
+/// The row before them was removed meanwhile.
+#[test]
+fn rows_that_stood_together_come_back_in_order() {
+    let (manager, _dir, _path) = four_takes("rm_delete_order");
+    let [b, c] = ['b', 'c'].map(|take| take_of(&manager, take));
+    let taken = manager.take_rows_of(&[b.clone(), c.clone()]).unwrap();
+    let a = id_of(&manager, 'a');
+    manager.remove_ended_row(&a).unwrap();
+    manager.put_back(taken, &[b, c]);
+    let order: Vec<char> = rows_of(&manager)
+        .into_iter()
+        .map(|(take, _)| take)
+        .collect();
+    assert_eq!(order, ['d', 'b', 'c']);
+}
+
+/// The last row leaves the list while the other's delete is tried: that one
+/// can still be rendered with the settings it was queued with (#2273).
+#[test]
+fn the_only_take_can_be_rendered_after_a_failed_delete() {
+    let (manager, _dir, path) = recovered_manager("rm_delete_only");
+    let b = take_of(&manager, 'b');
+    let taken = manager.take_rows_of(std::slice::from_ref(&b)).unwrap();
+    let a = id_of(&manager, 'a');
+    manager.remove_ended_row(&a).unwrap();
+    settle_batch_state_to(&manager, &path);
+
+    manager.put_back(taken, &[b]);
+    assert!(start(&manager, &path).is_err(), "it isn't queued");
+    manager.reset_ended_rows(&path, |_| true).unwrap();
+    let (_config, starting) = start(&manager, &path).expect("starts");
+    assert_eq!(starting, 1);
+}
+
+/// Clear Queue during the delete means the rows that were out, too: one that
+/// has emptied the list, and one that waits for the batch's end.
+#[test]
+fn a_cleared_list_gets_no_row_of_a_failed_delete() {
+    for running in [false, true] {
+        let (manager, _dir, path) = recovered_manager("rm_delete_cleared");
+        let b = take_of(&manager, 'b');
+        let taken = manager.take_rows_of(std::slice::from_ref(&b)).unwrap();
+        manager.is_rendering.store(running, Ordering::SeqCst);
+        manager.clear_or_defer(&path);
+        let left = row_count(&manager);
+        assert_eq!(manager.put_back(taken, &[b]), Vec::<String>::new());
+        assert_eq!(row_count(&manager), left);
+    }
+}
+
 /// In that same moment the capture beside it and take cleanup still see a
 /// render: the video's size, which the room for the next clip is worked out
 /// from, isn't known yet (#2273).

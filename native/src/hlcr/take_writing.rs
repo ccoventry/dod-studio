@@ -42,7 +42,8 @@ use crate::patch::types::CaptureBlock;
 /// batch whose stops aren't heard here.
 const CLOSES_WITHIN: Duration = Duration::from_secs(10);
 
-/// How many looks a second apart, with nothing written, say a take is done.
+/// How many looks in a row, or seconds it stood still between slow ones, say
+/// a take is done.
 const STEADY_LOOKS: u32 = 2;
 
 /// As [`STEADY_LOOKS`] for a take whose AVI isn't closed: its FFmpeg may only
@@ -50,8 +51,8 @@ const STEADY_LOOKS: u32 = 2;
 /// ends, and Render While Capturing finds the take cut short.
 const OPEN_VIDEO_LOOKS: u32 = 10;
 
-/// How far past the end of Render While Capturing's own look a take that
-/// never settled is let go.
+/// How long after Render While Capturing gave up on a take that never settled
+/// it is let go.
 const SETTLE_MARGIN: Duration = Duration::from_secs(5);
 
 /// Who notices that a stopped clip's files are closed.
@@ -59,15 +60,29 @@ const SETTLE_MARGIN: Duration = Duration::from_secs(5);
 pub enum ClosedBy {
     /// Nobody: it counts as closed after [`CLOSES_WITHIN`].
     Time,
-    /// Render While Capturing, which looks at them for this long at most and
-    /// calls [`WatchedBlocks::settled`].
-    Settling(Duration),
+    /// Render While Capturing, which looks at them for as long as it takes and
+    /// calls [`WatchedBlocks::settled`] or [`WatchedBlocks::never_settled`].
+    Settling,
+}
+
+/// How far a watched clip is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Recording,
+    /// Stopped, and Render While Capturing looks at its files.
+    Settling,
+    ClosesAt(Instant),
 }
 
 struct Watched {
     block: PathBuf,
-    /// `None` while it records, then when it counts as closed.
-    closed_at: Option<Instant>,
+    stage: Stage,
+}
+
+impl Watched {
+    fn is_written_at(&self, now: Instant) -> bool {
+        !matches!(self.stage, Stage::ClosesAt(at) if at <= now)
+    }
 }
 
 /// The block folders the batch this Studio runs is writing: the clip it
@@ -88,20 +103,38 @@ impl WatchedBlocks {
     pub fn started(&self, block_folder: &Path) {
         lock_or_recover(&self.0).push(Watched {
             block: block_folder.to_path_buf(),
-            closed_at: None,
+            stage: Stage::Recording,
         });
     }
 
-    /// The clip recording stopped at `now`.
+    /// The clip recording stopped at `now`. One before it whose own stop was
+    /// never heard is over too, and nobody looks at its files.
     pub fn stopped(&self, closed_by: ClosedBy, now: Instant) {
-        let closes_in = match closed_by {
-            ClosedBy::Time => CLOSES_WITHIN,
-            ClosedBy::Settling(looks_for) => looks_for + SETTLE_MARGIN,
-        };
         let mut list = lock_or_recover(&self.0);
-        list.retain(|w| w.closed_at.is_none_or(|at| at > now));
-        for watched in list.iter_mut().filter(|w| w.closed_at.is_none()) {
-            watched.closed_at = Some(now + closes_in);
+        list.retain(|w| w.is_written_at(now));
+        let mut recording = list
+            .iter_mut()
+            .rev()
+            .filter(|w| w.stage == Stage::Recording);
+        if closed_by == ClosedBy::Settling
+            && let Some(newest) = recording.next()
+        {
+            newest.stage = Stage::Settling;
+        }
+        for watched in recording {
+            watched.stage = Stage::ClosesAt(now + CLOSES_WITHIN);
+        }
+    }
+
+    /// Render While Capturing gave up on the take in `block_folder` at `now`:
+    /// it was still changing.
+    pub fn never_settled(&self, block_folder: &Path, now: Instant) {
+        let key = key_of(block_folder);
+        for watched in lock_or_recover(&self.0)
+            .iter_mut()
+            .filter(|w| key_of(&w.block) == key)
+        {
+            watched.stage = Stage::ClosesAt(now + SETTLE_MARGIN);
         }
     }
 
@@ -115,7 +148,7 @@ impl WatchedBlocks {
     pub fn at(&self, now: Instant) -> Vec<PathBuf> {
         lock_or_recover(&self.0)
             .iter()
-            .filter(|w| w.closed_at.is_none_or(|at| at > now))
+            .filter(|w| w.is_written_at(now))
             .map(|w| w.block.clone())
             .collect()
     }
@@ -231,9 +264,10 @@ fn holds_unfinished_avi(take_folder: &Path) -> bool {
         })
 }
 
-/// Whether the take in `block_folder`, which held the same bytes at `steady`
-/// looks in a row, is done changing. A video still open is looked at for
-/// longer, or a scan would leave out the take just handed over for its render.
+/// Whether the take in `block_folder`, which held the same bytes for `steady`
+/// looks in a row or that many seconds, is done changing. A video still open
+/// is looked at for longer, or a scan would leave out the take just handed
+/// over for its render.
 pub fn is_settled(block_folder: &Path, steady: u32) -> bool {
     steady >= OPEN_VIDEO_LOOKS || (steady >= STEADY_LOOKS && !holds_unfinished_avi(block_folder))
 }

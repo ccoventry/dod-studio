@@ -113,6 +113,11 @@ fn write_wav_header(path: &Path, seconds: f64) {
     std::fs::write(path, wav).unwrap();
 }
 
+/// [`super::prepare`] with every export folder connected.
+fn prepare(job: &RenderJob, fps_used: u32) -> Option<Prepared> {
+    super::prepare(job, fps_used, &job.config.export_directories)
+}
+
 /// What a render of `job` would decide before reserving room.
 fn prepared(job: &RenderJob) -> Prepared {
     prepare(job, FPS).expect("a segmented take")

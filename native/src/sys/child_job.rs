@@ -79,12 +79,53 @@ impl ChildJob {
             Ok(())
         }
     }
+
+    /// [`Self::end_all`], then waits until the processes are gone, `within` at
+    /// most, so Windows lets go of the files they had open.
+    pub async fn end_all_and_wait(&self, within: std::time::Duration) -> std::io::Result<()> {
+        /// How often the job is asked whether it is empty.
+        const LOOK_EVERY: std::time::Duration = std::time::Duration::from_millis(20);
+        self.end_all()?;
+        let started = std::time::Instant::now();
+        while !self.process_ids().is_empty() && started.elapsed() < within {
+            tokio::time::sleep(LOOK_EVERY).await;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(windows)]
 impl Drop for ChildJob {
     fn drop(&mut self) {
         win::close(self.handle);
+    }
+}
+
+/// An FFmpeg and every program it starts, which all end when this is dropped.
+/// The one Chocolatey or Scoop puts on PATH is a small program that only starts
+/// the real FFmpeg: ending the child alone would leave that one writing, with
+/// its files open (#2273).
+pub struct FfmpegFamily(Option<ChildJob>);
+
+impl FfmpegFamily {
+    /// The family of `child`, just started. `who` names it in the activity log
+    /// if Windows refuses the job: then only the child itself can be ended.
+    pub fn of(child: &tokio::process::Child, who: impl std::fmt::Display) -> Self {
+        let job = ChildJob::new().and_then(|job| job.assign(child).map(|()| job));
+        Self(
+            job.inspect_err(|e| crate::log_markdown(&crate::messages::no_ffmpeg_family(who, e)))
+                .ok(),
+        )
+    }
+
+    /// Ends them all and waits until Windows let go of the files they had open,
+    /// 2 seconds at most.
+    pub async fn end(&self) {
+        const FILES_FREE_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+        if let Some(job) = &self.0 {
+            // A refusal leaves the child to the caller, who ends it anyway.
+            let _ = job.end_all_and_wait(FILES_FREE_WITHIN).await;
+        }
     }
 }
 

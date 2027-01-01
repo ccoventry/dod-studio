@@ -61,12 +61,14 @@ mod room_check;
 mod room_start;
 #[path = "capture_room_route.rs"]
 pub(crate) mod route;
+#[path = "capture_room_settle.rs"]
+mod settling;
+
+use settling::{settle, take_renderable};
 
 /// How long a take may keep changing after `STOP_RECORD` before it is left
 /// on disk: HLAE's FFmpeg closes the video a moment after the stop.
 pub(crate) const SETTLE_LIMIT: Duration = Duration::from_secs(120);
-/// How often a settling take is looked at (`settle` waits twice this).
-const POLL: Duration = Duration::from_millis(500);
 /// How often the hold watcher looks at a held batch's drive
 /// (`WatchEnv::pause`): its status line and debounce clocks count in these.
 const HOLD_POLL: Duration = Duration::from_secs(1);
@@ -767,6 +769,7 @@ impl CaptureRoom {
             room.lock()
                 .take_settled(index, block.planned_bytes, settled, held.is_some());
             let Some(bytes) = settled else {
+                crate::takes_recording::clip_never_settled(&block.folder);
                 // Nothing there, or still changing: a take still being
                 // written is never rendered (and so never deleted) from here.
                 // Nothing after the batch renders it either (the finish step
@@ -1187,34 +1190,6 @@ fn stop_for_room(
     cancel.store(true, Ordering::Relaxed);
 }
 
-/// Waits for a take to stop changing (HLAE's FFmpeg closes the video a
-/// moment after the stop) and returns what it holds. `None` when it holds
-/// nothing or was still changing after `limit`: a take that may still be
-/// written is never handed over. The batch ending or being cancelled
-/// meanwhile stops no wait: the clip was recorded whole before that, and
-/// nothing after the batch would render it.
-fn settle(folder: &Path, limit: Duration) -> Option<u64> {
-    let started = Instant::now();
-    let mut last = None;
-    let mut steady = 0;
-    while started.elapsed() < limit {
-        let bytes = folder_bytes(folder);
-        if bytes > 0 && Some(bytes) == last {
-            steady += 1;
-            // Looks a second apart with nothing written, and a take the
-            // Render tab would admit.
-            if native::hlcr::take_writing::is_settled(folder, steady) && take_renderable(folder) {
-                return Some(bytes);
-            }
-        } else {
-            steady = 0;
-        }
-        last = Some(bytes);
-        std::thread::sleep(POLL * 2);
-    }
-    None
-}
-
 /// What a capture keeps free on the drive of the block at `folder`: the usual
 /// headroom, or on the Windows drive "Keep free on the Windows drive" when
 /// that is more (#1430). Read at every check, so a change applies to the next
@@ -1255,18 +1230,6 @@ fn stop_hint(block: &RoomBlock) -> &'static str {
 /// block's folder (and its session's) only appear once HLAE writes there.
 fn existing_ancestor(path: &Path) -> &Path {
     path.ancestors().find(|p| p.is_dir()).unwrap_or(path)
-}
-
-/// HLAE writes the take into a numbered folder inside the block's.
-fn take_renderable(folder: &Path) -> bool {
-    native::hlcr::scanner::is_renderable_take(folder)
-        || std::fs::read_dir(folder)
-            .map(|entries| {
-                entries
-                    .flatten()
-                    .any(|e| native::hlcr::scanner::is_renderable_take(&e.path()))
-            })
-            .unwrap_or(false)
 }
 
 #[cfg(test)]

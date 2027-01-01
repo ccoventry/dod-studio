@@ -1,5 +1,15 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi } from 'vitest';
-import { findingLine, findingLines, checkChip, checksProgress, createTakeChecks, CHECK_STATE } from './take_checks.js';
+import {
+  findingLine,
+  findingLines,
+  checkChip,
+  checksProgress,
+  createTakeChecks,
+  CHECK_STATE,
+  FREEZE_LONGEST,
+  FREEZE_SLACK_SECS,
+} from './take_checks.js';
 import { RECHECK_MS, RETRY_MS } from './take_preview.js';
 import { STRINGS } from './strings.js';
 
@@ -41,6 +51,29 @@ describe('take checks (#1084)', () => {
     expect(line.text).toContain('1500 frames (5.0 s) but 5700 were planned');
     expect(line.cause).toBe('Capturing again helps');
     expect(line.warn).toBe(true);
+  });
+
+  // A clip of 10 s at 60 fps that OBS recorded across a 25 s freeze.
+  const acrossAFreeze = { check: 'length', cause: 'capture', warn: true, frames: 2100, planned_frames: 600, secs: 35 };
+  const lengthLine = (finding, frozenMs) => findingLines({ stream: '', findings: [finding], frozen_ms: frozenMs })[0].text;
+
+  it('puts a take that is longer by a game freeze down to the freeze', () => {
+    expect(lengthLine(acrossAFreeze, 25_400))
+      .toBe('The take has 2100 frames (35.0 s) but 600 were planned: it is longer because the game froze for 25.4 s while it was being captured.');
+  });
+
+  it('blames no freeze for a take that is short, or longer by less or by much more than the freeze', () => {
+    const plain = 'part of the clip is missing or it ran on too long.';
+    expect(lengthLine(acrossAFreeze, null)).toContain(plain);
+    expect(lengthLine(acrossAFreeze, 60_000)).toContain(plain);
+    expect(lengthLine({ ...acrossAFreeze, frames: 300, secs: 5 }, 25_400)).toContain(plain);
+    expect(lengthLine({ ...acrossAFreeze, frames: 7200, secs: 120 }, 25_400)).toContain(plain);
+  });
+
+  it("goes by the freeze lengths the backend puts a still picture down to", () => {
+    const rust = readFileSync(new URL('../../native/src/hlcr/take_checks.rs', import.meta.url), 'utf8');
+    expect(rust).toContain(`const GAME_FREEZE_SLACK_SECS: f64 = ${FREEZE_SLACK_SECS}.0;`);
+    expect(rust).toContain(`- GAME_FREEZE_SLACK_SECS..=freeze * ${FREEZE_LONGEST}.0`);
   });
 
   it('says how many kills are outside the clip and where the first falls', () => {

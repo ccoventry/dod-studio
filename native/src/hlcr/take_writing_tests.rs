@@ -146,28 +146,46 @@ fn the_clip_being_recorded_is_left_out_of_a_scan() {
 /// has to find it then, and no earlier scan before it.
 #[test]
 fn a_settled_clip_is_listed_at_once() {
-    const LOOKS_FOR: Duration = Duration::from_secs(120);
     let watched = WatchedBlocks::default();
     let (first, second) = (Path::new("D:/cap/s/b0"), Path::new("D:/cap/s/b1"));
     let now = Instant::now();
     watched.started(first);
-    watched.stopped(ClosedBy::Settling(LOOKS_FOR), now);
+    watched.stopped(ClosedBy::Settling, now);
     let later = now + CLOSES_WITHIN * 2;
     watched.started(second);
     assert_eq!(watched.at(later), [first, second]);
     watched.settled(Path::new("d:\\CAP\\s\\b0\\"));
     assert_eq!(watched.at(later), [second]);
-    // One that never settles is not held for good.
-    watched.stopped(ClosedBy::Settling(LOOKS_FOR), later);
-    assert_eq!(
-        watched.at(later + LOOKS_FOR),
-        [second],
-        "still looked at when its time is up"
-    );
-    assert!(watched.at(later + LOOKS_FOR + SETTLE_MARGIN).is_empty());
+    // Looked at for as long as that takes on a slow drive (#2273), but one
+    // that never settles is not held for good.
+    watched.stopped(ClosedBy::Settling, later);
+    let much_later = later + Duration::from_secs(3600);
+    assert_eq!(watched.at(much_later), [second]);
+    watched.never_settled(second, much_later);
+    assert_eq!(watched.at(much_later), [second]);
+    assert!(watched.at(much_later + SETTLE_MARGIN).is_empty());
     watched.started(first);
     watched.clear();
     assert!(watched.at(now).is_empty());
+}
+
+/// The next demo loads while a clip is still looked at, and ends only one
+/// whose own stop was never heard (#2273).
+#[test]
+fn the_next_demo_ends_no_clip_that_is_still_settling() {
+    let watched = WatchedBlocks::default();
+    let (unheard, last) = (Path::new("D:/cap/s/b0"), Path::new("D:/cap/s/b1"));
+    let now = Instant::now();
+    watched.started(unheard);
+    watched.started(last);
+    watched.stopped(ClosedBy::Settling, now);
+    assert_eq!(watched.at(now), [unheard, last]);
+    assert_eq!(watched.at(now + CLOSES_WITHIN), [last]);
+    watched.stopped(ClosedBy::Time, now + Duration::from_secs(2));
+    let much_later = now + Duration::from_secs(3600);
+    assert_eq!(watched.at(much_later), [last]);
+    watched.settled(last);
+    assert!(watched.at(much_later).is_empty());
 }
 
 /// A batch another Studio window runs: the take it writes to is the one that

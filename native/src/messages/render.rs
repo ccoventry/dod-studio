@@ -54,6 +54,13 @@ pub fn live_free(free: Option<u64>) -> String {
     })
 }
 
+/// A job goes past an export folder that can't be reached.
+pub fn export_folder_not_connected(job_id: impl Display, dir: impl Display) -> String {
+    format!(
+        "[render] job {job_id}: {dir} can't be reached (its drive may not be connected), so it is passed over"
+    )
+}
+
 /// A job claimed room on an export drive.
 pub fn reservation_made(
     job_id: impl Display,
@@ -188,7 +195,7 @@ pub fn ffmpeg_did_not_answer(limit: std::time::Duration) -> String {
 /// (the Windows-drive note, #1430, or nothing).
 pub fn no_export_folder_with_room(folders: usize, needed: u64, note: impl Display) -> String {
     format!(
-        "Not rendered: every export folder ({folders}) has less than {:.1} GB free once the other renders running now are counted. Free some space or add another export folder in Configuration → Render Settings.{note}",
+        "Not rendered: every export folder ({folders}) has less than {:.1} GB free once the other renders running now are counted, or isn't connected. Free some space or add another export folder in Configuration → Render Settings.{note}",
         needed as f64 / GB
     )
 }

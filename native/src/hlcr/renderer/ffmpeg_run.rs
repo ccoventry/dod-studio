@@ -24,6 +24,7 @@ use super::{
 use crate::hlcr::ffmpeg_stall::{AfterStall, Run, RunWatch, StoodStill, end};
 use crate::hlcr::take_meta::StopsShort;
 use crate::messages::ffmpeg_stall as stall_msg;
+use crate::sys::child_job::FfmpegFamily;
 
 /// Runs FFmpeg with `args` for `job` and sends every update up to its
 /// `Finished`. `output.partial` is the file the last argument names: renamed
@@ -236,6 +237,8 @@ async fn run_once(
     if let Err(e) = crate::sys::child_job::end_with_studio(&child, crate::messages::FFMPEG_RENDER) {
         crate::log_markdown(&crate::messages::render::not_tied_to_studio(&job.job_id, e));
     }
+    // Held for the whole run: nothing FFmpeg starts is meant to outlive it.
+    let family = FfmpegFamily::of(&child, &run.who);
 
     // Both pipes are set to piped by `ffmpeg_command`, so `take()` has them.
     // Stderr is read on its own task so a full pipe can't stall FFmpeg.
@@ -272,6 +275,7 @@ async fn run_once(
         Polled::StoodStill(still) => return Once::StoodStill(still.end(&mut child).await),
         Polled::Cancelled => {
             // The child is ended here, its exit says nothing more.
+            family.end().await;
             if !end(&mut child).await {
                 crate::log_markdown(&stall_msg::cancelled_not_ended(&run.who));
             }

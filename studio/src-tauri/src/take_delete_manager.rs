@@ -14,7 +14,7 @@ use crate::settings_manager::SettingsManager;
 use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::lock_or_recover;
 use native::hlcr::take_delete::{
-    TakeDeletion, Tidied, plan_take_deletion, recycle_take, remove_emptied_session,
+    TakeDeletion, Tidied, lost_nothing, plan_take_deletion, recycle_take, remove_emptied_session,
 };
 use native::log_markdown;
 use serde::Serialize;
@@ -57,6 +57,9 @@ impl TakeSize {
 pub struct TakeDeleteFailure {
     pub take_folder: String,
     pub error: String,
+    /// Its rows are back in the list. Not when part of the take went, or
+    /// Clear Queue emptied the list meanwhile.
+    pub listed: bool,
 }
 
 /// One take Studio deleted, as the `takes_deleted` event names it (#2272).
@@ -289,7 +292,8 @@ pub async fn measure_take_folders(
 
 /// Checks every take again (the disk may have changed since the confirm),
 /// takes their rows out of the list, then sends each folder to the Recycle
-/// Bin. One take failing doesn't stop the others; the result lists both.
+/// Bin. One take failing doesn't stop the others; the result lists both, and
+/// the rows of one that is still whole go back into the list (#2273).
 #[tauri::command]
 pub async fn delete_take_folders(
     app: AppHandle,
@@ -327,7 +331,7 @@ pub async fn delete_take_folders(
     // Marked leaving before the rows go, so a scan in between doesn't list a
     // take again that is about to go (#2022); each comes off once its own
     // move returns.
-    let (leaving, ()) =
+    let (leaving, taken) =
         crate::take_leaving::leave_then(plans.iter().map(|(folder, _)| Path::new(folder)), || {
             render.remove_take_rows(&app, &folders)
         })?;
@@ -340,8 +344,10 @@ pub async fn delete_take_folders(
         };
         let mut tidied = Tidied::default();
         let mut gone = Vec::new();
+        let mut still_leaving = Vec::new();
+        let mut whole = Vec::new();
         let readers = app.state::<TakeReaders>();
-        for (i, (((folder, plan), _leaving), rendered)) in
+        for (i, (((folder, plan), leaving), rendered)) in
             plans.iter().zip(leaving).zip(rendered).enumerate()
         {
             progress.report(i);
@@ -385,8 +391,24 @@ pub async fn delete_take_folders(
                     result.failed.push(TakeDeleteFailure {
                         take_folder: folder.clone(),
                         error,
+                        listed: false,
                     });
+                    still_leaving.push(leaving);
+                    if lost_nothing(plan) {
+                        whole.push(folder.clone());
+                    }
                 }
+            }
+        }
+        let back = app
+            .state::<RenderManager>()
+            .put_back_take_rows(&app, taken, &whole);
+        // Off the leaving list only now that the rows are back, so a scan in
+        // between adds no second row.
+        for (failure, leaving) in result.failed.iter_mut().zip(still_leaving) {
+            failure.listed = back.contains(&failure.take_folder);
+            if failure.listed {
+                leaving.stays();
             }
         }
         progress.report(plans.len());

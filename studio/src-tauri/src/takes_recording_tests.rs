@@ -104,19 +104,18 @@ fn the_batch_and_clean_up_ask_and_tell_the_watch() {
     }
 
     let room = include_str!("capture_room_manager.rs");
-    // Past the way out of a take that never settled: that one stays left out
-    // of scans until its time is up.
+    // A take that never settled stays left out of scans a moment longer.
     let settled = part(
         room,
         "let Some(bytes) = settled else {",
         "if let Some(held)",
     );
     let (never_settled, settled) = settled.split_once("};").expect("its else");
-    assert!(!never_settled.contains("clip_settled("));
+    assert!(never_settled.contains("takes_recording::clip_never_settled(&block.folder)"));
     assert!(settled.contains("takes_recording::clip_settled(&block.folder)"));
 
     // Or the scan for its render leaves out what was just handed over.
-    let settle = part(room, "fn settle(", "\n}");
+    let settle = part(include_str!("capture_room_settle.rs"), "fn settle(", "\n}");
     assert!(settle.contains("take_writing::is_settled(folder, steady)"));
 
     let cleanup = include_str!("take_cleanup_manager.rs");

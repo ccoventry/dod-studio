@@ -250,7 +250,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // (renderer/recount.rs) and says so.
     // And by #2128 and #2068: the modules of the picture's filter (what each
     // does is in renderer/colour_matrix.rs and bottom_up_rows.rs).
-    ("native/src/hlcr/renderer.rs", 1249),
+    // And by #2273: a job asks which export folders are connected
+    // (renderer/unplugged.rs).
+    ("native/src/hlcr/renderer.rs", 1254),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one

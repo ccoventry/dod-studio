@@ -97,6 +97,34 @@ fn an_unreadable_export_folder_still_takes_a_reservation() {
     assert!(fits.picked.is_some());
 }
 
+/// #2273: a render, and the room made for it, goes to the folder that is
+/// there, though the one before it is on a drive letter nothing is at.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_unplugged_export_drive_is_passed_over() {
+    let root = scratch("unplugged_export");
+    let gone = (b'D'..=b'Z')
+        .map(|letter| PathBuf::from(format!(r"{}:\", letter as char)))
+        .find(|drive| !drive.exists())
+        .expect("a free drive letter");
+    let mut job = job_for(
+        take_clip(&root.join("take0000")),
+        &root,
+        RenderCodec::ProRes,
+    );
+    // A size that is known, so no room is asked for one that isn't.
+    (job.clip.width, job.clip.height) = (1, 1);
+    job.config
+        .export_directories
+        .insert(0, gone.join("Exports"));
+    let (dir, _guard, _) = reserve_room(&job, &Arc::default()).await.unwrap();
+    assert_eq!(dir, root.to_path_buf());
+    assert_eq!(
+        connected_export_folders(&job.config.export_directories),
+        [root.to_path_buf()]
+    );
+}
+
 /// #1430: the Windows drive (here C:) keeps its larger margin, so a job
 /// that fits there by the usual margin goes on to D: instead.
 #[cfg(windows)]
@@ -1338,7 +1366,7 @@ async fn a_job_too_big_for_every_export_folder_is_refused_with_the_space_it_need
     only_refusal(
         &updates,
         &format!(
-            "Not rendered: every export folder (1) has less than {:.1} GB free once the other renders running now are counted. Free some space or add another export folder in Configuration → Render Settings.",
+            "Not rendered: every export folder (1) has less than {:.1} GB free once the other renders running now are counted, or isn't connected. Free some space or add another export folder in Configuration → Render Settings.",
             needed as f64 / (1024.0 * 1024.0 * 1024.0)
         ),
     );

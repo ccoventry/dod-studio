@@ -30,9 +30,11 @@ mod segment_runs;
 mod segmented;
 mod stops_short;
 pub mod thread_share;
+mod unplugged;
 /// What marks a render's unfinished file name (#1439): a folder walk for
 /// finished clips skips names with it.
 pub use partial_output::PARTIAL_MARK;
+pub use unplugged::connected_export_folders;
 
 #[derive(Clone, Debug)]
 pub enum RenderUpdate {
@@ -530,7 +532,8 @@ async fn reserve_room(
     job: &RenderJob,
     reservations: &Arc<Mutex<HashMap<PathBuf, u64>>>,
 ) -> Option<(PathBuf, ReservationGuard, Option<segmented::Prepared>)> {
-    let mut prepared = segmented::prepare(job, job.fps_used);
+    let export_dirs = unplugged::folders_for(job).await;
+    let mut prepared = segmented::prepare(job, job.fps_used, &export_dirs);
     let one_piece_bytes = reservation_at_rate(
         &job.clip,
         job.config.target_codec,
@@ -539,7 +542,7 @@ async fn reserve_room(
     );
     let mut asks = prepared
         .as_ref()
-        .map(|s| s.room_asks(&job.config.export_directories, one_piece_bytes))
+        .map(|s| s.room_asks(&export_dirs, one_piece_bytes))
         .unwrap_or_default();
     // FFmpeg joins in the segment folder, and Windows refuses a working
     // folder past its path limit (#1451 review): with no export folder short
@@ -553,7 +556,7 @@ async fn reserve_room(
         prepared = None;
     }
     asks.push(RoomAsk {
-        dirs: job.config.export_directories.clone(),
+        dirs: export_dirs,
         amount: one_piece_bytes,
     });
     let (output_folder, guard, picked) = match reserve_export_dir(job, reservations, &asks) {
