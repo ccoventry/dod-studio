@@ -2,9 +2,9 @@
 // What changes in a planned batch when it turns out to run on patched demos
 // and not through the hook's demo player (the install can't seek,
 // `native::patch::seek_route`, or `hook_batch::prepare` found this batch
-// can't): its commands and decal ring, the settings its takes are saved with,
-// and the plans they are checked against, in the jobs about to run and in the
-// batch's manifest.
+// can't): its commands, sound export and decal ring, the settings its takes
+// are saved with, and the plans they are checked against, in the jobs about to
+// run and in the batch's manifest.
 
 use std::path::Path;
 
@@ -37,9 +37,13 @@ pub(crate) fn fall_back(
     }
     // Jobs and recorded settings planned for a seeking batch count what a
     // config an Initial `exec` sets; patched, the filter drops that `exec`,
-    // so the ring, the flush and the FOV go by the patched rule (#1975).
-    config.hook_runs_batch = false;
-    native::game_config::pin_decals_for_patched_batch(jobs, config);
+    // so the ring, the flush, the FOV and sound export go by the patched rule
+    // (#1975, #2300).
+    let planned_seeking = std::mem::replace(&mut config.hook_runs_batch, false);
+    native::game_config::fit_jobs_to_patched_batch(jobs, config);
+    if planned_seeking {
+        native::game_config::sound_export::log_again_for_patched(config);
+    }
     let Some(manifest) = manifest else {
         return;
     };

@@ -39,7 +39,7 @@ import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { streakUid, recordTake, setVerifiedStatus } from './take_index.js';
 import { noteCapturedRange } from './captured_range.js';
 import { captureOf, captureRateOf, attachCaptures, capturesToSave } from './take_record.js';
-import { openProjectText, buildProjectFile, saveProjectFile } from './project_file.js';
+import { openProjectText, buildProjectFile, changeProjectFile } from './project_file.js';
 import { updateSummary } from './project_migrations.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
@@ -284,23 +284,29 @@ export function createBatchCatchUp({
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
   async function applyToProjectFile(batch, path) {
     try {
-      const opened = openProjectText(await io.readProject(path));
-      const { data } = opened;
-      data.takeIndex = data.takeIndex || {};
-      attachCaptures(data.takeIndex, data.takeCaptures);
-      const result = applyCaughtUpBatch(batch, data.demos || [], data.takeIndex);
-      // One captured alone was not taken for its tick.
-      const ticks = batch.one_alone ? null : untickCaptured(data.demos, batch);
-      if (ticks?.unticked > 0) result.changed = true;
+      let data;
+      let result;
+      let ticks;
+      const raised = await changeProjectFile(path, (text) => {
+        const opened = openProjectText(text);
+        ({ data } = opened);
+        data.takeIndex = data.takeIndex || {};
+        attachCaptures(data.takeIndex, data.takeCaptures);
+        result = applyCaughtUpBatch(batch, data.demos || [], data.takeIndex);
+        // One captured alone was not taken for its tick.
+        ticks = batch.one_alone ? null : untickCaptured(data.demos, batch);
+        if (ticks?.unticked > 0) result.changed = true;
+        if (!result.changed) return null;
+        data.takeCaptures = capturesToSave(data.takeIndex);
+        return buildProjectFile(data, opened);
+      }, { read: io.readProject, write: io.writeProject, exists: io.exists });
       if (!result.changed) {
         return { result, note: ` ${STRINGS.BATCH_CATCH_UP.nothingToMarkIn(fileNameOf(path) || path)}` };
       }
-      data.takeCaptures = capturesToSave(data.takeIndex);
-      const raised = await saveProjectFile(path, buildProjectFile(data, opened),
-        { read: io.readProject, write: io.writeProject, exists: io.exists });
       if (ticks?.unticked > 0) logLine(STRINGS.BATCH_UNTICK.fileLogLine(fileNameOf(path) || path, ticks.unticked, ticks.shortLeft));
       const note = ` ${STRINGS.BATCH_CATCH_UP.projectUpdated(fileNameOf(path) || path)}`;
       if (!raised) return { result, note };
+      if (raised.otherVersion) return { result, note: `${note} ${STRINGS.PROJECT_FILE.otherVersionNote(raised.backup)}`, otherVersion: true };
       const summary = await updateSummary(data.demos, data.takeIndex);
       return { result, note: `${note} ${STRINGS.PROJECT_FILE.updatedToast(summary, raised.backup)}` };
     } catch (err) {
@@ -322,18 +328,20 @@ export function createBatchCatchUp({
     while (isLoading()) await io.wait(LOADING_POLL_MS);
   }
 
-  /** Toasts what came of `batch`, with `note` after it. */
-  async function tell(batch, result, note = '', kind = toastKind(batch, result)) {
+  /** Toasts what came of `batch`, with `note` after it. `toRead`: the note
+   *  names a file, so it stays up long enough to read. */
+  async function tell(batch, result, note = '', kind = toastKind(batch, result), toRead = false) {
     // Once the marks are made: this reads the take folders, which can be slow.
     const left = await io.toRender?.(batch);
     const text = `${caughtUpText(batch, result, left)}${note}`;
-    if (left?.clips > 0 || stoppedEarly(batch) > 0) io.toast(text, kind, TO_DO_TOAST_MS);
+    if (toRead || left?.clips > 0 || stoppedEarly(batch) > 0) io.toast(text, kind, TO_DO_TOAST_MS);
     else io.toast(text, kind);
   }
 
   /** Toasts what applyToProjectFile() did. Resolves what applyBatch() does. */
-  async function reportFile(batch, { result, note, failed }) {
-    await tell(batch, result, note, failed ? 'error' : undefined);
+  async function reportFile(batch, { result, note, failed, otherVersion = false }) {
+    const warns = otherVersion && toastKind(batch, result) !== 'error';
+    await tell(batch, result, note, failed ? 'error' : warns ? 'warning' : undefined, otherVersion);
     return failed ? null : result;
   }
 
