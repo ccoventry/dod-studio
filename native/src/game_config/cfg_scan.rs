@@ -1299,10 +1299,14 @@ fn read_config(
     if size > MAX_FILE_BYTES || walk.parsed + size > MAX_PARSED_BYTES {
         return;
     }
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(bytes) = std::fs::read(path) else {
         return;
     };
-    walk.parsed += text.len() as u64;
+    walk.parsed += bytes.len() as u64;
+    // The game reads bytes, whatever their encoding: one that is no UTF-8 (an
+    // accented letter in a player's name) becomes `\u{FFFD}`, and every line
+    // still counts.
+    let text = String::from_utf8_lossy(&bytes);
     if new_file {
         out.files_read += 1;
     }

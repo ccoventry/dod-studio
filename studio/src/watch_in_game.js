@@ -19,7 +19,7 @@ import { listen } from '@tauri-apps/api/event';
 import {
   watchInGame, startCaptureBatch, checkEngineProcesses, runningGameForBatch, revealInExplorer, logFrontendEvent,
 } from './ipc_bridge.js';
-import { batchSettingsPayload, isCaptureRunning, isCaptureStarting, getCommandsState } from './capture_pane.js';
+import { batchSettingsPayload, isCaptureBusy, getCommandsState } from './capture_pane.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
 import { ensureSteamReady } from './steam_guard.js';
 import { hookDllRefusal, watchHookDllRefusal } from './hook_dll_check.js';
@@ -92,7 +92,7 @@ export function createWatchInGame({ getState, offerLocalCopies = async () => tru
 
   // Why neither can start now, or null.
   const refusal = () => {
-    if (isCaptureRunning() || isCaptureStarting()) return STRINGS.WATCH_IN_GAME.CAPTURE_RUNNING;
+    if (isCaptureBusy()) return STRINGS.WATCH_IN_GAME.CAPTURE_RUNNING;
     if (isBatchStillRunningInGame()) return STRINGS.WATCH_IN_GAME.STILL_RUNNING_IN_GAME;
     return null;
   };

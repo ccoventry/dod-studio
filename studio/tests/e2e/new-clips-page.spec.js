@@ -164,21 +164,23 @@ test('after a Cancel, Capture again waits until the cancelled batch\'s takes are
   await expect(menuItem(page, 'Capture again')).not.toHaveAttribute('aria-disabled', 'true');
 });
 
-test('a cancelled clip\'s take is its own, though the main button was pressed since', async ({ page }) => {
+test('a cancelled clip\'s take is its own, and the main button waits until that batch has ended', async ({ page }) => {
   await bootClips(page);
   await pick(page, 'Garand', /^Capture$/);
   const alone = await sentBatch(page);
   await page.evaluate(() => window.__mockEmit('capture_status', { running: true, status: 'Capturing' }));
   await page.getByRole('button', { name: 'Stop now' }).click();
+  await expect(run(page)).toHaveAttribute('aria-disabled', 'true');
+  await expect(run(page)).toHaveAttribute('title', /still ending/);
+  await endBatch(page, alone);
+  await expect(row(page, 'Garand').locator('.clip-status')).toContainText('Captured');
+  await expect(row(page, 'MP40 ×5').locator('.clip-status')).toContainText('Pending');
+  await expect(tickWords(page)).toHaveText('1 of 7 ticked');
   // A session is named by the second it started in.
   await page.waitForTimeout(1100);
   await run(page).click();
   const next = await sentBatch(page, 2);
   expect(next.session_id).not.toBe(alone.session_id);
-  await endBatch(page, alone);
-  await expect(row(page, 'Garand').locator('.clip-status')).toContainText('Captured');
-  await expect(row(page, 'MP40 ×5').locator('.clip-status')).toContainText('Pending');
-  await expect(tickWords(page)).toHaveText('1 of 7 ticked');
 });
 
 test('while Capture again is checked the menu says so, and a late answer about its room changes nothing', async ({ page }) => {

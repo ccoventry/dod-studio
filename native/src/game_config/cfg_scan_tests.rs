@@ -215,6 +215,22 @@ fn a_subcommand_is_not_an_assignment() {
     assert!(scan(&dir).effective("mirv_fov").is_none());
 }
 
+/// An accented letter in a player's name can be one byte that is no UTF-8:
+/// the config still counts, that line and the ones around it.
+#[test]
+fn a_config_with_a_byte_that_is_not_utf_8_is_read_whole() {
+    let dir = scratch("not_utf_8");
+    let config = b"r_decals \"300\"\nname \"caf\xe9\"\nexec movie.cfg\n";
+    std::fs::write(dir.join("config.cfg"), config).unwrap();
+    std::fs::write(dir.join("movie.cfg"), "mirv_fov \"105\"\n").unwrap();
+
+    let scan = scan(&dir);
+    assert_eq!(scan.files_read, 2);
+    assert_eq!(scan.effective("r_decals").unwrap().value, "300");
+    assert_eq!(scan.effective("name").unwrap().value, "caf\u{FFFD}");
+    assert_eq!(scan.effective("mirv_fov").unwrap().value, "105");
+}
+
 #[test]
 fn a_config_nothing_execs_sets_nothing_but_is_still_reported() {
     // A movie.cfg no one runs is not a warning about the current capture —
@@ -521,15 +537,16 @@ fn a_folder_of_many_configs_stops_at_the_file_limit() {
     assert_eq!(scan(&dir).files_read, MAX_FILES);
 }
 
-/// A file that will not read as text is read again at each `exec`, and each
+/// A file too large to parse is looked at again at each `exec`, and each
 /// try counts toward the read limit, so such a loop of execs stops.
 #[test]
-fn rereads_of_an_unreadable_config_count_toward_the_read_limit() {
-    let dir = scratch("unreadable_reruns");
+fn rereads_of_a_config_too_large_to_parse_count_toward_the_read_limit() {
+    let dir = scratch("too_large_reruns");
     let mut autoexec = "exec bad.cfg\n".repeat(MAX_READS + 10);
     autoexec.push_str("exec good.cfg\n");
     std::fs::write(dir.join("autoexec.cfg"), autoexec).unwrap();
-    std::fs::write(dir.join("bad.cfg"), [0xff, 0xfe, 0x00, 0x80]).unwrap();
+    let too_large = " ".repeat(MAX_FILE_BYTES as usize + 1);
+    std::fs::write(dir.join("bad.cfg"), too_large).unwrap();
     std::fs::write(dir.join("good.cfg"), "fps_max \"72\"\n").unwrap();
 
     let scan = scan(&dir);

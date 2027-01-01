@@ -22,6 +22,10 @@ export function getCustomCodecArgs() {
   return box('#render-custom-codec-input')?.value?.trim() || '';
 }
 
+/** The Source FPS box: the rate a take that doesn't say its own is read at, by its
+ *  render, its pictures and its checks alike. An empty box is 300. */
+export const sourceFps = () => parseInt(box('#render-fps-input')?.value, 10) || 300;
+
 /**
  * The payload that looks for takes in `directories` and queues them with the settings
  * the page shows, or null when a setting has to be put right first, which it says at the
@@ -50,7 +54,7 @@ export function scanPayload(directories, { exportDirs, takeIndex, demos, project
     render_directories: directories,
     codec,
     custom_codec_args: customArgs,
-    fps: parseInt(box('#render-fps-input')?.value, 10) || 300,
+    fps: sourceFps(),
     // FFmpeg override is shared with the capture config panel.
     ffmpeg_path: box('#ffmpeg-override-path-input')?.value?.trim() || null,
     export_directories: exportDirs,

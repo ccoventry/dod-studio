@@ -39,7 +39,7 @@ import { historySummary, historyLines } from './render_history.js';
 import { sortJobs, nextSort, batchProgress, JOB_STATUS } from './render_jobs.js';
 import { queueSummaryText, batchEndStatus } from './render_batch_status.js';
 import { scanMergeMessage, scanFailureMessage } from './render_scan_summary.js';
-import { getCustomCodecArgs, getSelectedCodec, scanPayload } from './render_scan_payload.js';
+import { getCustomCodecArgs, getSelectedCodec, scanPayload, sourceFps } from './render_scan_payload.js';
 import { createTakeRenders } from './render_takes.js';
 import { isRenderStarting, startRenders } from './render_queue.js';
 import { toastRenderFailure } from './render_clear_refusals.js';
@@ -836,9 +836,8 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     cancel: cancelTakePreviews,
     listen,
     getJobs: () => jobs,
-    // A frame sequence's rate, for the sheet's times: the Source FPS the
-    // take renders at.
-    getFps: () => Number(document.querySelector('#render-fps-input')?.value) || null,
+    // A frame sequence's rate, for the sheet's times.
+    getFps: sourceFps,
     afterChange: () => takeChecks?.run(),
   });
   // Take checks (#1084) read every frame of a take, so they wait for the
@@ -850,7 +849,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     cancel: cancelTakeChecks,
     listen,
     getJobs: () => jobs,
-    getFps: () => Number(document.querySelector('#render-fps-input')?.value) || null,
+    getFps: sourceFps,
     isBlocked: () => !!takePreview?.isRunning() || rendering(),
     mustStop: rendering,
   });
