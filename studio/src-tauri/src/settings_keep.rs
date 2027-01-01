@@ -32,6 +32,9 @@ pub struct KeptFields {
     /// install's settings (`defaults_for_existing_install`), until the player
     /// has been told (#1820).
     reset: bool,
+    /// The same, until this version's copy of the user's own is set aside
+    /// before a save (`settings_backup.rs`).
+    reset_copy_due: bool,
 }
 
 /// A saved value this build couldn't parse, and what it loaded in its
@@ -54,6 +57,18 @@ impl KeptFields {
     /// Marks these settings as standing in for a file that couldn't be read.
     pub fn mark_reset(&mut self) {
         self.reset = true;
+        self.reset_copy_due = true;
+    }
+
+    /// Whether the next save still has this version's copy to keep from these
+    /// settings, whether the player has been told of the reset or not.
+    pub fn reset_copy_is_due(&self) -> bool {
+        self.reset_copy_due
+    }
+
+    /// This version's copy is out of the way of these settings' saves.
+    pub fn reset_copy_kept(&mut self) {
+        self.reset_copy_due = false;
     }
 
     /// True the first time it is asked after [`Self::mark_reset`], for the
@@ -89,6 +104,7 @@ pub fn read(text: &str) -> Option<AppSettings> {
         raw,
         unread,
         reset: false,
+        reset_copy_due: false,
     };
     Some(settings)
 }

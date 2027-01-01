@@ -340,3 +340,74 @@ fn a_version_is_made_safe_for_a_file_name() {
     assert_eq!(file_safe("0.2.1-18+h3"), "0.2.1-18+h3");
     assert_eq!(file_safe("a/b:c"), "a_b_c");
 }
+
+/// The settings a user had, as `version` last saved them, with its copy.
+fn saved_settings(dir: &Path, version: &str) -> (PathBuf, Value) {
+    let path = dir.join("settings.json");
+    fs::write(&path, full_unstamped().to_string()).unwrap();
+    run_and_save(&path, version);
+    let saved = read_json(&path);
+    (path, saved)
+}
+
+/// The file is there and can't be read as Studio starts, so Studio runs on a
+/// new install's settings, and its first save goes over the user's: this
+/// version's copy, the only whole one left, is not replaced with them.
+#[test]
+fn this_versions_copy_survives_a_start_that_could_not_read_the_file() {
+    let damaged_file: fn(&Path) = |path| fs::write(path, [0_u8; 64]).unwrap();
+    let emptied_file: fn(&Path) = |path| fs::write(path, b"").unwrap();
+    // Another program had it open: whole again by the time Studio saves.
+    let held_for_a_moment: fn(&Path) = |_| ();
+    for (case, happened) in [
+        ("damaged", damaged_file),
+        ("emptied", emptied_file),
+        ("held", held_for_a_moment),
+    ] {
+        let dir = Scratch::new(format!("settings_backup_reset_{case}"));
+        let (path, users) = saved_settings(dir.path(), "0.3.0");
+        happened(&path);
+        let mut settings = crate::settings_load::fresh_after_unreadable();
+        settings.save_to(&path, "0.3.0").unwrap();
+        settings.save_to(&path, "0.3.0").unwrap();
+        let kept = dir.path().join("settings.0.3.0.before-reset.1.json");
+        assert!(kept.is_file(), "{case}: {:?}", names(dir.path()));
+        assert_eq!(read_json(&kept), users, "{case}");
+        assert_eq!(asides_in(dir.path()).len(), 1, "{case}: one save, one copy");
+    }
+}
+
+/// Every save tries again until the copy is out of the way, and leaves it as
+/// it is until then.
+#[test]
+fn a_copy_that_cannot_be_moved_after_a_reset_is_left_alone() {
+    let dir = Scratch::new("settings_backup_reset_stuck");
+    let (path, users) = saved_settings(dir.path(), "0.3.0");
+    let blocked = dir.path().join("settings.0.3.0.before-reset.1.json");
+    fs::create_dir(&blocked).unwrap();
+    let mut settings = crate::settings_load::fresh_after_unreadable();
+    settings.save_to(&path, "0.3.0").unwrap();
+    settings.save_to(&path, "0.3.0").unwrap();
+    let own = dir.path().join("settings.0.3.0.json");
+    assert_eq!(read_json(&own), users);
+    fs::remove_dir(&blocked).unwrap();
+    settings.save_to(&path, "0.3.0").unwrap();
+    assert_eq!(read_json(&blocked), users);
+}
+
+#[test]
+fn a_reset_with_no_copy_to_keep_saves_as_ever() {
+    let dir = Scratch::new("settings_backup_reset_first");
+    let path = dir.path().join("settings.json");
+    fs::write(&path, b"{\"language\": \"e").unwrap();
+    let mut settings = crate::settings_load::fresh_after_unreadable();
+    settings.save_to(&path, "0.3.0").unwrap();
+    assert_eq!(
+        names(dir.path()),
+        [
+            "settings.0.3.0.json",
+            "settings.json",
+            "settings.unreadable.json"
+        ]
+    );
+}

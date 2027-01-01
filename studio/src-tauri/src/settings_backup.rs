@@ -10,6 +10,10 @@
 //!   the save refreshes the copy; `n` counts up, and the last three per
 //!   version stay, so going back down twice keeps the full one. When the
 //!   move fails, that save leaves the copy as it is.
+//! - `settings.<version>.before-reset.<n>.json`: that copy as it was when
+//!   Studio started with a settings file it couldn't read, and so on a new
+//!   install's settings (#1820): moved aside before their first save, or the
+//!   copy would hold them too and nothing would hold the user's.
 //! - `settings.older.json`: the file a build from before the stamp wrote,
 //!   copied before this build first saves over it. Never replaced by a
 //!   later such file that lacks a field it has, so it stays the first one.
@@ -36,6 +40,9 @@ pub const SAVED_BY: &str = "saved_by_version";
 const OLDER: &str = "older";
 /// The copy of a file that isn't a JSON object.
 const UNREADABLE: &str = "unreadable";
+/// What a copy set aside before a reset's first save is named for, where
+/// another version's name goes.
+const RESET: &str = "reset";
 
 /// How many version copies stay.
 const KEEP: usize = 3;
@@ -92,8 +99,23 @@ pub fn set_aside_if_dropped(path: &Path, on_disk: &[u8], version: &str) -> Resul
     }
     let own = copy_path(path, &file_safe(version));
     if drops_a_field(&map, &own) {
-        set_aside(path, &own, version, saved_by.unwrap_or(OLDER))?;
+        let aside = move_aside(path, &own, version, saved_by.unwrap_or(OLDER))?;
+        native::log_markdown(&msg::copy_set_aside(&aside));
     }
+    Ok(())
+}
+
+/// Before `version` first saves the settings that stand in for a file it
+/// couldn't read: sets this version's copy, the last one with the user's own,
+/// aside. An error means the copy wasn't moved, and this save must not
+/// refresh it.
+pub fn set_aside_before_reset(path: &Path, version: &str) -> Result<(), String> {
+    let own = copy_path(path, &file_safe(version));
+    if !own.exists() {
+        return Ok(());
+    }
+    let aside = move_aside(path, &own, version, RESET)?;
+    native::log_markdown(&msg::copy_kept_from_reset(&aside));
     Ok(())
 }
 
@@ -134,9 +156,9 @@ pub fn before_save(path: &Path, on_disk: &[u8]) -> Result<(), String> {
 }
 
 /// Moves `own` to the version's next set-aside copy, then removes its
-/// set-aside copies beyond the last [`KEEP_ASIDES`]. Nothing is removed
-/// when the move fails.
-fn set_aside(path: &Path, own: &Path, version: &str, other: &str) -> Result<(), String> {
+/// set-aside copies beyond the last [`KEEP_ASIDES`]. Returns where it went.
+/// Nothing is removed when the move fails.
+fn move_aside(path: &Path, own: &Path, version: &str, other: &str) -> Result<PathBuf, String> {
     let next = asides(path, version).first().map_or(1, |(n, _)| n + 1);
     let aside = path.with_file_name(format!(
         "{}{}.{next}.json",
@@ -144,11 +166,10 @@ fn set_aside(path: &Path, own: &Path, version: &str, other: &str) -> Result<(), 
         file_safe(other)
     ));
     fs::rename(own, &aside).map_err(|e| msg::copy_not_written(&aside, e))?;
-    native::log_markdown(&msg::copy_set_aside(&aside));
     for (_, old) in asides(path, version).into_iter().skip(KEEP_ASIDES) {
         remove_logged(&old);
     }
-    Ok(())
+    Ok(aside)
 }
 
 /// `version`'s set-aside copies beside `settings`, newest (highest `n`)

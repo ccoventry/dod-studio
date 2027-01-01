@@ -132,6 +132,14 @@ pub fn copy_set_aside(aside: &Path) -> String {
     )
 }
 
+/// This version's copy, kept from the save of a reset's settings.
+pub fn copy_kept_from_reset(aside: &Path) -> String {
+    format!(
+        "[settings] The settings file couldn't be read when Studio started: kept your settings as this version last saved them as {}",
+        aside.display()
+    )
+}
+
 pub fn copy_not_written(copy: &Path, err: impl Display) -> String {
     format!("couldn't write {}: {err}", copy.display())
 }

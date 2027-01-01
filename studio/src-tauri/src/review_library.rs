@@ -55,17 +55,18 @@ fn read(path: &Path) -> Result<Library, String> {
     }
 }
 
-/// Writes through a temporary file, so a crash mid-write leaves the old one.
+/// Writes the file whole, through a temp file of this save's own: a name two
+/// Studios shared let their saves mix, and a damaged library takes every mark
+/// with it and is never written again ([`read`]).
 fn write(path: &Path, library: &Library) -> Result<(), String> {
-    let text = serde_json::to_vec_pretty(library)
+    let text = serde_json::to_string_pretty(library)
         .map_err(|e| crate::messages::review_library_unwritable(path, e))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)
             .map_err(|e| crate::messages::review_library_unwritable(path, e))?;
     }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| crate::messages::review_library_unwritable(&tmp, e))?;
-    std::fs::rename(&tmp, path).map_err(|e| crate::messages::review_library_unwritable(path, e))
+    crate::file_replace::replace(path, &text)
+        .map_err(|e| crate::messages::review_library_unwritable(path, e))
 }
 
 /// The entries of the demos in `keys` that have any.
@@ -274,6 +275,19 @@ mod tests {
         assert_eq!(got.keys().collect::<Vec<_>>(), ["k2"]);
     }
 
+    /// [`LOCK`] doesn't hold another Studio's save: this one's must not
+    /// write into it, or whichever ends first puts half of each in place.
+    #[test]
+    fn a_save_leaves_another_studios_half_written_one_alone() {
+        let dir = Scratch::new("review_library_two_studios");
+        let path = dir.path().join(FILE);
+        let theirs = path.with_extension("json.tmp");
+        std::fs::write(&theirs, b"{\"version\": 1, \"dem").unwrap();
+        write(&path, &Library::default()).unwrap();
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"{\"version\": 1, \"dem");
+        assert!(read(&path).unwrap().demos.is_empty());
+    }
+
     #[test]
     fn the_file_round_trips_and_a_missing_one_is_empty() {
         let dir = Scratch::new("review_library_round_trip");
@@ -289,7 +303,8 @@ mod tests {
         write(&path, &lib).unwrap();
         let back = read(&path).unwrap();
         assert_eq!(back.demos["k1"], lib.demos["k1"]);
-        assert!(!path.with_extension("json.tmp").exists());
+        let files = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(files, 1, "no temp file stays");
 
         // Every save after the first renames over a file that exists.
         apply_update(
