@@ -74,7 +74,9 @@ pub(crate) use kept_history::kept_history_for;
 
 #[path = "render_slots.rs"]
 mod slots;
-use slots::{LiveRendersAtOnce, RunnerBook, ShareFor, concurrency_cap, share_for, start_order};
+use slots::{
+    LiveRendersAtOnce, RunnerBook, ShareFor, concurrency_cap, next_start_ms, share_for, start_order,
+};
 
 /// Codec is a string id ("prores" (HQ) | "prores_422" | "prores_lt" |
 /// "prores_4444" | "dnxhr" | "h264" | "h264_nvenc" | ...) mapped
@@ -1165,6 +1167,8 @@ fn spawn_scheduler(
         let live_thread_share = LiveThreadShare::new(config.max_concurrent_renders.max(1));
         // Each running job's runners (#1512), regranted at the end of each pass.
         let mut runner_book = RunnerBook::default();
+        // The newest start handed out (`next_start_ms`).
+        let mut last_start = 0;
 
         loop {
             // Studio is closing (#1439): its way out has stopped the renders
@@ -1282,7 +1286,7 @@ fn spawn_scheduler(
                             // #438: recorded as Started before
                             // FFmpeg runs, written once the lock is released.
                             let attempt = RenderAttempt {
-                                started_unix_ms: unix_now_ms(),
+                                started_unix_ms: next_start_ms(&mut last_start, unix_now_ms()),
                                 stream: attempt_stream(&job.clip),
                                 codec: job.codec.to_str_id().to_string(),
                                 custom_codec_args: if job.codec == RenderCodec::Custom {
