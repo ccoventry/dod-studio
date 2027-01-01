@@ -8,8 +8,10 @@ vi.mock('./repair_status.js', () => ({ noteRepairFailed: vi.fn(), noteRepairResu
 vi.mock('./repair_split.js', () => ({ repairThenSplit: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
-import { repairAnalyzedDemo } from './analyzer_repair.js';
+import { repairAnalyzedDemo, repairSplitAnalyzedDemo } from './analyzer_repair.js';
 import { repairDemo } from './ipc_bridge.js';
+import { demoJobOf, isRepairedOutside } from './queue_demo_jobs.js';
+import { repairThenSplit } from './repair_split.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 
 const app = () => ({ relistFolderOf: vi.fn(), open: vi.fn() });
@@ -33,5 +35,20 @@ describe("the Demo Analyzer's Repair now", () => {
     await repairAnalyzedDemo('C:/demos/b.dem', vi.fn(), app());
     expect(noteRepairResult).toHaveBeenCalledWith('C:/demos/b.dem', result);
     expect(noteRepairFailed).not.toHaveBeenCalled();
+  });
+});
+
+describe("the Demo Analyzer's Repair & Split", () => {
+  it('is known to the queue until it ends, but is no job of the row', async () => {
+    let fail;
+    repairThenSplit.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    const done = repairSplitAnalyzedDemo('C:\\demos\\a.dem', vi.fn(), app());
+    const demo = { path: 'c:/demos/A.dem' };
+    expect(isRepairedOutside(demo)).toBe(true);
+    expect(demoJobOf(demo)).toBeNull();
+    const err = new Error('locked');
+    fail(err);
+    await expect(done).rejects.toBe(err);
+    expect(isRepairedOutside(demo)).toBe(false);
   });
 });

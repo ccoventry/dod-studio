@@ -22,6 +22,23 @@ pub fn calculate_lossless_video_bytes(w: i32, h: i32, fps: i32, duration_secs: f
         * (duration_secs as f64).ceil() as u64
 }
 
+/// How many times its picture a raw take is billed at when HLAE writes the
+/// HUD as streams of its own (`mirv_movie_separate_hud`): `hudcolor` and
+/// `hudalpha` are whole frames, 3 bytes a pixel like `all`. A 17-block batch
+/// took about 300 GB for the 309 s it captured at 1280x720 and 120 fps, three
+/// times the 102 GB one stream is.
+pub const RAW_SEPARATE_HUD_FACTOR: f64 = 3.0;
+
+/// The same for a lossless video take, where the mostly flat HUD streams
+/// compress far better than the picture: both together are billed at half of
+/// it, 1 byte a pixel. Rests on one Ut Video clip at 1280x720, 1,218 frames:
+/// 428 MB for `hudcolor`, 0.38 bytes a pixel beside the picture's 1.06
+/// (`docs/direct_to_video_capture.md`, "Separate HUD does not survive").
+/// `hudalpha` was only measured as a flat white frame (0.12); a real matte is
+/// the same HUD in one shade, so it is taken to need no more than `hudcolor`.
+/// That makes 0.76 at most, and the bill leaves about 30% for a busier HUD.
+pub const LOSSLESS_SEPARATE_HUD_FACTOR: f64 = 1.5;
+
 /// What an OBS take is billed at, in MB (10^6 bytes) per minute, for each
 /// OBS Quality setting (#1096): the largest take measured in #1060 at
 /// 2560x1440 and 120 fps (`docs/obs_alternate_capture.md`, "Encoder and
@@ -443,7 +460,8 @@ pub enum PathStatus {
     /// Well-formed and absolute, but nothing exists there (or the drive
     /// letter isn't mounted).
     NotFound,
-    /// Exists, but is a file, not a directory.
+    /// Exists, but is a file, not a directory, or lies under a file, where no
+    /// folder can ever be made.
     NotADirectory,
 }
 
@@ -462,10 +480,39 @@ pub fn diagnose_path(path: &std::path::Path) -> PathStatus {
         Err(e) => match e.raw_os_error() {
             // ERROR_INVALID_NAME, ERROR_INVALID_PARAMETER, ERROR_BAD_PATHNAME
             Some(123) | Some(87) | Some(161) => PathStatus::Malformed,
+            _ if lies_under_a_file(path, &e) => PathStatus::NotADirectory,
             // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_INVALID_DRIVE, or unknown
             _ => PathStatus::NotFound,
         },
     }
+}
+
+/// Windows' `ERROR_PATH_NOT_FOUND`: a folder on the way to a path isn't there
+/// or is a file. Its answer when only the path's own last part is missing is
+/// `ERROR_FILE_NOT_FOUND`.
+const ERROR_PATH_NOT_FOUND: i32 = 3;
+
+/// Whether `path`, which answered `error` when looked up, can't be there
+/// because one of the folders above it is a file. Other systems say so
+/// themselves; Windows says only that the way there wasn't found, so the
+/// folders above are asked in turn until one gives another answer. On a drive
+/// that isn't there none does, so the path is not under a file.
+fn lies_under_a_file(path: &std::path::Path, error: &std::io::Error) -> bool {
+    if error.kind() == std::io::ErrorKind::NotADirectory {
+        return true;
+    }
+    if !cfg!(windows) || error.raw_os_error() != Some(ERROR_PATH_NOT_FOUND) {
+        return false;
+    }
+    path.ancestors()
+        .skip(1)
+        .map(std::fs::metadata)
+        .find(|found| {
+            !found
+                .as_ref()
+                .is_err_and(|e| e.raw_os_error() == Some(ERROR_PATH_NOT_FOUND))
+        })
+        .is_some_and(|found| found.is_ok_and(|above| !above.is_dir()))
 }
 
 #[cfg(test)]
@@ -489,6 +536,27 @@ mod tests {
             get_available_bytes(std::path::Path::new("relative/folder")),
             None
         );
+    }
+
+    /// #2273: a folder under a file read as one that would be made when the
+    /// capture starts, though the batch leaves it out.
+    #[test]
+    fn a_folder_under_a_file_is_told_apart_from_one_not_made_yet() {
+        let scratch = crate::test_support::Scratch::new("disk_under_a_file");
+        let file = scratch.join("notes.txt");
+        std::fs::write(&file, b"x").unwrap();
+        for under in [file.join("captures"), file.join("captures").join("2026")] {
+            assert_eq!(
+                diagnose_path(&under),
+                PathStatus::NotADirectory,
+                "{}",
+                under.display()
+            );
+            assert_eq!(get_available_bytes(&under), None, "{}", under.display());
+        }
+        let not_made = scratch.join("captures").join("2026").join("october");
+        assert_eq!(diagnose_path(&not_made), PathStatus::NotFound);
+        assert!(get_available_bytes(&not_made).is_some_and(|b| b > 0));
     }
 
     /// An answer is kept for TTL_MS, so a second call within it gives the first

@@ -3,7 +3,7 @@
 
 use crate::decals::MAX_RENDER_DECALS;
 use crate::patch::MAX_CONSOLE_CMD_SAFE_LEN;
-use crate::patch::builder::{RUN_IN_BACKGROUND, STAY_BEHIND, obs_game_fps_max};
+use crate::patch::builder::{RUN_IN_BACKGROUND, obs_game_fps_max, stay_behind_line};
 use crate::patch::types::{PatchJob, PatcherConfig};
 
 /// The commands in `commands` that cannot fit one ConsoleCommand frame (64
@@ -55,13 +55,10 @@ pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
     // app, which slows the fast-forward between clips 5-8x (measured on both
     // builds). The hook DLL's setting; without the hook it is an unknown
     // command and does nothing. Whether the window stays behind is a separate
-    // setting, sent as 0 too when the user wants to watch, so a game left
+    // setting, sent also when the user wants to watch, so a game left
     // running from an earlier batch (#666) drops it.
     out.push(format!("{RUN_IN_BACKGROUND} 1"));
-    out.push(format!(
-        "{STAY_BEHIND} {}",
-        u8::from(config.keep_game_behind)
-    ));
+    out.push(stay_behind_line(config.keep_game_behind));
 
     // OBS mode is real time: HLAE issues no `mirv_movie_start` at all, so
     // `mirv_movie_fps` above is inert on this path — nothing reads it. OBS
@@ -90,7 +87,7 @@ pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
     // and `r_decals` is where the engine reads it, at the same precedence
     // `ring_limit` itself resolves (see that function): Initial Commands, then
     // an executed config, then the app's own default. When Initial Commands
-    // state it (in a Seek Between Clips batch, a config an Initial Command
+    // state it (in a seeking batch, a config an Initial Command
     // `exec`s included, #1975), that line is already the pin: it runs after
     // the demo has loaded, like this list, so appending a second one here
     // would only overrule what Initial Commands asked for.
@@ -158,15 +155,14 @@ pub(super) fn decal_pin_after_configs(config: &PatcherConfig) -> Option<DecalPin
     (ring > 0 && ring < MAX_RENDER_DECALS).then_some(DecalPin::StudiosDefault(ring))
 }
 
-/// Fits `jobs`, planned for a Seek Between Clips batch, to a batch that
+/// Fits `jobs`, planned for a seeking batch, to a batch that
 /// falls back to patching once its jobs are built. `config` is the batch's
 /// config with `hook_runs_batch` already off. A seeking batch counts what a
 /// config an Initial Command `exec`s sets; a patched one cannot, since the
 /// demo filter drops the `exec` (#1975). So two of Studio's own commands can
 /// be missing: the decal pin and sound export (#2300). A patched batch never
 /// states more than a seeking one, so each is only added, where
-/// [`final_init_commands`] puts it, to each job without it, and the activity
-/// log gets the sound line again when the patched batch's differs.
+/// [`final_init_commands`] puts it, to each job without it.
 pub fn fit_jobs_to_patched_batch(jobs: &mut [PatchJob], config: &PatcherConfig) {
     // Right after Studio's `mirv_movie_fps`, before the run-in-background line.
     let sound = super::sound_export::sound_export_default(config);
@@ -182,7 +178,6 @@ pub fn fit_jobs_to_patched_batch(jobs: &mut [PatchJob], config: &PatcherConfig) 
         decal_pin(config).map(DecalPin::command),
         before_spec_lock,
     );
-    super::sound_export::log_again_for_patched(config);
 }
 
 /// Inserts `command`, if any, at `at` in each job of `jobs` without it.

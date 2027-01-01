@@ -310,8 +310,9 @@ is the complete list):
   pipe, `\\.\pipe\dodstudio-hl-<pid>`, and runs each line Studio writes
   to it as a console command on the next frame. Launch Preview uses it when
   the game is already open, sending `viewdemo` the demo and opening the
-  Highlights tab instead of asking to relaunch. Remote clients are refused and only the same Windows
-  user can write to it; `GOLDSRC_HOOKS_REMOTE=0` turns it off. See
+  Highlights tab instead of asking to relaunch. Remote clients are refused and
+  only the game's own Windows user and SYSTEM may open it, to write
+  (`src/pipe_security.rs`, #2161); `GOLDSRC_HOOKS_REMOTE=0` turns it off. See
   `src/remote.rs` and `native/src/sys/game_remote.rs`.
 - **Events to Studio** (on by default): a second pipe,
   `\\.\pipe\dodstudio-hl-<pid>-events`, carries the capture pipeline's
@@ -319,7 +320,8 @@ is the complete list):
   `echo`, so a batch no longer depends on `qconsole.log` (issue #434, step 1).
   The DLL wraps the engine's `echo` command through its command list
   (`src/cmd_list.rs`, no per-build address). Markers queued before Studio
-  connects are sent when it does. `GOLDSRC_HOOKS_EVENTS=0` turns it off, and
+  connects are sent when it does. Only the game's own user and SYSTEM may
+  open the pipe (#2161). `GOLDSRC_HOOKS_EVENTS=0` turns it off, and
   Studio then reads the log as before. See `src/events.rs` and
   `native/src/obs/pipe_tail.rs`.
 - **Setting values to Studio** (on with the command pipe): a third pipe,
@@ -650,18 +652,25 @@ On by default; `GOLDSRC_HOOKS_DEMO_CONSOLE_KEYS=0` turns it off.
 
 `src/demo_damage.rs` notices a `playdemo` (or `timedemo`) that stops on a
 damaged frame, or at the engine's entity limit (256 on the pre-Anniversary
-build), and says so in the console, the hook log and a `DEMO_DAMAGED` /
-`DEMO_ENTITY_LIMIT` event to Studio (#1373): one entry detour on each of
+build), or a POV demo loaded with `dem_forcehltv 1` that stops in the message
+parser (a line, tagged `[DoD Studio]`, that says where it stopped early and
+that the game couldn't read the recording past that point, with no Repair
+toast, #2297; who made the demo is read from the file on the first frame after
+a forced load; since `src/demo_old_updates.rs` plays the #2297 demo through,
+the line is for a connection stall with that fix off or not installed
+(`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`, or a `Core.dll` it doesn't know), or a
+file whose content is bad), and says
+so in the console, the hook log and a `DEMO_DAMAGED` / `DEMO_ENTITY_LIMIT` /
+`DEMO_FORCED_HLTV` event to Studio (#1373): one entry detour on each of
 `Host_EndGame` and `Host_Error`, both builds
 (`tools/verify_demo_damage_offsets.py`). Under `viewdemo`, which reaches
 neither, `src/demo_damage/viewdemo.rs` holds what the demo player loaded
 against a walk of the file's frames once the load ends. A damaged demo also
 gets a line on the DoD Studio window's loading strip, a centre print while
 nothing is being captured (`pfnCenterPrint`, checked per build by
-`tools/verify_center_print_offsets.py`), and a `damaged` request over
-Studio's game pipe, which shows a toast with Repair
-(`src/demo_damage/tell.rs`). It only reads. On by default;
-`GOLDSRC_HOOKS_DEMO_DAMAGE=0` turns it off.
+`tools/verify_center_print_offsets.py`), and a `damaged` request over Studio's
+game pipe, which shows a toast with Repair (`src/demo_damage/tell.rs`). It
+only reads. On by default; `GOLDSRC_HOOKS_DEMO_DAMAGE=0` turns it off.
 
 `src/old_protocol.rs` plays DoD Studio's converted copy of a 2004-era
 protocol-47 demo started with `viewdemo` (the in-game Load Demo window, the
@@ -726,12 +735,14 @@ names one.
 | `src/hud_sprite_guard.rs` | `hw.dll+0x11938` crash (25th Anniversary `+0x19d0d1`), reading `0x184`: a demo loading while the recorder carries an objective item (the TNT), whose icon the HUD still draws after the engine unloaded its sprite (#2480). The game's own bug, on both builds. `ds_debug_status` shows how many it skipped. | `GOLDSRC_HOOKS_HUD_SPRITE_GUARD=0` |
 | `src/hltv_print_fix.rs` | `ucrtbase.dll` crash reading a small address at a `viewdemo` load with `developer` on (25th Anniversary): the engine prints a demo's `TextMsg` text as a format string, so a `%s` in it reads the stack (#1851). Every engine build patched, 7561 included (`tools/verify_hltv_print_offsets.py`). With `developer` on, such text prints as recorded; the pre-Anniversary build used to print stack data in its place (#1927). `crash_report.py` names the crash. | `GOLDSRC_HOOKS_HLTV_PRINT_FIX=0` |
 | `src/demoplayer_dict_cache.rs` | `DemoPlayer.dll+0x48e0` crash on a second `viewdemo` of an HLTV demo in one session (25th Anniversary): the demo player's event dictionary grows and keeps a lookup cache that points into the freed array (part of #1392). Both builds patched (`tools/verify_demoplayer_dict_cache_offsets.py`). `ds_debug_status` shows how often it cleared the cache. | `GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX=0` |
-| `src/demo_directory_reset.rs` | A demo cut off before its end loading nothing (`ReadDemoPacket: message length > MAX_POSSIBLE_MSG`) when `viewdemo` plays it after another demo in the session: `Core.dll` reads the missing directory's entry count into a field that still holds the last demo's, so it starts at an offset that isn't a frame (#1983). Not a crash: the game loads nothing. Every engine build patched, 7561 included: its `Core.dll` matches the pre-Anniversary signature (`tools/verify_demo_directory_reset_offsets.py`). | `GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET=0` |
+| `src/demo_directory_reset.rs` | A demo cut off before its end loading nothing (`ReadDemoPacket: message length > MAX_POSSIBLE_MSG`) when `viewdemo` plays it after another demo in the session: `Core.dll` reads the missing directory's entry count into a field that still holds the last demo's, so it starts at an offset that isn't a frame (#1983). Also one with two section marks (`NextSection` frames) in a row after its loading part ending right there, first or not: without a directory `Core.dll` counts to two of them, and now to 1,024 (#2273); for that the hook loads `Core.dll` just before the first `viewdemo` does. Not a crash: the game loads nothing, or only the loading part. Every engine build patched, 7561 included: its `Core.dll` matches the pre-Anniversary signature (`tools/verify_demo_directory_reset_offsets.py`). | `GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET=0` |
 | `src/demo_old_updates.rs` | `viewdemo` stopping with "Server disconnected" (`svc_bad` under `dem_forcehltv 1`) where the recorder's connection stalled for 64 packets or more (0.64 s at 100 a second): the server built its updates on newer packets than the ones they name, and `Core.dll` believed the names (part of #2297, `analysis::server_frames`). Where the packet a server really used was lost, an update can still be short of entities; its count is lowered to what it holds, so the demo plays on. Both builds patched (`tools/verify_demo_old_updates_offsets.py`); 7561 only when its layout matches. HLTV demos are left alone. | `GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0` |
 | `src/map_file_leak.rs` | `Fatal Error: COM_LoadFile: not enough space for maps/<map>.bsp`, or a silent exit, after about 30 map loads on the pre-Anniversary build: DoD's client leaks a copy of every map's `.bsp` (#1232). `ds_debug_status` shows how many it freed. | `GOLDSRC_HOOKS_MAP_FILE_LEAK_FIX=0` |
 | `src/pmove_guard.rs` | `hw.dll+0x3a77c` crash when the session's first demo sends `InitHUD` before the engine's `pmove` pointer is set (#546). | `GOLDSRC_HOOKS_PMOVE_GUARD=0` |
 | `src/restart_guard.rs` | A change of video mode (Options > Video) crashing the 25th Anniversary game (#2353), or leaving the pre-Anniversary one without DoD Studio and HLAE (#2354): the engine restarts itself inside the same `hl.exe`. Its `_restart` command does nothing, and a line in the console, which is brought up to show it, says where the size is set (Studio's Configuration > Output Format) and to start the game again for anything else. | none |
-| `src/spec_mode_guard.rs` | `client.dll+0x888a9` crash: `spec_mode` with no map loaded, where DoD's client takes the map's base name from an empty one (#1965). The command does nothing then and says why in the console and the hook log. | none |
+| `src/map_model_guard.rs` | `client.dll+0x4a3f0` crash as a demo's map appears: DoD draws the map's own models from the player's copy of the map, and reads the header of one that isn't loaded, as when the demo never names it (#1495). That model is left out. The hook log and `ds_debug_status` name it. | `GOLDSRC_HOOKS_MAP_MODEL_GUARD=0` |
+| `src/map_name_guard.rs` | `client.dll+0x888a9` crash when a demo ends by itself, seen in capture batches: the spectator panel asks for the map's name with no map loaded, and the client's `COM_FileBase` can write past the stack on an empty one (#1965). The panel gets an empty name instead and the batch goes on with the next demo; no code is patched (`tools/verify_map_name_guard.py`). `ds_debug_status` shows how many it answered. | `GOLDSRC_HOOKS_MAP_NAME_GUARD=0` |
+| `src/spec_mode_guard.rs` | The same crash from a typed `spec_mode` with no map loaded (#1965). The command does nothing then and says why in the console and the hook log. | none |
 
 A crash inside the game leaves no dump, WER record or event-log entry, because
 GoldSrc installs its own unhandled-exception filter. `src/crash.rs` logs the

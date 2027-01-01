@@ -32,7 +32,7 @@ export const OVERVIEWS_STRINGS = {
     CUSTOM_COLOUR_LABEL: 'Other colour',
     CLEAR_COLOUR_BUTTON: 'Original colour',
     CLEAR_COLOUR_TIP: 'Pick this, then click an area to put its own colour back',
-    SHOW_TITLE: 'Show',
+    SHOW_HEADING: 'Show',
     SHOW_FLAGS: 'Flags',
     SHOW_FLAG_NAMES: 'Flag names',
     SHOW_CAP_ZONES: 'Capture zones',

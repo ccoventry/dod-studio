@@ -85,8 +85,9 @@ export function endWords({ batch, renders }) {
     };
   }
   const outcome = batch.kind && batch.kind !== 'completed' ? batch.outcome : '';
-  if (batch.noTakeCheck) return { title: S.NOTHING_CAPTURED, detail: batch.line || outcome, note: '' };
-  if (!batch.rows) return { title: S.CHECKING_TAKES, detail: outcome, note: '' };
+  const patched = batch.patchedLine || '';
+  if (batch.noTakeCheck) return { title: S.NOTHING_CAPTURED, detail: batch.line || outcome, note: patched };
+  if (!batch.rows) return { title: S.CHECKING_TAKES, detail: outcome, note: patched };
   const left = batch.rows.filter(isLeftOut);
   const notReached = left.filter(isNotReached).length;
   const again = left.length - notReached;
@@ -100,7 +101,7 @@ export function endWords({ batch, renders }) {
       rendersTotal && S.alsoRendered(renders.finished),
       rendersTotal && renders.failed && S.rendersFailed(renders.failed),
     ].filter(Boolean).join(' '),
-    note: batch.obsLine,
+    note: [patched, batch.obsLine].filter(Boolean).join(' '),
   };
 }
 

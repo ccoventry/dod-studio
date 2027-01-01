@@ -260,11 +260,7 @@ pub(super) fn no_room_message(
     let note = windows_drive_keep_free
         .map(crate::messages::windows_drive::kept_free_note)
         .unwrap_or_default();
-    format!(
-        "Not enough free space on any capture drive for this batch: a clip needs {} free on one drive, and the most any one has is {}.{note}",
-        format_gb(needed),
-        format_gb(best)
-    )
+    crate::messages::capture_folders::no_room_for_a_clip(format_gb(needed), format_gb(best), note)
 }
 
 /// First-Fit-Decreasing: assigns each block (identified by its index into

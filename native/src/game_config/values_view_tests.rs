@@ -51,7 +51,7 @@ fn request(game_path: &str) -> CfgReportRequest {
         ],
         capture_fps: Some(60),
         decal_flush: Some(false),
-        hook_runs_batch: Some(true),
+        hook_runs_batch: true,
     }
 }
 

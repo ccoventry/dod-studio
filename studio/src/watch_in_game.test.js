@@ -17,8 +17,7 @@ const ipc = vi.hoisted(() => ({
 vi.mock('./ipc_bridge.js', () => ipc);
 vi.mock('./capture_pane.js', () => ({
   batchSettingsPayload: vi.fn(() => ({ hlae_path: 'C:/HLAE/HLAE.exe', game_path: 'C:/Game/hl.exe', custom_commands: [] })),
-  isCaptureRunning: () => false,
-  isCaptureStarting: () => false,
+  isCaptureBusy: () => false,
   getCommandsState: () => ({ init_commands: [], custom_commands: [] }),
 }));
 vi.mock('./batch_catch_up.js', () => ({ isBatchStillRunningInGame: () => false }));
@@ -31,6 +30,7 @@ vi.mock('./toast.js', () => toast);
 
 const { createWatchInGame } = await import('./watch_in_game.js');
 const { TRY_EVENT, setTryBusy } = await import('./watch_in_game_logic.js');
+const { STRINGS } = await import('./strings.js');
 
 const TEXT = "DoD Studio's hook DLL, dodstudio_goldsrc_hooks.dll, isn't in C:/Studio/goldsrc-hooks, ...";
 const STREAK = { source_demo: 'G:/My Drive/demos/a.dem', kills: [{ tick: 1 }] };
@@ -61,10 +61,20 @@ beforeEach(() => {
 afterEach(() => { delete globalThis.document; });
 
 /** Clicks `action`'s Try button on STREAK and lets its awaits settle. */
-async function click(action) {
-  onTry({ detail: { action, demo: { name: 'a.dem' }, streak: STREAK } });
+async function click(action, demo = { name: 'a.dem' }) {
+  onTry({ detail: { action, demo, streak: STREAK } });
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
 }
+
+describe('a demo damaged before its map starts', () => {
+  it.each(['watch', 'test'])('%s says why and starts nothing', async (action) => {
+    const offerLocalCopies = vi.fn(() => Promise.resolve(true));
+    createWatchInGame({ getState: () => ({}), offerLocalCopies });
+    await click(action, { name: 'bad.dem', damage: {}, signon_maps: [] });
+    expect(toast.showToast.mock.calls).toEqual([[STRINGS.NO_MAP_DEMOS.notPlayed('bad.dem'), 'warning']]);
+    [offerLocalCopies, steam.ensureSteamReady, ipc.watchInGame, ipc.startCaptureBatch].forEach((fn) => expect(fn).not.toHaveBeenCalled());
+  });
+});
 
 describe('the Try buttons without the hook DLL (#2409)', () => {
   it('Test Capture is refused before the Google Drive question, Steam and its batch', async () => {

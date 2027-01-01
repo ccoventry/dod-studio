@@ -166,6 +166,7 @@ export const SHELL_STRINGS = {
     settingsSaveFailed: (err) => `Failed to save settings: ${err}`,
     auditFailed: (err) => `Audit failed: ${err}`,
     combineFailed: (err) => `Combining the clips failed: ${err}`,
+    demoRenameListFailed: (err) => `Listing demos failed: ${err}`,
     demoRenameFailed: (err) => `Renaming demos failed: ${err}`,
     matchGroupsFailed: (err) => `Grouping the demos by match failed: ${err}`,
     deletionFailed: (err) => `Deletion failed: ${err}`,
@@ -205,6 +206,7 @@ export const SHELL_STRINGS = {
   },
   // ── About modal (issue #122) ─────────────────────────────────────────────
   ABOUT_MODAL: {
+    DIALOG_LABEL: 'About DoD Studio',
     BLURB: 'A capture, patching, and analytics pipeline for Day of Defeat 1.3 demos — batch-records highlight clips through HLAE and parses matches for scoreboards, kills, chat, and rounds.',
     CREDIT: 'Built by ccoventry',
     GITHUB_LINK: 'github.com/ccoventry/dod-studio',

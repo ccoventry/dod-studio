@@ -23,6 +23,28 @@ impl Drop for QueueTestGuard {
     }
 }
 
+thread_local! {
+    /// The seeks code asked for on this test's thread ([`seek_with`]): where
+    /// to, and whether what lies between is skipped.
+    static ASKED: std::cell::RefCell<Vec<(f64, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Called by [`seek_with`] in test builds, where no demo player answers.
+pub(super) fn record_seek(seconds: f64, skip_between: bool) {
+    ASKED.with(|asked| asked.borrow_mut().push((seconds, skip_between)));
+}
+
+/// The seeks `code` asks for with `ds_demo_seek_skip_between` on.
+pub(crate) fn seeks_with_skip_between_on(code: impl FnOnce()) -> Vec<(f64, bool)> {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _held = lock_or_recover(&ONE_AT_A_TIME);
+    ASKED.with(|asked| asked.borrow_mut().clear());
+    SKIP_BETWEEN.fallback.store(true, Ordering::Relaxed);
+    code();
+    SKIP_BETWEEN.fallback.store(false, Ordering::Relaxed);
+    ASKED.with(|asked| std::mem::take(&mut *asked.borrow_mut()))
+}
+
 /// Queues a seek to `seconds` the way `start` does under `viewdemo`, for a
 /// test in another module.
 pub(crate) fn queue_seek_for_test(seconds: f64) {
@@ -284,10 +306,13 @@ fn a_rewind_counts_as_sent_once_the_clock_it_sent_at_falls() {
 #[test]
 fn loading_another_demo_drops_a_seek_still_on_its_way() {
     let _one_at_a_time = lock_or_recover(&PENDING_TEST_LOCK);
+    let _bodies_too = lock_or_recover(&bodies::tests::STATE_TEST_LOCK);
     let mut seek = Pending::new(939.0, Some("spec_mode 4".into()), 300.0);
     seek.steps = 60;
     *PENDING.lock().unwrap() = Some(seek);
+    bodies::tests::hold_notes();
     assert_eq!(cancel_pending(), Some(939.0));
+    assert!(!bodies::tests::holds_notes(), "nor its dead bodies' ages");
     assert!(!seeking());
     assert_eq!(cancel_pending(), None);
 }
@@ -386,6 +411,17 @@ fn a_seek_waiting_for_its_demo_is_dropped_when_cancelled() {
     queue_seek_for_test(605.0);
     cancel_queued("a review took over the demo's load");
     assert!(!is_a_seek_queued());
+}
+
+/// A review's seek keeps the user's choice; only a batch's own doesn't
+/// (`batch_tests.rs`).
+#[test]
+fn a_reviews_seek_skips_when_the_user_asked_for_it() {
+    let _held = hold_queue_for_test();
+    let asked = seeks_with_skip_between_on(|| {
+        let _ = seek_to_seconds_then(30.0, Some("spec_mode 4".into()));
+    });
+    assert_eq!(asked, [(30.0, true)]);
 }
 
 #[test]

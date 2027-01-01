@@ -599,6 +599,14 @@ html.picking-path * {
   overflow: hidden;
 }
 
+/* Under the panes' minimums (380 + 520 px) and the handle between them, the area scrolls
+   sideways: the window goes down to 800 px. The new look has its own width (new_ui.css). */
+@media (max-width: 910px) {
+  #main-content-split {
+    overflow-x: auto;
+  }
+}
+
 .content-pane {
   flex: 1;
   overflow-y: auto;
@@ -815,7 +823,8 @@ button.primary-btn:hover:not(:disabled) {
    text and border, as Clear All and Move to Recycle Bin are. The themed
    confirm's OK takes it only for those (#880); every other confirm is
    primary-btn. */
-button.danger-btn {
+button.danger-btn,
+button.danger-btn:hover:not(:disabled) {
   color: var(--danger-hot);
   border-color: var(--danger-hot);
 }
@@ -973,7 +982,7 @@ button.danger-btn {
 }
 
 #master-demo-table .count-slash {
-  color: var(--text-dim);
+  color: var(--text-muted);
 }
 
 /* The totals row under the header (queue_totals.js): each total under its
@@ -1271,18 +1280,6 @@ button.danger-btn {
 .timing-diagram {
   margin-top: 6px;
   max-width: 420px;
-}
-
-/* Sits directly above the table it explains, styled distinctly from the
-   plain .setting-hint paragraphs above the fields — the goal is to read as
-   "note about this table" rather than another field's own hint. */
-.timing-diagram-caption {
-  margin: 0 0 6px;
-  padding-bottom: 6px;
-  font-size: 11px;
-  font-style: italic;
-  color: var(--text-muted);
-  border-bottom: 1px solid var(--border-color);
 }
 
 .timing-diagram-table {
@@ -1889,6 +1886,16 @@ button.danger-btn {
   gap: 8px;
 }
 
+/* One that stays until it is answered or closed (toast.js's `sticky`) stands over the
+   bottom bar, as high as that is just then, so Start Capture Batch isn't under it. */
+#pinned-action-bar {
+  anchor-name: --bottom-bar;
+}
+
+#toast-container:has(.toast-close) {
+  bottom: max(50px, anchor(--bottom-bar top, 0px) + 8px);
+}
+
 /* Toasts are drawn over every dialog's scrim. While Render Batch Interrupted
    waits for its answer, their buttons can't be pressed, so none starts work
    behind it (render_recovery_prompt.js). */
@@ -2338,6 +2345,7 @@ html:not(.new-ui) .batch-results:has(> .batch-results-unwatched) {
 .batch-results-row-missing td:first-child,
 .batch-results-row-skipped td:first-child,
 .batch-results-row-no_video td:first-child,
+.batch-results-row-wrong_size td:first-child,
 .batch-results-row-failed td:first-child {
   color: var(--danger-light);
 }
@@ -2346,6 +2354,7 @@ html:not(.new-ui) .batch-results:has(> .batch-results-unwatched) {
 .batch-results-row-cut_short td:first-child,
 .batch-results-row-late td:first-child,
 .batch-results-row-obs_salvaged td:first-child,
+.batch-results-row-obs_state_unreadable td:first-child,
 .batch-results-row-short td:first-child,
 .batch-results-row-short_plan td:first-child,
 .batch-results-row-frozen td:first-child {
@@ -2437,6 +2446,9 @@ html:not(.new-ui) .batch-results:has(> .batch-results-unwatched) {
 
 .analyzer-explorer-sidebar {
   width: 260px;
+  /* A width saved in a wider window leaves the Analyzer 460 px and the drag handle,
+     about what a drag does (analyzer_browser.js). */
+  max-width: max(260px, calc(100% - 470px));
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -3798,6 +3810,12 @@ input[type="checkbox"].hd-box-pattern {
   cursor: help;
 }
 
+.highlight-changed-since {
+  color: var(--text-subtle);
+  font-size: 0.85em;
+  cursor: help;
+}
+
 .highlight-merged-badge {
   padding: 1px 4px;
   border: 1px solid var(--warn-deep);
@@ -4129,7 +4147,8 @@ input[type="checkbox"].hd-box-pattern {
   color: var(--ok-lighter);
 }
 
-#rename-table td.rename-note {
+#rename-table td.rename-note,
+#rename-table td .rename-note {
   color: var(--text-muted);
   font-style: italic;
 }

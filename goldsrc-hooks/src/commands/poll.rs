@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
 use super::*;
 use crate::engine::{self};
+use crate::plural::{counted, plural};
 use crate::{
     anim_fix, crosshair, demo_list_folders, demo_other_drives, ex_interp, hand_signals, hudelement,
     overview_map, scoreboard, spectator_crosshair, spectator_eye, spectator_target, texture_hires,
@@ -224,7 +225,8 @@ fn poll_overviewmap() {
             OVERVIEWMAP_COMPLAINED.store(false, Ordering::Relaxed);
             unsafe {
                 crate::debug::report(&format!(
-                    "commands: {OVERVIEWMAP_NAME} re-applied {written} field(s) -- VidInit had recomputed them"
+                    "commands: {OVERVIEWMAP_NAME} re-applied {} -- VidInit had recomputed them",
+                    counted(written, "field", "fields")
                 ))
             };
         }
@@ -252,7 +254,8 @@ fn poll_hudelements() {
             HUDELEMENT_COMPLAINED.store(false, Ordering::Relaxed);
             unsafe {
                 crate::debug::report(&format!(
-                    "commands: hudelement wrote {written} vftable slot(s) -- {}",
+                    "commands: hudelement wrote {written} vftable {} -- {}",
+                    plural(written, "slot", "slots"),
                     hudelement::status()
                 ))
             };
@@ -432,6 +435,8 @@ pub fn poll() {
     // ds_view_fix_dark_sprites: two code bytes, written only when it changes.
     crate::sprite_blend::poll();
     crate::tempent_fix::poll();
+    // A few atomic loads unless a map model was left out of the last frame.
+    crate::map_model_guard::poll();
     crate::hull_trace_guard::poll();
     // One atomic load unless a demo just stopped on a damaged frame.
     crate::demo_damage::poll();
@@ -465,8 +470,9 @@ pub fn poll() {
     // Patches Core.dll's packet loop once viewdemo loads it, and logs each
     // load's time (#798).
     crate::fast_load::poll();
-    // Patches Core.dll's directory count read, so a cut-off demo loads after
-    // another demo (#1983).
+    // Patches how Core.dll reads a demo without a directory, so a cut-off demo
+    // loads after another demo (#1983) and past a second section mark (#2273);
+    // normally already done before the first viewdemo.
     crate::demo_directory_reset::poll();
     // Patches Core.dll's packet reader, so viewdemo plays through a stall in
     // the recorder's connection (#2297).

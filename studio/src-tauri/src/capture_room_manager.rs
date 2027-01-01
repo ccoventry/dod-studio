@@ -22,13 +22,14 @@
 //!   has a folder link of its own: it records to the capture drive with the
 //!   most room instead, before it starts (#1489, `capture_room_route.rs`).
 //!
-//! Only a batch the hook DLL runs (Seek Between Clips) can hold: a patched
+//! Only a batch the hook DLL runs (one that seeks) can hold: a patched
 //! batch still renders as it goes, but can't wait.
 
 use crate::render_manager::RenderManager;
 use crate::render_manager::TakeRender;
 use crate::settings_manager::SettingsManager;
 use crate::take_cleanup_manager::Shortfall;
+use crate::wrong_size_takes::settled_wrong_size;
 use lines::{
     drive_label, holding_lines, moved_lines, partial_on, room_look, stuck_reason, unplanned_reason,
 };
@@ -419,6 +420,16 @@ fn pending_take(take: &TakeFacts) -> PendingTake {
     }
 }
 
+/// What a take's videos hold, for the clip bytes a take's bytes come to
+/// (`OutputRatio`). `None` until all its renders have finished, and for one
+/// whose video stops before the take does: it is too small for the whole take,
+/// and later clips would be given too little room.
+fn whole_video_bytes(renders: &[TakeRender]) -> Option<u64> {
+    let is_whole = |r: &TakeRender| r.status == "Finished" && !r.video_stops_short;
+    (!renders.is_empty() && renders.iter().all(is_whole))
+        .then(|| renders.iter().filter_map(|r| r.output_size_bytes).sum())
+}
+
 /// What a running batch's Render While Capturing needs; one per batch.
 pub(crate) struct CaptureRoom {
     app: AppHandle,
@@ -749,6 +760,9 @@ impl CaptureRoom {
                 salvaged,
                 &block.folder,
                 short,
+                settled.and_then(|_| {
+                    settled_wrong_size(&room.manifest, &room.session_id, &block.folder)
+                }),
             );
             room.lock()
                 .take_settled(index, block.planned_bytes, settled, held.is_some());
@@ -859,12 +873,7 @@ impl CaptureRoom {
             .filter_map(|(index, raw)| {
                 let block = blocks.get(index)?;
                 let renders = render.renders_under(&block.folder.to_string_lossy());
-                (!renders.is_empty() && renders.iter().all(|r| r.status == "Finished")).then(|| {
-                    (
-                        raw,
-                        renders.iter().filter_map(|r| r.output_size_bytes).sum(),
-                    )
-                })
+                Some((raw, whole_video_bytes(&renders)?))
             })
             .collect();
         let mut state = self.lock();
@@ -1223,7 +1232,7 @@ fn block_headroom(folder: &Path) -> u64 {
 fn windows_drive_note(folder: &Path) -> String {
     let headroom = native::sys::disk::MIN_DRIVE_HEADROOM_BYTES;
     if block_headroom(folder) > headroom {
-        native::messages::windows_drive::kept_free_note(
+        native::messages::windows_drive::kept_free_in_reason(
             native::sys::windows_drive::keep_free_bytes(),
         )
     } else {

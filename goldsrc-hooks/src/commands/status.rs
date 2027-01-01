@@ -269,6 +269,12 @@ fn status_text() -> String {
         lines.push(models);
     }
     lines.push(crate::forcehltv_camera::status_line());
+    if let Some(model) = crate::map_model_guard::status_line() {
+        lines.push(model);
+    }
+    if let Some(name) = crate::map_name_guard::status_line() {
+        lines.push(name);
+    }
     if let Some(pmove) = crate::pmove_guard::status_line() {
         lines.push(pmove);
     }

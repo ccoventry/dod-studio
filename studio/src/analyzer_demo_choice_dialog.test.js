@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { isThemedConfirmOpen } from './themed_confirm.js';
 import { askAnalyzerDemo } from './analyzer_demo_choice_dialog.js';
+import { closeOnEscapeWhileOpen } from './dialog_focus.js';
 
 // A page just big enough for the dialog: elements that hold children and
 // listeners, a body, and a window that takes key listeners.
@@ -45,6 +46,13 @@ afterEach(() => vi.unstubAllGlobals());
 const list = (modal) => modal.children[0].children.find((c) => c.className === 'analyzer-choice-list');
 const buttonsOf = (modal) => modal.children[0].children.find((c) => c.className === 'analyzer-choice-buttons');
 
+/** Esc, to each listener on the window in turn until one stops it there, as the browser does. */
+function pressEsc() {
+  let stopped = false;
+  const e = { key: 'Escape', stopPropagation() {}, stopImmediatePropagation() { stopped = true; } };
+  for (const hear of [...keys]) if (!stopped) hear(e);
+}
+
 describe('askAnalyzerDemo', () => {
   it('lists the demos, focuses the first and picks the clicked one', async () => {
     const q = askAnalyzerDemo(['D:\\d\\a.dem', 'D:\\d\\b.dem']);
@@ -73,13 +81,16 @@ describe('askAnalyzerDemo', () => {
     expect(await b.answer).toEqual({ kind: 'cancel' });
   });
 
-  it('Esc cancels even with another dialog open beneath, and stops the key there', async () => {
+  it('Esc cancels, and leaves a window that opened beneath it open', async () => {
     const q = askAnalyzerDemo(['a.dem', 'b.dem']);
-    const stop = vi.fn();
-    document.querySelectorAll = () => [fakeElement('div')];
-    keys[0]({ key: 'Escape', stopPropagation: stop });
+    const beneath = Object.assign(fakeElement('div'), { isConnected: true, getClientRects: () => [{}] });
+    const closeBeneath = vi.fn();
+    closeOnEscapeWhileOpen(beneath, closeBeneath);
+    pressEsc();
     expect(await q.answer).toEqual({ kind: 'cancel' });
-    expect(stop).toHaveBeenCalled();
+    expect(closeBeneath).not.toHaveBeenCalled();
+    pressEsc();
+    expect(closeBeneath).toHaveBeenCalledTimes(1);
   });
 
   it('Tab wraps inside the dialog and closing puts focus back', async () => {

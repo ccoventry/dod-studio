@@ -29,7 +29,7 @@ import { fileNameOf, samePath } from './path_display.js';
 import { swapInScanned, takeGroupPlace } from './queue_swap.js';
 import { MARKS, createMarksQuestion } from './queue_marks_question.js';
 import { repairedCopyStatus } from './repaired_copy.js';
-import { DEMO_JOB, beginDemoJob, isDemoJobRunning, isRepairJobRunning, refuseDemoJobDuringRescan } from './queue_demo_jobs.js';
+import { DEMO_JOB, beginDemoJob, isDemoJobRunning, isRepairJobRunning, isRepairedOutside, refuseDemoJobDuringRescan } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
 const R = STRINGS.REPAIR;
@@ -105,7 +105,9 @@ export function createQueueRepair({
   // so the toast is all it hears. While another repair of it runs it starts
   // nothing either and resolves ALREADY_REPAIRING: the backend refuses only
   // while the file is being written, and that repair's scan can wait behind
-  // others long after, the row still in the queue (#1735).
+  // others long after, the row still in the queue (#1735). The same for a
+  // Repair & Split from the Demo Analyzer or the Damaged Demos tab: during its
+  // split a second repair would save a second copy.
   async function asRepairJob(demo, kind, job) {
     if (isDemoJobRunning(demo, DEMO_JOB.SPLIT)) {
       const name = fileNameOf(demo.path);
@@ -113,7 +115,7 @@ export function createQueueRepair({
       showToast(R.queueRepairBusySplitToast(name), 'info', 8000);
       return false;
     }
-    if (isRepairJobRunning(demo)) {
+    if (isRepairJobRunning(demo) || isRepairedOutside(demo)) {
       showToast(R.alreadyRunningFor(fileNameOf(demo.path)), 'info', 8000);
       return ALREADY_REPAIRING;
     }
@@ -300,7 +302,7 @@ export function createQueueRepair({
   // The kept line `kept(name)`, which names the row's button, or, when the
   // scan left out a file (`missing`, queue_swap.js's onMissing arguments), the
   // line saying why: deleted since, when the row offers Repair again and not
-  // `button`, or a queued identical copy that can't stand for it. Or the line for
+  // `button`, not added by the scan, or a queued identical copy that can't stand for it. Or the line for
   // a `question` (queue_marks_question.js) answered with Cancel.
   function keptLine({ kept, button }, missing, question) {
     if (!missing && question.answer === MARKS.CANCEL) return STRINGS.COVERED_DEMOS.marksCancelled;

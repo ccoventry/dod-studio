@@ -14,7 +14,7 @@ pub fn config_line(file: impl Display, line: usize) -> String {
 }
 
 /// Where a value came from, for a config an `exec` in Initial Commands runs
-/// in a Seek Between Clips batch. The `exec` in brackets, so the sentence it
+/// in a seeking batch. The `exec` in brackets, so the sentence it
 /// sits in still reads.
 pub fn exec_line(file: impl Display, line: usize, exec: impl Display) -> String {
     format!("`{file}` line {line} (run by `{exec}` in Initial Commands)")

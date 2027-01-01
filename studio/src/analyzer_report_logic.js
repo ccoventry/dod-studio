@@ -27,13 +27,44 @@ export function teamLabel(team, alliesAreBritish) {
 
 export function durSecs(d) { return d ? (d.secs || 0) + (d.nanos || 0) / 1e9 : 0; }
 
-export function formatDuration(totalSecs) {
-  return durationText(totalSecs);
-}
-
 /** Playback shorter than this is a damaged copy's frames (all ~0 s), not a
  *  length: no real demo plays under a second. */
 const MIN_PLAYBACK_SECS = 1;
+
+/** Where on the server's clock (`viewdemo_offset`) the recording began, in
+ *  seconds: 0 when the frames carry no time to tell it by.
+ *
+ *  Each time in the report has both clocks, and the server's less the
+ *  recording's own (`real_offset`) is that moment. In a POV demo a pause stops
+ *  the server's clock while the recording runs on, and a round replayed from
+ *  before the recording has the clock of that earlier moment: both only come
+ *  out lower, so the highest is right. A time recorded in the first second
+ *  tells nothing: the frame that closes an older Studio's repair is at 0 s
+ *  with the server's clock of the end. `recording_began` in analysis/src/round.rs is the
+ *  same rule, for the CLI. */
+export function recordingBegan(state) {
+  const times = [
+    state.current_time,
+    ...(state.chat_messages || []).map((m) => m.time),
+    ...(state.team_scores?.timeline || []).map(([time]) => time),
+    ...(state.rounds || []).flatMap((r) => (r.Completed ? [r.Completed.start_time, r.Completed.end_time] : [r.Active?.start_time])),
+  ].filter((t) => t && durSecs(t.real_offset) >= MIN_PLAYBACK_SECS);
+  return times.reduce((began, t) => Math.max(began, durSecs(t.viewdemo_offset) - durSecs(t.real_offset)), 0);
+}
+
+/** Where a stretch between two of the analysis's times (`GameTime`) starts on
+ *  the server's clock, and how long it is, in seconds. What came before
+ *  `began` (recordingBegan) isn't in the recording and doesn't count: the
+ *  first round's own start is 0, or the moment the recorder joined. */
+export function clockSpan(start, end, began) {
+  const endSecs = durSecs(end.viewdemo_offset);
+  const startSecs = Math.min(endSecs, Math.max(began, durSecs(start.viewdemo_offset)));
+  return { startSecs, lengthSecs: endSecs - startSecs };
+}
+
+export function formatDuration(totalSecs) {
+  return durationText(totalSecs);
+}
 
 /** How long the demo plays in the game's demo player, in seconds, or null
  *  when its frames carry no time (a damaged copy whose frame times are all

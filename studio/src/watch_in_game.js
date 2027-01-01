@@ -19,7 +19,7 @@ import { listen } from '@tauri-apps/api/event';
 import {
   watchInGame, startCaptureBatch, checkEngineProcesses, runningGameForBatch, revealInExplorer, logFrontendEvent,
 } from './ipc_bridge.js';
-import { batchSettingsPayload, isCaptureRunning, isCaptureStarting, getCommandsState } from './capture_pane.js';
+import { batchSettingsPayload, isCaptureBusy, getCommandsState } from './capture_pane.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
 import { ensureSteamReady } from './steam_guard.js';
 import { hookDllRefusal, watchHookDllRefusal } from './hook_dll_check.js';
@@ -27,6 +27,7 @@ import { setTestCaptureBatch } from './obs_test_flag.js';
 import { confirmMissingWads } from './missing_wads.js';
 import { confirmOpenGameMapBuilds } from './map_build_confirm.js';
 import { showToast } from './toast.js';
+import { isDamagedWithNoMap } from './no_map_demos.js';
 import { placesNow } from './place_names.js';
 import { STRINGS } from './strings.js';
 import {
@@ -91,19 +92,19 @@ export function createWatchInGame({ getState, offerLocalCopies = async () => tru
 
   // Why neither can start now, or null.
   const refusal = () => {
-    if (isCaptureRunning() || isCaptureStarting()) return STRINGS.WATCH_IN_GAME.CAPTURE_RUNNING;
+    if (isCaptureBusy()) return STRINGS.WATCH_IN_GAME.CAPTURE_RUNNING;
     if (isBatchStillRunningInGame()) return STRINGS.WATCH_IN_GAME.STILL_RUNNING_IN_GAME;
     return null;
   };
 
-  // Whether `streak` can be tried now; says why not. The buttons are busy from
+  // Whether `streak` of `demo` can be tried now; says why not. The buttons are busy from
   // here on, and free again when it can't. The question about a demo on Google
   // Drive can stay open for long, so what else runs is looked at again after
   // it. `streak.source_demo` is the copy's path once there is one.
   // `firstCheck`, when given, resolves the line that refuses the try (a
   // missing hook DLL, #2409's review), or null; it runs before the Drive
   // question and copy, which a refused try never needed.
-  const canTry = async (streak, firstCheck = null) => {
+  const canTry = async (demo, streak, firstCheck = null) => {
     const refused = () => {
       const why = refusal();
       if (why) showToast(why, 'warning');
@@ -112,6 +113,8 @@ export function createWatchInGame({ getState, offerLocalCopies = async () => tru
     if (isTryBusy()) { showToast(STRINGS.WATCH_IN_GAME.BUSY, 'warning'); return false; }
     if (refused()) return false;
     if (!(streak.kills || []).length) { showToast(STRINGS.WATCH_IN_GAME.TEST_NO_HIGHLIGHT_KILLS, 'warning'); return false; }
+    // The game would try to load it for minutes before giving up (#2025).
+    if (isDamagedWithNoMap(demo)) { showToast(STRINGS.NO_MAP_DEMOS.notPlayed(demo.name || demo.path), 'warning'); return false; }
     setBusy(true);
     showLine(STRINGS.WATCH_IN_GAME.CHECKING_DEMO);
     let goOn = false;
@@ -164,7 +167,7 @@ export function createWatchInGame({ getState, offerLocalCopies = async () => tru
   };
 
   const watch = async (demo, streak) => {
-    if (!(await canTry(streak, watchNoHookDll))) return;
+    if (!(await canTry(demo, streak, watchNoHookDll))) return;
     const settings = batchSettingsPayload(getState ? getState() : {});
     if (!settings) return letGo();
     showLine(STRINGS.WATCH_IN_GAME.STEP_PLANNING, 0, 1);
@@ -256,7 +259,7 @@ export function createWatchInGame({ getState, offerLocalCopies = async () => tru
   };
 
   const testCapture = async (demo, streak) => {
-    if (!(await canTry(streak, testNoHookDll))) return;
+    if (!(await canTry(demo, streak, testNoHookDll))) return;
     const settings = batchSettingsPayload(getState ? getState() : {});
     if (!settings) return letGo();
     const payload = testCapturePayload(settings, streak);
@@ -278,7 +281,7 @@ export function createWatchInGame({ getState, offerLocalCopies = async () => tru
           goldsrc_hooks_dll_path: payload.goldsrc_hooks_dll_path,
           resolution_width: payload.resolution_width,
           resolution_height: payload.resolution_height,
-        }, payload.capture_mode, payload.hook_runs_batch);
+        }, payload.capture_mode);
         if (!reusePid) {
           const text = payload.capture_mode === 'obs' ? STRINGS.WATCH_IN_GAME.TEST_OBS_GAME_OPEN : STRINGS.WATCH_IN_GAME.TEST_GAME_OPEN;
           endLine(text);

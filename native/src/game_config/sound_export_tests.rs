@@ -218,9 +218,10 @@ fn a_batch_reads_its_start_up_configs_once_while_it_holds_them() {
     );
     assert_eq!(stated_sound_export(&config), None, "the batch's own read");
     drop(hold);
+    let _next = super::super::hold_followed_execs(&config);
     assert!(
         stated_sound_export(&config).unwrap().is_off(),
-        "fresh outside"
+        "the next batch's read"
     );
 }
 

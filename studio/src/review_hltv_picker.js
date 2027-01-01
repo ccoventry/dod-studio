@@ -11,6 +11,7 @@ import {
   hltvDemoPlayers, hltvTeams, emptyHltvPick, normalizeHltvPick, savedHltvPick,
   addPickedPlayers, removePickedPlayer,
 } from './review_hltv_pick.js';
+import { ignoreHeldPress } from './dialog_focus.js';
 import { STRINGS } from './strings.js';
 
 /**
@@ -89,15 +90,25 @@ export function createHltvPicker({ getDemos, getProjectTeams, onChange = () => {
       remove.type = 'button';
       remove.className = 'review-hltv-chip-x';
       remove.textContent = '×';
-      remove.title = STRINGS.REVIEW.PICK_REMOVE;
-      remove.setAttribute('aria-label', STRINGS.REVIEW.PICK_REMOVE);
-      remove.addEventListener('click', () => {
+      remove.title = STRINGS.REVIEW.pickRemove(p.label);
+      remove.setAttribute('aria-label', remove.title);
+      remove.addEventListener('click', (e) => {
+        const at = pick.players.indexOf(p);
         pick.players = removePickedPlayer(pick.players, p.id);
         changed();
+        if (e.detail === 0) focusChipAt(at); // pressed by key
       });
       chip.append(name, remove);
       chips.appendChild(chip);
     }
+  }
+
+  /** After a × was pressed by key and went with its chip: the × now in its place takes
+   *  the focus, else the last one, else the first list that can. */
+  function focusChipAt(at) {
+    const left = [...chips.querySelectorAll('.review-hltv-chip-x')];
+    ignoreHeldPress();
+    (left[at] ?? left.at(-1) ?? [addPlayer, addTeam, select].find((list) => list && !list.disabled))?.focus();
   }
 
   function render() {

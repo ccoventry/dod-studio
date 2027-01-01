@@ -17,10 +17,9 @@
 // highlights, or none, and putting the whole file back has to bring the work
 // back too (#1972). Every later rescan looks for those again.
 
-import { hasWork, matchByKills, workLossLines } from './split_carry.js';
+import { followedWithoutWork, hasWork, matchByKills, workLossLines } from './split_carry.js';
 import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside, withinRecording } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
-import { wasSent } from './batch_highlights.js';
 import { fileNameOf } from './path_display.js';
 import { STRINGS } from './strings.js';
 
@@ -47,6 +46,7 @@ function findIn(all, fresh, worked, taken) {
         from, to, piece: fresh, exact: true, narrowed: false,
         start_index: from.start_index ?? 0,
         end_index: from.end_index ?? last,
+        captured: from.capturedRange,
       });
     } else {
       rest.push(from);
@@ -71,7 +71,7 @@ export function matchRescanHighlights(previous, fresh) {
   const taken = new Set();
   const result = { ...findIn(all, fresh, own, taken), holder: fresh };
   const aside = withinRecording(findIn(all, fresh, highlightsSetAside(previous), null), fresh?.file_key);
-  const { carried: pick } = findIn(all, fresh, (previous?.streaks || []).filter((s) => wasSent(s) && !hasWork(s)), null);
+  const pick = findIn(all, fresh, followedWithoutWork(previous?.streaks), null).carried;
   return Object.assign(addSetAside(result, aside, taken), { pick });
 }
 

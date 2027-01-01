@@ -21,6 +21,13 @@ export function isDamagedWithNoMap(demo) {
   return isDamagedDemo(demo) && Array.isArray(demo.signon_maps) && demo.signon_maps.length === 0;
 }
 
+/** Review's leave-out: the paths of those of `demos` the game can't load, named in a warning toast. */
+export function leaveOutOfReviewNoMap(demos, { toast = showToast } = {}) {
+  const noMap = demos.filter(isDamagedWithNoMap);
+  if (noMap.length > 0) toast(STRINGS.NO_MAP_DEMOS.leftOut(noMap.map((d) => d.name || d.path), 'review'), 'warning', 12000);
+  return new Set(noMap.map((d) => d.path));
+}
+
 /**
  * Start Capture Batch's leave-out: `picked` (scanned demos with picked
  * highlights) less the ones the game can't load. When it leaves any out and

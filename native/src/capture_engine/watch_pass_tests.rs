@@ -9,6 +9,7 @@ use crate::capture_engine::StopReason;
 use crate::capture_engine::processes::GameProcess;
 use crate::capture_engine::stall::FIRST_MARKER_DEADLINE;
 use crate::obs::log_tail::parse_marker;
+use crate::patch::runtime_batch::ClipLengths;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -91,6 +92,7 @@ struct Rig {
     log_path: std::path::PathBuf,
     done_marker: std::path::PathBuf,
     exit_trigger: std::path::PathBuf,
+    no_lengths: ClipLengths,
     _dir: crate::test_support::Scratch,
 }
 
@@ -111,6 +113,7 @@ impl Rig {
             log_path: dir.join("qconsole.log"),
             done_marker: dir.join("DOD_BATCH_DONE"),
             exit_trigger: dir.join("exit_trigger"),
+            no_lengths: ClipLengths::new(),
             _dir: dir,
         }
     }
@@ -127,8 +130,9 @@ impl Rig {
                 batch_start: &self.start,
                 obs_mode,
                 hook_runs_batch: false,
-                clip_lengths: None,
+                clip_waits: ClipWaits::Planned(&self.no_lengths),
                 reuse_game: None,
+                keep_game_behind: true,
                 marker_rx: &self.marker_rx,
                 log_path: &self.log_path,
                 log_len_before_launch: 0,
@@ -736,7 +740,7 @@ fn a_freeze_in_obs_mode_leaves_the_stall_clock_alone() {
         .send(echoed("[dod-studio] DEMO_START 1 1 1"))
         .unwrap();
     assert!(watch.pass().is_continue());
-    let before = watch.clock;
+    let before = watch.clock.clone();
     assert!(before.last_marker_at.is_some());
 
     std::thread::sleep(Duration::from_millis(5));
@@ -898,6 +902,7 @@ fn news_before_the_first_marker_leaves_the_never_started_check_on() {
         "[dod-studio] KILLFEED_LAYOUT\teven",
         "[dod-studio] DEMO_DAMAGED\t\tmessage_too_big",
         "[dod-studio] DEMO_ENTITY_LIMIT\t12.00\tentity_limit\tC:\\x y\\a.dem",
+        "[dod-studio] DEMO_FORCED_HLTV\t336.53\tillegible_message\tC:\\x y\\a.dem",
         "[dod-studio] REVIEW_END\tstopped",
         "[dod-studio] REVIEW\tC:/d/a.dem\t4\tyes\t1\t2",
     ] {
@@ -986,7 +991,7 @@ fn a_long_obs_clip_is_not_called_a_stall_while_it_records() {
     };
     let send = |line: &str| rig.markers.send(piped(line)).unwrap();
     let mut watch = rig.watch(true, &procs);
-    watch.io.clip_lengths = Some(&lengths);
+    watch.io.clip_waits = ClipWaits::Planned(&lengths);
     send("[dod-studio] START_RECORD - Tick 900");
     assert!(watch.pass().is_continue());
     for secs in [715, 301, 419] {
@@ -1009,7 +1014,7 @@ fn a_long_obs_clip_is_not_called_a_stall_while_it_records() {
     // sends no STOP_RECORD.
     procs.set(&[THEIRS, OURS]);
     let mut watch = rig.watch(true, &procs);
-    watch.io.clip_lengths = Some(&lengths);
+    watch.io.clip_waits = ClipWaits::Planned(&lengths);
     send("[dod-studio] START_RECORD - Tick 900");
     send("[dod-studio] BATCH_PROBLEM\tdemo 1 of 2 skipped: the demo stopped playing");
     assert!(watch.pass().is_continue());
@@ -1019,7 +1024,7 @@ fn a_long_obs_clip_is_not_called_a_stall_while_it_records() {
     for tick in [900, 90_000, 5] {
         procs.set(&[THEIRS, OURS]);
         let mut watch = rig.watch(true, &procs);
-        watch.io.clip_lengths = Some(&lengths);
+        watch.io.clip_waits = ClipWaits::Planned(&lengths);
         send(&format!("[dod-studio] START_RECORD - Tick {tick}"));
         assert!(watch.pass().is_continue());
         silent_for(&mut watch, 721);
@@ -1029,6 +1034,180 @@ fn a_long_obs_clip_is_not_called_a_stall_while_it_records() {
             reason.starts_with("the batch stopped progressing"),
             "{reason}"
         );
+    }
+}
+
+/// A patched demo that stops before its end never starts the next one, so the
+/// batch ends with an error in every capture mode. Outside OBS mode a batch
+/// the hook runs goes on to the next demo by itself and is left to it.
+#[test]
+fn a_patched_demo_that_stops_half_way_ends_the_batch_in_every_mode() {
+    let rig = Rig::new("watch_pass_patched_stop");
+    // A game whose console log was being written, as every patched batch's.
+    std::fs::write(&rig.log_path, b"startup and markers").unwrap();
+    for obs_mode in [true, false] {
+        let procs = FakeProcesses::default();
+        procs.set(&[THEIRS, OURS]);
+        let mut watch = rig.watch(obs_mode, &procs);
+        rig.markers
+            .send(echoed("[dod-studio] BREADCRUMB - Tick 5000"))
+            .unwrap();
+        assert!(watch.pass().is_continue());
+        watch.clock.last_marker_at = Some(Instant::now() - Duration::from_secs(290));
+        assert!(watch.pass().is_continue(), "obs {obs_mode}: too soon");
+        watch.clock.last_marker_at = Some(Instant::now() - Duration::from_secs(301));
+        assert!(watch.pass().is_break(), "obs {obs_mode}");
+        let reason = watch.failure_reason.clone().unwrap_or_default();
+        assert!(
+            reason.starts_with("the batch stopped progressing"),
+            "{reason}"
+        );
+        assert_eq!(procs.m().killed, [OURS.pid]);
+    }
+
+    let procs = FakeProcesses::default();
+    procs.set(&[THEIRS, OURS]);
+    let mut watch = rig.watch(false, &procs);
+    watch.io.hook_runs_batch = true;
+    watch.clock.last_marker_at = Some(Instant::now() - Duration::from_secs(3600));
+    assert!(watch.pass().is_continue(), "the hook's own batch was ended");
+}
+
+/// A patched clip that writes a frame every five seconds is left to finish:
+/// each breadcrumb gives it as long again. The markers can come over the
+/// hook's pipe alone, with no console log written.
+#[test]
+fn a_slow_patched_clip_is_waited_for() {
+    let rig = Rig::new("watch_pass_slow_clip");
+    let procs = FakeProcesses::default();
+    procs.set(&[THEIRS, OURS]);
+    let mut watch = rig.watch(false, &procs);
+    // A second of demo time at 300 fps.
+    watch.io.clip_waits = ClipWaits::Each(Duration::from_secs(1500));
+    for line in [
+        "START_RECORD - Tick 900",
+        "BREADCRUMB - Tick 950",
+        "BREADCRUMB - Tick 1000",
+    ] {
+        rig.markers
+            .send(piped(&format!("[dod-studio] {line}")))
+            .unwrap();
+        assert!(watch.pass().is_continue(), "{line}");
+        watch.clock.last_marker_at = Some(Instant::now() - Duration::from_secs(1500));
+        assert!(watch.pass().is_continue(), "ended after {line}");
+        watch.clock.longest_gap = Duration::ZERO;
+    }
+    watch.clock.last_marker_at = Some(Instant::now() - Duration::from_secs(1801));
+    assert!(watch.pass().is_break());
+}
+
+/// The game says that a patched demo stopped inside a clip: the clip's own
+/// wait is over, the ordinary five minutes are not, and the batch's end names
+/// the cause. The hook's word stands over the engine's line for the same end.
+#[test]
+fn a_patched_demo_reported_ended_inside_a_clip_is_not_waited_for() {
+    let rig = Rig::new("watch_pass_demo_end");
+    let engine = || {
+        let line = "Host_EndGame: Demo message > MAX_POSSIBLE_MSG";
+        crate::obs::Marker {
+            label: line.into(),
+            ..echoed("[dod-studio] x")
+        }
+    };
+    let damaged = || piped("[dod-studio] DEMO_DAMAGED\t61.50\tmessage_too_big\ta.dem");
+    let forced = || piped("[dod-studio] DEMO_FORCED_HLTV\t336.53\tillegible_message\ta.dem");
+    let hour = ClipWaits::Each(Duration::from_secs(3600));
+    for (ends, says) in [
+        (vec![engine(), forced()], "couldn't read the recording"),
+        (vec![damaged()], "a demo is damaged"),
+        (vec![engine(), damaged()], "a demo is damaged"),
+        (vec![damaged(), engine()], "a demo is damaged"),
+        (vec![engine()], "The game said: Host_EndGame: Demo message"),
+    ] {
+        for obs_mode in [true, false] {
+            let procs = FakeProcesses::default();
+            procs.set(&[THEIRS, OURS]);
+            let mut watch = rig.watch(obs_mode, &procs);
+            watch.io.clip_waits = hour;
+            let start = piped("[dod-studio] START_RECORD - Tick 900");
+            for marker in [vec![start], ends.clone()].concat() {
+                rig.markers.send(marker).unwrap();
+            }
+            assert!(watch.pass().is_continue());
+            watch.clock.last_marker_at = Some(Instant::now() - Duration::from_secs(290));
+            assert!(watch.pass().is_continue(), "{says}: too soon");
+            watch.clock.last_marker_at = Some(Instant::now() - Duration::from_secs(301));
+            assert!(watch.pass().is_break(), "{says}: still waited for");
+            let reason = watch.failure_reason.clone().unwrap_or_default();
+            assert!(reason.contains(says), "{reason}");
+        }
+    }
+
+    // A demo that plays on after it is waited for again.
+    let procs = FakeProcesses::default();
+    procs.set(&[THEIRS, OURS]);
+    let mut watch = rig.watch(false, &procs);
+    watch.io.clip_waits = hour;
+    for marker in [
+        piped("[dod-studio] START_RECORD - Tick 900"),
+        engine(),
+        piped("[dod-studio] BREADCRUMB - Tick 950"),
+    ] {
+        rig.markers.send(marker).unwrap();
+    }
+    assert!(watch.pass().is_continue());
+    assert_eq!(watch.clock.demo_end, None);
+    watch.clock.last_marker_at = Some(Instant::now() - Duration::from_secs(3000));
+    assert!(watch.pass().is_continue(), "a clip that goes on was ended");
+
+    // The hook's own batch reports damage as a demo loads, and plays on.
+    let lengths = [(900, Duration::from_secs(420))].into();
+    let mut watch = rig.watch(true, &procs);
+    watch.io.hook_runs_batch = true;
+    watch.io.clip_waits = ClipWaits::Planned(&lengths);
+    for marker in [piped("[dod-studio] START_RECORD - Tick 900"), damaged()] {
+        rig.markers.send(marker).unwrap();
+    }
+    assert!(watch.pass().is_continue());
+    watch.clock.last_marker_at = Some(Instant::now() - Duration::from_secs(700));
+    assert!(watch.pass().is_continue(), "the hook's clip was cut short");
+}
+
+/// The PC slept: the first pass after it says nothing about the game, whether
+/// a clip was recording or the first demo still loading.
+#[test]
+fn the_time_the_pc_slept_does_not_end_the_batch() {
+    let rig = Rig::new("watch_pass_slept");
+    std::fs::write(&rig.log_path, b"startup and markers").unwrap();
+    let ago = |secs| Some(Instant::now() - Duration::from_secs(secs));
+    for obs_mode in [true, false] {
+        let procs = FakeProcesses::default();
+        procs.set(&[THEIRS, OURS]);
+        let mut watch = rig.watch(obs_mode, &procs);
+        rig.markers
+            .send(piped("[dod-studio] BREADCRUMB - Tick 5000"))
+            .unwrap();
+        assert!(watch.pass().is_continue());
+        watch.clock.last_marker_at = ago(3610);
+        watch.last_pass = ago(3600).unwrap();
+        assert!(
+            watch.pass().is_continue(),
+            "obs {obs_mode}: ended on waking"
+        );
+        // Awake again, silence counts as before: 10 s of it came before.
+        let quiet = watch.clock.last_marker_at.unwrap().elapsed();
+        assert!((9..12).contains(&quiet.as_secs()), "{quiet:?}");
+        watch.clock.last_marker_at = ago(301);
+        assert!(watch.pass().is_break(), "obs {obs_mode}");
+
+        let mut watch = rig.watch(obs_mode, &procs);
+        procs.set(&[THEIRS, OURS]);
+        assert!(watch.pass().is_continue());
+        watch.hl_first_seen = ago(3700);
+        watch.last_pass = ago(3600).unwrap();
+        assert!(watch.pass().is_continue(), "obs {obs_mode}: while loading");
+        watch.hl_first_seen = ago(3600 + 301);
+        assert!(watch.pass().is_break(), "obs {obs_mode}: never started");
     }
 }
 

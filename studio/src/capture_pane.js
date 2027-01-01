@@ -8,17 +8,18 @@ import { confirmMissingWads, showErrorBox } from './missing_wads.js';
 import { readHlPath } from './hl_path_watch.js';
 import { confirmMixedMapBuilds, confirmOpenGameMapBuilds } from './map_build_confirm.js';
 import { confirmNoCameraData } from './camera_data.js';
+import { createBatchCancel } from './batch_cancel.js';
 import { cancelCutOffRepairs, confirmCutOffDemos, cutOffStopLine, picksLostByRepair } from './cut_off_demos.js';
 import { leaveOutDemosWithNoMap } from './no_map_demos.js';
-import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
+import { batchStarted, batchEnded, batchPatched, batchVerified } from './batch_results.js';
 import { bumpBatchSerial, batchStopped, batchChecked } from './batch_serial.js';
 import { showToast } from './toast.js';
 import { placesNow } from './place_names.js';
 import { showBrokenPath } from './broken_path.js';
-import { requestProcessGuardedLaunch } from './detail_pane.js';
+import { requestProcessGuardedLaunch } from './guarded_launch.js';
 import { createListEditor } from './list_editor.js';
 import { attachCommandSuggest } from './command_suggest.js';
-import { refreshCfgWarnings, bannedCommandCount } from './cfg_warnings.js';
+import { refreshCfgWarnings, bannedCommandCount, batchSeeks, separateHudOn } from './cfg_warnings.js';
 import { isObsConnected, obsConnectionChecked } from './obs_status.js';
 import { runObsConnectionTest, launchObsAndRetry, setObsCheckListener } from './obs_connection_ui.js';
 import { renderTimingDiagram } from './timing_diagram.js';
@@ -27,14 +28,14 @@ import { streakUid, isSkipped, markBlockCaptured } from './take_index.js';
 import { captureRateOf } from './take_record.js';
 import { effectiveAgrFps } from './agr_rate.js';
 import { STRINGS } from './strings.js';
-import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText, createDispatches } from './capture_pane_logic.js';
+import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText, checkChangedProject, dispatches, pointAtQueue } from './capture_pane_logic.js';
 import { notify, isNotificationEnabled } from './os_notifications.js';
 import { numberField } from './number_field.js';
 import { requestFinishClips, finishSummary, keepRenderSettings } from './finish_clips.js';
 import { syncCommandProfileRow, getAllCommandProfiles, getActiveCommandProfile } from './command_profiles_ui.js';
 import { profileState } from './command_profiles.js';
 import { initCaptureSummary, renderCaptureSummary } from './capture_summary_ui.js';
-import { computeRequiredCaptureBytes, bytesPerFrameFor, obsBytesPerSecond } from './capture_estimate.js';
+import { computeRequiredCaptureBytes, bytesPerFrameFor, separateHudFactor, obsBytesPerSecond } from './capture_estimate.js';
 import { readKillGaps, estimateKillGaps, wireKillGaps } from './kill_gaps_setting.js';
 import { uiStatusText } from './status_line.js';
 import { createCapturePrecheck } from './capture_precheck.js';
@@ -54,7 +55,8 @@ import { rendersMakeRoom } from './render_while_capturing.js';
 import { gigabytes } from './byte_size.js';
 import { captureSpace, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAULT_KEEP_FREE_GB } from './windows_drive_setting.js';
 import { syncCaptureFieldErrors } from './capture_field_errors.js';
-import { isBatchStillRunningInGame } from './batch_catch_up.js';
+import { startGameSizeCheck, syncGameSize } from './game_size_check.js';
+import { isBatchStillRunningInGame, onGameWait } from './batch_catch_up.js';
 import { createBatchUntick } from './batch_untick.js';
 import { isNarrowed, isOneAlone, isPicked, withJust, withOnly } from './capture_pick.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
@@ -68,15 +70,23 @@ let unlistenPatchingFinished = null;
 // Tracks whether a batch is actively running so refreshLaunchGuard() never
 // re-enables Start Capture out from under the capture_status "running" lock.
 let capturingInFlight = false;
+// Cancel Batch was pressed, until that batch ends.
+const batchCancel = createBatchCancel({ onSilent: () => { capturingInFlight = false; refreshLaunchGuard(); } });
 // Start Capture's checks before the batch (#953): while they run,
 // refreshLaunchGuard() leaves Start greyed out too.
 let precheck = null;
 // The batch's footer line and bar (#952), with its time left (#643).
 let captureProgress = null;
 
-/** Whether a capture batch is running right now (#545's close prompt). */
+/** Whether a capture batch is running right now (#545's close prompt), a
+ *  cancelled one included until its game has closed and its takes are checked. */
 export function isCaptureRunning() {
-  return capturingInFlight;
+  return capturingInFlight || !!captureProgress?.isRunning();
+}
+
+/** Whether Cancel Batch was pressed on the batch that still runs. */
+export function isCaptureCancelled() {
+  return batchCancel.isAsked() && isCaptureRunning();
 }
 
 /** Whether Start Capture's checks are running, before the batch's first
@@ -90,10 +100,10 @@ let startCaptureClick = null;
 
 /** Runs Start Capture Batch as its click does, every check included, for a
  *  batch Studio offers itself (batch_resume.js, #20); `one` is a highlight to
- *  capture alone. */
+ *  capture alone. The click goes past a greyed-out Start, so not with a batch on. */
 export function startCaptureFromOffer(one = null) {
   if (one) return captureOne(one);
-  return startCaptureClick ? startCaptureClick() : Promise.resolve();
+  return startCaptureClick && !isCaptureBusy() ? startCaptureClick() : Promise.resolve();
 }
 
 async function startNarrowed(start) {
@@ -117,10 +127,10 @@ function holdsStart() {
   return capturingInFlight || isCaptureStarting() || document.querySelector('#cancel-batch-btn')?.disabled === false;
 }
 
-/** Whether a batch is in the way of one more: holdsStart(), or a cancelled one
- *  whose game is still closing and whose takes are not checked yet. */
+/** Whether a batch is in the way of one more: one running or about to, a
+ *  cancelled one until it has ended (or gone silent, batch_cancel.js). */
 export function isCaptureBusy() {
-  return holdsStart() || !!captureProgress?.isRunning();
+  return holdsStart() || batchCancel.isAsked();
 }
 // getState callback captured from initCaptureUI() so refreshLaunchGuard()
 // can be called with no args from other panes (e.g. main.js after a target
@@ -150,11 +160,6 @@ let currentGetTakeIndex = null;
 // unrelated (editing the drive list, restarting) happened to refresh it.
 // See issue #13.
 let currentOnBatchFinished = null;
-// The most recent batch dispatched from this window: its session id and the
-// live streak objects, in the exact order they were sent. The backend's take
-// manifest indexes into that same order, which is what lets a verified block
-// resolve back to the highlights it actually recorded.
-const dispatches = createDispatches();
 let unlistenTakesVerified = null;
 
 function notifySettingsChange() {
@@ -202,12 +207,6 @@ export function getFastForwardStep() {
  * the hl.exe path changes, by the command editors on every edit, and by the
  * settings below that the pipeline turns into commands of its own.
  */
-/** Seek Between Clips (Pipeline tab): the hook runs both command lists, past
- *  the game's demo filter. Off, a patched demo carries them through it. */
-function seeksBetweenClips() {
-  return document.querySelector('#config-hook-runs-batch')?.checked ?? true;
-}
-
 /**
  * What the config checks weigh, as `scanGameConfigs` and `settingValues`
  * take it: the game, both command lists and the settings the pipeline turns
@@ -228,10 +227,8 @@ export function configCheckRequest() {
         offset_seconds: Number(c.offsetSeconds) || 0,
       })),
     context: {
-      captureFps: parseInt(document.querySelector('#config-capture-fps')?.value, 10) || null,
+      captureFps: numberField('#config-capture-fps', 120, { integer: true, positive: true }),
       decalFlush: document.querySelector('#config-decal-flush')?.checked ?? false,
-      // Decides whether the game's demo filter applies to these commands.
-      hookRunsBatch: seeksBetweenClips(),
     },
   };
 }
@@ -273,48 +270,6 @@ export async function refreshLaunchGuard(state) {
   const narrowed = isNarrowed();
 
   const resolvedState = state || (currentGetState ? currentGetState() : null) || { targetDrives: [], currentScannedDemos: [] };
-
-  const preRollVal = numberField('#config-pre-roll', 5.0);
-  const postRollVal = numberField('#config-post-roll', 1.0);
-  const recordStartLeadVal = numberField('#config-record-start-lead', 0.0);
-  const recordStopTrailVal = numberField('#config-record-stop-trail', 0.0);
-  const captureFpsVal = numberField('#config-capture-fps', 300, { integer: true, positive: true });
-  const resWidthVal = numberField('#config-res-width', 1280, { integer: true, positive: true });
-  const resHeightVal = numberField('#config-res-height', 720, { integer: true, positive: true });
-  // AGR mode writes a few KB a frame, at its own rate, and a video take is
-  // compressed (#1096) — sizing either like a frame sequence would block
-  // batches that fit with room to spare.
-  const captureMode = document.querySelector('#config-capture-mode')?.value;
-  const agrMode = captureMode === 'agr';
-  const agrFpsRaw = numberField('#config-agr-fps', 0, { integer: true, positive: true });
-  // Sizing a blocked (blank) AGR batch still needs some rate.
-  const agrFpsVal = effectiveAgrFps(agrFpsRaw);
-  const requiredBytes = computeRequiredCaptureBytes(resolvedState.currentScannedDemos, {
-    preRollSeconds: preRollVal,
-    postRollSeconds: postRollVal,
-    recordStartLead: recordStartLeadVal,
-    recordStopTrail: recordStopTrailVal,
-    captureFps: agrMode ? agrFpsVal : captureFpsVal,
-    resWidth: resWidthVal,
-    resHeight: resHeightVal,
-    bytesPerFrame: bytesPerFrameFor(
-      captureMode,
-      document.querySelector('#config-capture-codec')?.value,
-      resWidthVal,
-      resHeightVal,
-    ),
-    // An OBS take is billed by its length at its quality's rate (#1096).
-    bytesPerSecond: captureMode === 'obs'
-      ? obsBytesPerSecond(
-        document.querySelector('#config-obs-recording-quality')?.value,
-        resWidthVal,
-        resHeightVal,
-        numberField('#config-obs-capture-fps', 120, { integer: true, positive: true }),
-      )
-      : undefined,
-    // Long gaps between kills recorded sped up write fewer frames (#831).
-    killGaps: estimateKillGaps(readKillGaps(), document.querySelector('#config-hook-runs-batch')?.checked ?? true),
-  });
 
   // Mirrors buildCapturePayload's outputDrivePool — Capture Output is the
   // sole (required) source of output directories now that Primary Media Dir
@@ -359,6 +314,47 @@ export async function refreshLaunchGuard(state) {
   // Sized for clips that were to be captured without the ticked ones, and that
   // is over: the refresh startNarrowed ends with is the one to show.
   if (narrowed && !isNarrowed()) return null;
+
+  // Read once the folders have answered: a slow one gives time to correct a box.
+  const preRollVal = numberField('#config-pre-roll', 5.0);
+  const postRollVal = numberField('#config-post-roll', 1.0);
+  const recordStartLeadVal = numberField('#config-record-start-lead', 5.0);
+  const recordStopTrailVal = numberField('#config-record-stop-trail', 5.0);
+  const captureFpsVal = numberField('#config-capture-fps', 120, { integer: true, positive: true });
+  const resWidthVal = numberField('#config-res-width', 1280, { integer: true, positive: true });
+  const resHeightVal = numberField('#config-res-height', 720, { integer: true, positive: true });
+  // AGR mode writes a few KB a frame, at its own rate, and a video take is
+  // compressed (#1096) — sizing either like a frame sequence would block
+  // batches that fit with room to spare.
+  const captureMode = document.querySelector('#config-capture-mode')?.value;
+  const captureCodec = document.querySelector('#config-capture-codec')?.value;
+  const agrMode = captureMode === 'agr';
+  const agrFpsRaw = numberField('#config-agr-fps', 0, { integer: true, positive: true });
+  // Sizing a blocked (blank) AGR batch still needs some rate.
+  const agrFpsVal = effectiveAgrFps(agrFpsRaw);
+  const requiredBytes = computeRequiredCaptureBytes(resolvedState.currentScannedDemos, {
+    preRollSeconds: preRollVal,
+    postRollSeconds: postRollVal,
+    recordStartLead: recordStartLeadVal,
+    recordStopTrail: recordStopTrailVal,
+    captureFps: agrMode ? agrFpsVal : captureFpsVal,
+    resWidth: resWidthVal,
+    resHeight: resHeightVal,
+    bytesPerFrame: bytesPerFrameFor(captureMode, captureCodec, resWidthVal, resHeightVal),
+    // Two streams more a take with the HUD written apart from the picture.
+    streamsFactor: separateHudFactor(captureMode, captureCodec, separateHudOn()),
+    // An OBS take is billed by its length at its quality's rate (#1096).
+    bytesPerSecond: captureMode === 'obs'
+      ? obsBytesPerSecond(
+        document.querySelector('#config-obs-recording-quality')?.value,
+        resWidthVal,
+        resHeightVal,
+        numberField('#config-obs-capture-fps', 120, { integer: true, positive: true }),
+      )
+      : undefined,
+    // Long gaps between kills recorded sped up write fewer frames (#831).
+    killGaps: estimateKillGaps(readKillGaps(), batchSeeks()),
+  });
 
   // Zero configured (or zero-space) drives must lock the button on its own —
   // `requiredBytes > availableBytes` alone would pass with requiredBytes 0.
@@ -433,9 +429,10 @@ export async function refreshLaunchGuard(state) {
   // AGR has no default to fall back on: an AGR batch needs its own rate. The
   // backend refuses a 0 rate too (start_capture_batch_impl).
   const agrFpsMissing = agrMode && agrFpsRaw <= 0;
+  const sizeWarning = syncGameSize();
   const blocked = bannedCommandsPresent || pathsMissing || agrFpsMissing || noHighlightsSelected || noDrivesConfigured || noUsableSpace || (insufficientSpace && !makesRoom);
 
-  if (!holdsStart()) {
+  if (!isCaptureBusy()) {
     startBtn.disabled = blocked;
   }
   // Every change that can block Start comes through here, so the strip
@@ -457,7 +454,8 @@ export async function refreshLaunchGuard(state) {
       warningEl.style.color = 'var(--danger)';
       warningEl.textContent = STRINGS.CAPTURE.AGR_FPS_REQUIRED_WARNING;
       warningEl.style.display = 'block';
-    } else if (obsNotReady) {
+    } else if (obsNotReady && !blocked) {
+      // Start connects OBS itself, so this never hides what really greys it out.
       warningEl.style.color = 'var(--danger)';
       warningEl.textContent = STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING;
       warningEl.style.display = 'block';
@@ -475,6 +473,10 @@ export async function refreshLaunchGuard(state) {
         ? STRINGS.CAPTURE.NO_USABLE_OUTPUT_FOLDER_WARNING
         : STRINGS.CAPTURE.NO_USABLE_SPACE_WARNING;
       warningEl.style.display = 'block';
+    } else if (sizeWarning) {
+      warningEl.style.color = 'var(--warn-orange)';
+      warningEl.textContent = sizeWarning;
+      warningEl.style.display = 'block';
     } else if (makesRoom) {
       warningEl.style.color = 'var(--warn-orange)';
       const heading = (rendersRoom ? STRINGS.CAPTURE.insufficientSpaceRendersMakeRoom : STRINGS.CAPTURE.insufficientSpaceMakesRoom)(gigabytes(requiredBytes), gigabytes(availableBytes));
@@ -489,8 +491,7 @@ export async function refreshLaunchGuard(state) {
       warningEl.style.display = 'block';
     } else if (hasPartialProblems) {
       warningEl.style.color = 'var(--warn-orange)';
-      const wontBeUsed = problemPaths.length === 1 ? STRINGS.CAPTURE.ENTRY_WONT_BE_USED_SINGULAR : STRINGS.CAPTURE.ENTRY_WONT_BE_USED_PLURAL;
-      warningEl.textContent = STRINGS.CAPTURE.partialProblemsWarning(wontBeUsed);
+      warningEl.textContent = STRINGS.CAPTURE.partialProblemsWarning(problemPaths.length);
       warningEl.style.display = 'block';
     } else if (willBeCreatedPaths.length > 0) {
       warningEl.style.color = 'var(--info-light)';
@@ -546,7 +547,7 @@ function currentCaptureSetup() {
     agrFps: numberField('#config-agr-fps', 0, { integer: true, positive: true }),
     width: numberField('#config-res-width', 1280, { integer: true, positive: true }),
     height: numberField('#config-res-height', 720, { integer: true, positive: true }),
-    fps: numberField('#config-capture-fps', 300, { integer: true, positive: true }),
+    fps: numberField('#config-capture-fps', 120, { integer: true, positive: true }),
     // The same reading the Commands tab's profile row shows.
     commandProfile: profileState(getAllCommandProfiles(), getActiveCommandProfile(), lists),
     scheduledCount: lists.custom_commands.length,
@@ -595,7 +596,7 @@ export function applyCommandsState(lists) {
 // ── Standalone Game Launch ───────────────────────────────────────────────────
 //
 // Boots HLAE against hl.exe with no demo loaded. Routes through the same
-// running-process guard as the per-demo preview launchers (detail_pane.js) —
+// running-process guard as the per-demo preview launchers (guarded_launch.js) —
 // on conflict, the intent is parked behind the shared Preview Detector modal
 // via `requestProcessGuardedLaunch` instead of duplicating that modal's
 // click listeners here.
@@ -637,7 +638,7 @@ async function initStandaloneLaunchButton() {
     }
 
     if (engineAlreadyRunning) {
-      requestProcessGuardedLaunch(performLaunch);
+      requestProcessGuardedLaunch(performLaunch, { button: btn });
       return;
     }
 
@@ -699,7 +700,6 @@ export function batchSettingsPayload(state) {
   const postRollVal = numberField('#config-post-roll', 1.0);
   const recordStartLeadVal = numberField('#config-record-start-lead', 5.0);
   const recordStopTrailVal = numberField('#config-record-stop-trail', 5.0);
-  const initialDelayVal = numberField('#config-initial-delay', 3.0);
   // The fast-forward step (`host_framerate`), not a setting: batches skip to
   // each clip, and fast-forward is only the fallback.
   const fastForwardSpeedVal = getFastForwardStep();
@@ -725,7 +725,6 @@ export function batchSettingsPayload(state) {
   const obsPortVal = parseInt(document.querySelector("#config-obs-port")?.value, 10) || 4455;
   const obsPasswordVal = document.querySelector("#config-obs-password")?.value || "";
   const saveLocalPatchedCopyVal = document.querySelector("#config-save-local-patched")?.checked || false;
-  const hookRunsBatchVal = document.querySelector("#config-hook-runs-batch")?.checked ?? true;
   const keepGameBehindVal = document.querySelector("#config-keep-game-behind")?.checked ?? true;
 
   const autoClearLogsVal = document.querySelector("#config-auto-clear-logs")?.checked || false;
@@ -779,7 +778,6 @@ export function batchSettingsPayload(state) {
     obs_password: obsPasswordVal,
     obs_recording_quality: document.querySelector('#config-obs-recording-quality')?.value || '',
     save_local_patched_copy: saveLocalPatchedCopyVal,
-    hook_runs_batch: hookRunsBatchVal,
     keep_game_behind: keepGameBehindVal,
     pre_roll_seconds: preRollVal,
     post_roll_seconds: postRollVal,
@@ -790,7 +788,6 @@ export function batchSettingsPayload(state) {
     drives: state.targetDrives || [],
     record_start_lead: recordStartLeadVal,
     record_stop_trail: recordStopTrailVal,
-    initial_delay: initialDelayVal,
     fast_forward_speed: fastForwardSpeedVal,
     kill_gaps: readKillGaps(),
     auto_clear_logs: autoClearLogsVal,
@@ -817,8 +814,9 @@ export function markClipCaptured(clip) {
   const dispatch = clip && dispatches.of(clip.session_id);
   if (!dispatch) return;
   const takeIndex = currentGetTakeIndex ? currentGetTakeIndex() : null;
+  pointAtQueue(dispatch, currentGetState?.()?.currentScannedDemos);
   const { advanced, markCleared } = markBlockCaptured(clip, dispatch, takeIndex);
-  if ((advanced > 0 || markCleared) && currentOnStatusChange) currentOnStatusChange();
+  if (checkChangedProject({ advanced, markCleared, captured: 1 }, dispatch) && currentOnStatusChange) currentOnStatusChange();
 }
 
 export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTakeIndex, onBatchFinished, pickedDemosPresent) {
@@ -836,6 +834,10 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
 
   currentGetState = getState;
   precheck = createCapturePrecheck({ startBtn, statusEl, progressContainer, refreshStart: () => refreshLaunchGuard() });
+  // Start was refused for a game that was still open, and it has closed.
+  onGameWait(() => {
+    if (!isBatchStillRunningInGame()) precheck.takeBack(STRINGS.BATCH_CATCH_UP.STILL_RUNNING_NOT_STARTED);
+  });
   captureProgress = createCaptureProgress({ statusEl, container: progressContainer, log: logFrontendEvent });
   startObsDropRate({ el: document.querySelector('#obs-drop-rate'), listen, toast: (text) => showToast(text, 'warning', 12000) });
   startKillfeedLayoutWarning({ el: document.querySelector('#killfeed-layout-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
@@ -852,7 +854,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     getItems: () => initCommands,
     fields: [{
       key: 'value', type: 'text', primitive: true, placeholder: STRINGS.CAPTURE_CONFIG.INIT_COMMAND_PLACEHOLDER,
-      enhance: (input) => attachCommandSuggest(input, { scheduled: false, seeks: seeksBetweenClips }),
+      enhance: (input) => attachCommandSuggest(input, { scheduled: false, seeks: batchSeeks }),
     }],
     onChange: () => {
       // Before the save, so a profile this list now matches is saved as the
@@ -871,7 +873,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     fields: [
       {
         key: 'command', type: 'text', placeholder: STRINGS.CAPTURE_CONFIG.CUSTOM_COMMAND_PLACEHOLDER,
-        enhance: (input) => attachCommandSuggest(input, { scheduled: true, seeks: seeksBetweenClips }),
+        enhance: (input) => attachCommandSuggest(input, { scheduled: true, seeks: batchSeeks }),
       },
       { key: 'relation', type: 'select', options: STRINGS.CAPTURE_CONFIG.CUSTOM_COMMAND_RELATION_OPTIONS },
       { key: 'offsetSeconds', type: 'number', step: 0.1, min: 0, width: '70px' },
@@ -940,25 +942,17 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // connection fields and the capture-mode selector — all three read at
   // capture/save time but never saved on their own change, so edits looked
   // like they took but silently reverted on the next launch/refresh.
-  ['#config-initial-delay', '#config-obs-host', '#config-obs-port', '#config-obs-password', '#config-obs-exe-path', '#config-obs-capture-fps'].forEach(selector => {
+  ['#config-obs-host', '#config-obs-port', '#config-obs-password', '#config-obs-exe-path', '#config-obs-capture-fps'].forEach(selector => {
     const el = document.querySelector(selector);
     if (el) el.addEventListener('input', () => notifySettingsChange());
   });
   document.querySelector('#config-obs-recording-quality')
     ?.addEventListener('change', () => notifySettingsChange());
   // Keeps the Timings tab's visual timeline (#150) in step with whichever
-  // of these five fields was just edited.
+  // of these four fields was just edited.
   ['#config-pre-roll', '#config-post-roll', '#config-record-start-lead',
-   '#config-record-stop-trail', '#config-initial-delay'].forEach(selector => {
+   '#config-record-stop-trail'].forEach(selector => {
     document.querySelector(selector)?.addEventListener('input', renderTimingDiagram);
-  });
-  // Seek Between Clips shows or hides Initial Delay, and decides whether the
-  // game's demo filter drops any of the commands.
-  document.querySelector('#config-hook-runs-batch')?.addEventListener('change', () => {
-    renderTimingDiagram();
-    refreshInitCommandWarnings();
-    // A patched batch keeps its gaps (#831), which moves the disk estimate.
-    refreshLaunchGuard();
   });
   wireKillGaps(() => { refreshLaunchGuard(); notifySettingsChange(); });
   renderTimingDiagram();
@@ -969,6 +963,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
    '#config-auto-clear-temp-demos', '#config-save-local-patched',
    '#config-notify-patching', '#config-notify-demo-loading', '#config-notify-between-clips',
    '#config-notify-captures-done', '#config-notify-renders-done', '#config-notify-error',
+   '#config-keep-game-behind', '#config-decal-flush',
    // A <select> fires `change`, not `input` — it belongs here rather than in
    // the list above, which is wired for text/number/checkbox inputs.
    '#config-capture-codec', '#config-capture-mode'].forEach(selector => {
@@ -979,6 +974,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // above, but previously not part of AppSettings at all — reset to default
   // every restart.
   refreshLaunchGuard();
+  startGameSizeCheck(() => refreshLaunchGuard());
 
   // An error box shown by the game or HLAE after a preview or Launch Game,
   // read by the backend (native::sys::dialogs). A batch reports its own
@@ -998,6 +994,14 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     });
   }
 
+  // The batch goes on, so Cancel can be pressed again. One that ended before
+  // its cancel failed has nothing left to cancel.
+  const cancelFailed = () => {
+    if (!batchCancel.isAsked()) return;
+    batchCancel.over();
+    if (cancelBtn) cancelBtn.disabled = false;
+  };
+
   if (!unlistenCaptureStatus) {
     listen('capture_status', (event) => {
       const payload = event.payload || {};
@@ -1006,6 +1010,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // user's last batch.
       const testBatch = isTestBatch();
       if (payload.running) {
+        batchCancel.heard();
+        // The batch forgets a Cancel sent before it had claimed its start.
+        if (batchCancel.isAsked() && !isCaptureRunning()) cancelCaptureBatch().catch(cancelFailed);
         // The first running report of a batch: the last one's results go.
         // A Cancel clears capturingInFlight before the takes are checked,
         // and that check still reports as running: it is the same batch.
@@ -1014,11 +1021,13 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         setBatchRunning(true);
         captureProgress.update(payload);
         if (startBtn) startBtn.disabled = true;
-        // The game has closed once the takes are checked: nothing to cancel.
-        if (cancelBtn) cancelBtn.disabled = payload.stage === 'checking';
+        // The game has closed once the takes are checked: nothing to cancel,
+        // and nothing more to cancel on a batch that is stopping.
+        if (cancelBtn) cancelBtn.disabled = payload.stage === 'checking' || batchCancel.isAsked();
       } else {
         capturingInFlight = false;
         batchStopped(!testBatch && payload.no_take_check !== true); // the close prompt's cancel waits for the take check's marks (#1981)
+        batchCancel.over();
         // The line says how it ended; the toasts below say it too.
         captureProgress.end(payload);
         setBatchRunning(false);
@@ -1097,8 +1106,12 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // capture_demo_loading above for the per-demo one).
   if (!unlistenPatchingStarted) {
     listen('capture_patching_started', (event) => {
-      const total = (event.payload || {}).total || 0;
+      const { total = 0, why } = event.payload || {};
       notify('patching', STRINGS.NOTIFICATIONS.patchingStartedTitle(total), STRINGS.NOTIFICATIONS.PATCHING_STARTED_BODY);
+      // Whatever the notification's own setting: the batch runs another way
+      // than it normally does. Last Batch keeps the reason.
+      if (why && !isTestBatch()) batchPatched(why);
+      if (why) showToast(STRINGS.CAPTURE.patchedInstead(why), 'warning', 12000);
     }).then(unlistenFn => {
       unlistenPatchingStarted = unlistenFn;
     }).catch(err => {
@@ -1121,6 +1134,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     listen('capture_takes_verified', (event) => {
       const payload = event.payload || {};
       const dispatch = dispatches.of(payload.session_id);
+      pointAtQueue(dispatch, currentGetState?.()?.currentScannedDemos);
       batchVerified(payload, dispatch);
       const blocks = payload.blocks || [];
       const total = payload.total_count ?? blocks.length;
@@ -1145,10 +1159,10 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       batchChecked();
       if (total === 0) return;
 
-      // The captured highlights are done: untick them (short ones stay).
+      // The captured highlights are done: untick them (short ones stay), one in no row while a Split moves it too.
       if (dispatch && !dispatch.oneAlone) {
         createBatchUntick({
-          getDemos: () => (currentGetState ? currentGetState() : null)?.currentScannedDemos || [],
+          getDemos: () => dispatch.streaks.map((streak, i) => ({ path: dispatch.demoPaths[i], streaks: [streak] })),
           onSelectionChange: () => { if (currentOnStatusChange) currentOnStatusChange(); },
         }).apply({
           streak_uids: dispatch.streaks.map((streak, i) => streakUid(dispatch.demoPaths[i], streak)),
@@ -1156,8 +1170,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         });
       }
 
-      // A clip captured again was Captured before, and has a new take to show and save.
-      if (advanced > 0 || markCleared || (dispatch?.oneAlone && captured > 0)) {
+      if (checkChangedProject({ advanced, markCleared, captured }, dispatch)) {
         // Both tables read status, and neither re-renders on its own.
         if (currentOnStatusChange) currentOnStatusChange();
       }
@@ -1372,7 +1385,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       const onRepair = (done, total) => { precheck.step('repair', done, total); if (cancelBtn) cancelBtn.disabled = false; };
       const cut = await confirmCutOffDemos(pickedPaths, { demos: picked, onRepair });
       if (cancelBtn) cancelBtn.disabled = true;
-      if (cut.cancelled || cut.split?.length) return precheck.stop(cutOffStopLine(cut, false));
+      const cutStop = cutOffStopLine(cut, false);
+      if (cutStop) return precheck.stop(cutStop);
       if (!cut.go) return;
       if (cut.tried && getState) {
         state = getState();
@@ -1444,13 +1458,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       const runInFreshGame = async () => ((await confirmMixedMapBuilds(pickedPaths, activePayload.game_path)) ? runBatch() : mapVersionsStop());
 
       if (engineAlreadyRunning) {
-        // A Seek Between Clips batch runs in an open game Studio started with
-        // the same hook DLL, instead of asking to relaunch it (#725).
-        const reusePid = await runningGameForBatch(
-          launchRequest,
-          activePayload.capture_mode,
-          activePayload.hook_runs_batch,
-        );
+        // A batch that seeks runs in an open game Studio started with the
+        // same hook DLL, instead of asking to relaunch it (#725).
+        const reusePid = await runningGameForBatch(launchRequest, activePayload.capture_mode);
         if (reusePid) {
           if (!(await confirmOpenGameMapBuilds(pickedPaths, activePayload.game_path))) return mapVersionsStop();
           showToast(STRINGS.CAPTURE.BATCH_IN_OPEN_GAME_TOAST, "info");
@@ -1461,7 +1471,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         // Its window asks what to do and starts the batch itself; Start comes
         // back behind it in case the answer is no.
         precheck.stop(STRINGS.CAPTURE_PRECHECK.GAME_OPEN);
-        requestProcessGuardedLaunch(runInFreshGame, { forBatch: true });
+        requestProcessGuardedLaunch(runInFreshGame, { forBatch: true, button: startBtn });
         return;
       }
 
@@ -1479,7 +1489,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // and run it later unchanged.
   function startBatchWithPayload(activePayload, state) {
     keepRenderSettings(activePayload.session_id);
-    return startCaptureBatch(activePayload)
+    // A new project's first save can come while the checks run; another project's queue is not this batch's.
+    if (getState?.().currentScannedDemos === state.currentScannedDemos) activePayload.project_path = getState().projectPath || activePayload.project_path;
+    return startCaptureBatch(dispatches.sent(activePayload))
         // No "queued" toast: this resolves before the backend has built the
         // queue, which can still refuse the batch a moment later (#1097). The
         // footer shows the batch from its first capture_status.
@@ -1490,6 +1502,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         .catch((err) => {
           console.error("IPC Execution Error (start_capture_batch):", err);
           showToast(STRINGS.CAPTURE.startBatchError(err), "error");
+          // Refused as another batch runs: Cancel and the close question are that one's.
+          if (captureProgress.isRunning()) return;
+          batchCancel.over();
           if (cancelBtn) cancelBtn.disabled = true;
           capturingInFlight = false;
           // The batch never started, so the reminder must not be left standing.
@@ -1504,6 +1519,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       if (cancelCutOffRepairs()) { cancelBtn.disabled = true; return; }
       showToast(STRINGS.CAPTURE.CANCELLING_BATCH_TOAST, "info");
       cancelBtn.disabled = true;
+      batchCancel.ask();
       cancelCaptureBatch()
         .then(() => {
           capturingInFlight = false;
@@ -1511,8 +1527,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         })
         .catch((err) => {
           console.error("IPC Execution Error (cancel_capture_batch):", err);
-          capturingInFlight = false;
-          refreshLaunchGuard();
+          cancelFailed();
         });
     });
   }

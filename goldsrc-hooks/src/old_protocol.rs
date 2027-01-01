@@ -9,7 +9,7 @@
 //! 48", "Disconnected." and loads nothing, on both engine builds
 //! (`docs/goldsrc_protocol_47.md`). The in-game Load Demo window and the DoD
 //! Studio window's Demos tab start every demo with `viewdemo`, and so does a
-//! user typing it. Studio's own paths (previews, Seek Between Clips, Review)
+//! user typing it. Studio's own paths (previews, capture batches, Review)
 //! already send the game a converted copy, so what reaches here is a demo the
 //! player picked in the game.
 //!

@@ -55,11 +55,12 @@ export function scanMergeMessage(summary) {
 
 function scanChangesMessage(summary) {
   const R = STRINGS.RENDER;
-  const { total = 0, added = 0, refreshed = 0, gone = 0, gone_queued: goneQueued = 0 } = summary || {};
+  const { total = 0, added = 0, refreshed = 0, gone = 0, gone_queued: goneQueued = 0, out_of_reach: outOfReach = 0 } = summary || {};
   const parts = [];
   if (added > 0) parts.push(R.scanNewTakes(added));
   if (refreshed > 0) parts.push(R.scanRefreshed(refreshed));
   if (gone > 0) parts.push(R.scanGone(gone, goneQueued));
+  if (outOfReach > 0) parts.push(R.scanOutOfReach(outOfReach));
 
   if (parts.length === 0) {
     if (total === 0) {

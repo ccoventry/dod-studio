@@ -1,6 +1,7 @@
 // strings/hd.js: the app's text for the HD Textures page.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { withCommas } from '../number_text.js';
 import { counted, plural } from '../plural.js';
 
 export const HD_STRINGS = {
@@ -61,14 +62,14 @@ export const HD_STRINGS = {
     // Asset types, as the hook's folder names.
     TYPE_NAMES: { world: 'Map textures', models: 'Model skins', sprites: 'Sprites', decals: 'Decals', detail: 'Detail textures', sky: 'Skies' },
     NOTHING_BUILT: 'Nothing yet',
-    cellSummary: (files, size) => `${files.toLocaleString()} ${plural(files, 'file', 'files')}, ${size}`,
+    cellSummary: (files, size) => `${withCommas(files)} ${plural(files, 'file', 'files')}, ${size}`,
     // #426: how much of the game a style covers.
-    cellSummaryOf: (files, most, size) => `${files.toLocaleString()} of ${most.toLocaleString()} ${plural(most, 'file', 'files')}, ${size}`,
+    cellSummaryOf: (files, most, size) => `${withCommas(files)} of ${withCommas(most)} ${plural(most, 'file', 'files')}, ${size}`,
     CELL_OF_TITLE: 'Fewer files than the fullest style has for this type. Wherever this style has none, the game shows the stock texture.',
     largestSize: (width, height) => `up to ${width}×${height}`,
     LARGEST_SIZE_TITLE: "The size of this style's biggest file of this type.",
     TYPE_NAMES_LOWER: { world: 'map textures', models: 'model skins', sprites: 'sprites', decals: 'decals', detail: 'detail textures', sky: 'skies' },
-    someOf: (files, most, type) => `${files} of ${most} ${type}`,
+    someOf: (files, most, type) => `${withCommas(files)} of ${withCommas(most)} ${type}`,
     styleGaps: (style, none, some) => {
       const list = (items, word) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${word} ${items[items.length - 1]}`);
       const parts = [];

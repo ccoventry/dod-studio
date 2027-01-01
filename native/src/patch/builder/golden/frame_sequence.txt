@@ -244,6 +244,11 @@ job 0: D:/demos/charlie_pov.dem -> <root>\game\dod\dodstudio_chain_01.dem (Some(
   at 900 dodstudio_chain_01_route_0
   at 900 sys_record_start
   at 900 echo "[dod-studio] START_RECORD - Tick 900"
+  at 950 echo "[dod-studio] BREADCRUMB - Tick 950"
+  at 1000 echo "[dod-studio] BREADCRUMB - Tick 1000"
+  at 1050 echo "[dod-studio] BREADCRUMB - Tick 1050"
+  at 1100 echo "[dod-studio] BREADCRUMB - Tick 1100"
+  at 1150 echo "[dod-studio] BREADCRUMB - Tick 1150"
   at 1200 sys_record_stop
   at 1200 echo "[dod-studio] STOP_RECORD - Tick 1200"
   at 1201 echo "[dod-studio] CUSTOM_CMD2_AFTER - Tick 1201"
@@ -291,6 +296,19 @@ job 1: D:/demos/alpha_pov.dem -> <root>\game\dod\dodstudio_chain_02.dem (Some("m
   at 2900 dodstudio_chain_02_route_0
   at 2900 sys_record_start
   at 2900 echo "[dod-studio] START_RECORD - Tick 2900"
+  at 2950 echo "[dod-studio] BREADCRUMB - Tick 2950"
+  at 3000 echo "[dod-studio] BREADCRUMB - Tick 3000"
+  at 3050 echo "[dod-studio] BREADCRUMB - Tick 3050"
+  at 3100 echo "[dod-studio] BREADCRUMB - Tick 3100"
+  at 3150 echo "[dod-studio] BREADCRUMB - Tick 3150"
+  at 3200 echo "[dod-studio] BREADCRUMB - Tick 3200"
+  at 3250 echo "[dod-studio] BREADCRUMB - Tick 3250"
+  at 3300 echo "[dod-studio] BREADCRUMB - Tick 3300"
+  at 3350 echo "[dod-studio] BREADCRUMB - Tick 3350"
+  at 3400 echo "[dod-studio] BREADCRUMB - Tick 3400"
+  at 3450 echo "[dod-studio] BREADCRUMB - Tick 3450"
+  at 3500 echo "[dod-studio] BREADCRUMB - Tick 3500"
+  at 3550 echo "[dod-studio] BREADCRUMB - Tick 3550"
   at 3600 sys_record_stop
   at 3600 echo "[dod-studio] STOP_RECORD - Tick 3600"
   at 3601 echo "[dod-studio] CUSTOM_CMD2_AFTER - Tick 3601"
@@ -300,6 +318,11 @@ job 1: D:/demos/alpha_pov.dem -> <root>\game\dod\dodstudio_chain_02.dem (Some("m
   at 3900 dodstudio_chain_02_route_1
   at 3900 sys_record_start
   at 3900 echo "[dod-studio] START_RECORD - Tick 3900"
+  at 3950 echo "[dod-studio] BREADCRUMB - Tick 3950"
+  at 4000 echo "[dod-studio] BREADCRUMB - Tick 4000"
+  at 4050 echo "[dod-studio] BREADCRUMB - Tick 4050"
+  at 4100 echo "[dod-studio] BREADCRUMB - Tick 4100"
+  at 4150 echo "[dod-studio] BREADCRUMB - Tick 4150"
   at 4200 sys_record_stop
   at 4200 echo "[dod-studio] STOP_RECORD - Tick 4200"
   at 4201 echo "[dod-studio] CUSTOM_CMD2_AFTER - Tick 4201"
@@ -321,9 +344,43 @@ job 1: D:/demos/alpha_pov.dem -> <root>\game\dod\dodstudio_chain_02.dem (Some("m
   at 19900 dodstudio_chain_02_route_2
   at 19900 sys_record_start
   at 19900 echo "[dod-studio] START_RECORD - Tick 19900"
+  at 19950 echo "[dod-studio] BREADCRUMB - Tick 19950"
   at 20000 echo "[dod-studio] BREADCRUMB - Tick 20000"
+  at 20050 echo "[dod-studio] BREADCRUMB - Tick 20050"
+  at 20100 echo "[dod-studio] BREADCRUMB - Tick 20100"
+  at 20150 echo "[dod-studio] BREADCRUMB - Tick 20150"
   at 20200 sys_ramp_on
+  at 20200 echo "[dod-studio] BREADCRUMB - Tick 20200"
+  at 20250 echo "[dod-studio] BREADCRUMB - Tick 20250"
+  at 20300 echo "[dod-studio] BREADCRUMB - Tick 20300"
+  at 20350 echo "[dod-studio] BREADCRUMB - Tick 20350"
+  at 20400 echo "[dod-studio] BREADCRUMB - Tick 20400"
+  at 20450 echo "[dod-studio] BREADCRUMB - Tick 20450"
+  at 20500 echo "[dod-studio] BREADCRUMB - Tick 20500"
+  at 20550 echo "[dod-studio] BREADCRUMB - Tick 20550"
+  at 20600 echo "[dod-studio] BREADCRUMB - Tick 20600"
+  at 20650 echo "[dod-studio] BREADCRUMB - Tick 20650"
+  at 20700 echo "[dod-studio] BREADCRUMB - Tick 20700"
+  at 20750 echo "[dod-studio] BREADCRUMB - Tick 20750"
+  at 20800 echo "[dod-studio] BREADCRUMB - Tick 20800"
+  at 20850 echo "[dod-studio] BREADCRUMB - Tick 20850"
+  at 20900 echo "[dod-studio] BREADCRUMB - Tick 20900"
+  at 20950 echo "[dod-studio] BREADCRUMB - Tick 20950"
+  at 21000 echo "[dod-studio] BREADCRUMB - Tick 21000"
+  at 21050 echo "[dod-studio] BREADCRUMB - Tick 21050"
   at 21100 sys_ramp_off
+  at 21100 echo "[dod-studio] BREADCRUMB - Tick 21100"
+  at 21150 echo "[dod-studio] BREADCRUMB - Tick 21150"
+  at 21200 echo "[dod-studio] BREADCRUMB - Tick 21200"
+  at 21250 echo "[dod-studio] BREADCRUMB - Tick 21250"
+  at 21300 echo "[dod-studio] BREADCRUMB - Tick 21300"
+  at 21350 echo "[dod-studio] BREADCRUMB - Tick 21350"
+  at 21400 echo "[dod-studio] BREADCRUMB - Tick 21400"
+  at 21450 echo "[dod-studio] BREADCRUMB - Tick 21450"
+  at 21500 echo "[dod-studio] BREADCRUMB - Tick 21500"
+  at 21550 echo "[dod-studio] BREADCRUMB - Tick 21550"
+  at 21600 echo "[dod-studio] BREADCRUMB - Tick 21600"
+  at 21650 echo "[dod-studio] BREADCRUMB - Tick 21650"
   at 21700 sys_record_stop
   at 21700 echo "[dod-studio] STOP_RECORD - Tick 21700"
   at 21701 echo "[dod-studio] CUSTOM_CMD2_AFTER - Tick 21701"
@@ -380,6 +437,13 @@ job 2: D:/demos/bravo_hltv.dem -> <root>\game\dod\dodstudio_chain_03.dem (Some("
   at 8900 dodstudio_chain_03_route_0
   at 8900 sys_record_start
   at 8900 echo "[dod-studio] START_RECORD - Tick 8900"
+  at 8950 echo "[dod-studio] BREADCRUMB - Tick 8950"
+  at 9000 echo "[dod-studio] BREADCRUMB - Tick 9000"
+  at 9050 echo "[dod-studio] BREADCRUMB - Tick 9050"
+  at 9100 echo "[dod-studio] BREADCRUMB - Tick 9100"
+  at 9150 echo "[dod-studio] BREADCRUMB - Tick 9150"
+  at 9200 echo "[dod-studio] BREADCRUMB - Tick 9200"
+  at 9250 echo "[dod-studio] BREADCRUMB - Tick 9250"
   at 9300 sys_record_stop
   at 9300 echo "[dod-studio] STOP_RECORD - Tick 9300"
   at 9301 echo "[dod-studio] CUSTOM_CMD2_AFTER - Tick 9301"
@@ -404,7 +468,12 @@ job 2: D:/demos/bravo_hltv.dem -> <root>\game\dod\dodstudio_chain_03.dem (Some("
   at 29900 dodstudio_chain_03_route_1
   at 29900 sys_record_start
   at 29900 echo "[dod-studio] START_RECORD - Tick 29900"
+  at 29950 echo "[dod-studio] BREADCRUMB - Tick 29950"
   at 30000 echo "[dod-studio] BREADCRUMB - Tick 30000"
+  at 30050 echo "[dod-studio] BREADCRUMB - Tick 30050"
+  at 30100 echo "[dod-studio] BREADCRUMB - Tick 30100"
+  at 30150 echo "[dod-studio] BREADCRUMB - Tick 30150"
+  at 30200 echo "[dod-studio] BREADCRUMB - Tick 30200"
   at 30250 sys_record_stop
   at 30250 echo "[dod-studio] STOP_RECORD - Tick 30250"
   at 30251 echo "[dod-studio] CUSTOM_CMD2_AFTER - Tick 30251"
@@ -455,6 +524,15 @@ job 3: D:/demos/bravo_hltv.dem -> <root>\game\dod\dodstudio_chain_04.dem (Some("
   at 8900 dodstudio_chain_04_route_0
   at 8900 sys_record_start
   at 8900 echo "[dod-studio] START_RECORD - Tick 8900"
+  at 8950 echo "[dod-studio] BREADCRUMB - Tick 8950"
+  at 9000 echo "[dod-studio] BREADCRUMB - Tick 9000"
+  at 9050 echo "[dod-studio] BREADCRUMB - Tick 9050"
+  at 9100 echo "[dod-studio] BREADCRUMB - Tick 9100"
+  at 9150 echo "[dod-studio] BREADCRUMB - Tick 9150"
+  at 9200 echo "[dod-studio] BREADCRUMB - Tick 9200"
+  at 9250 echo "[dod-studio] BREADCRUMB - Tick 9250"
+  at 9300 echo "[dod-studio] BREADCRUMB - Tick 9300"
+  at 9350 echo "[dod-studio] BREADCRUMB - Tick 9350"
   at 9400 sys_record_stop
   at 9400 echo "[dod-studio] STOP_RECORD - Tick 9400"
   at 9401 echo "[dod-studio] CUSTOM_CMD2_AFTER - Tick 9401"

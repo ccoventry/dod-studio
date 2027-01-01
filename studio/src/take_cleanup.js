@@ -110,9 +110,10 @@ export function doneToasts(payload, formatSize) {
  * deps:
  *   confirm() -> Promise<boolean>   the permanent-deletion confirm
  *   render({ choice, whenNeeded, whenNeededEnabled, hint })  paints the controls
+ *   onPicked()                      a choice was made, ahead of onChange(); not one whose confirm was cancelled
  *   onChange()                      persist the settings
  */
-export function createTakeCleanupSetting({ confirm, render, onChange }) {
+export function createTakeCleanupSetting({ confirm, render, onPicked, onChange }) {
   let choice = AFTER_FINISH.KEEP;
   let whenNeeded = false;
 
@@ -144,6 +145,7 @@ export function createTakeCleanupSetting({ confirm, render, onChange }) {
       }
       choice = value;
       paint();
+      onPicked?.();
       onChange?.();
     },
     setWhenNeeded(value) {
@@ -201,6 +203,14 @@ function sizeText(bytes) {
   return renderSizeText(bytes, 2);
 }
 
+const drawnWatchers = []; // onTakeCleanupDrawn()'s
+
+/** Calls `watcher` each time the setting is drawn: loaded, changed, or put back
+ *  when the question about deleting was cancelled. */
+export function onTakeCleanupDrawn(watcher) {
+  drawnWatchers.push(watcher);
+}
+
 function renderSetting({ choice, whenNeeded, whenNeededEnabled, hint }) {
   const select = document.querySelector('#config-take-after-finish');
   const box = document.querySelector('#config-take-delete-when-needed');
@@ -215,6 +225,7 @@ function renderSetting({ choice, whenNeeded, whenNeededEnabled, hint }) {
     if (label) label.title = title;
   }
   if (hintEl) hintEl.textContent = placesNow(hint);
+  drawnWatchers.forEach((watcher) => watcher());
 }
 
 /** The Render tab's take-delete bar, shared with Delete Take: one delete at a
@@ -258,12 +269,13 @@ export function initTakeCleanup({ onSettingsChange } = {}) {
       confirmLabel: STRINGS.TAKE_CLEANUP.CONFIRM_BUTTON,
     }),
     render: renderSetting,
+    onPicked: () => { keptChoice = null; },
     onChange: onSettingsChange,
   });
   setting.set(loaded.choice, loaded.whenNeeded);
 
   document.querySelector('#config-take-after-finish')
-    ?.addEventListener('change', (e) => { keptChoice = null; setting.choose(e.target.value); });
+    ?.addEventListener('change', (e) => setting.choose(e.target.value));
   document.querySelector('#config-take-delete-when-needed')
     ?.addEventListener('change', (e) => setting.setWhenNeeded(e.target.checked));
 

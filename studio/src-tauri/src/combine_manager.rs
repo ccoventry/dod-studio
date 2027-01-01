@@ -1,6 +1,7 @@
 //! Combine Clips (#107): Tauri commands over `native::hlcr::combine`, which
 //! joins rendered clips into one video.
 
+use crate::render_live_ffmpeg::{resolve_ffmpeg, resolve_off_worker};
 use native::hlcr::combine::{self, CombinePlan, CombineProgress};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,7 +23,7 @@ pub async fn combine_plan(
     clips: Vec<String>,
     ffmpeg_path: Option<String>,
 ) -> Result<CombinePlan, String> {
-    let ffmpeg = crate::render_live_ffmpeg::resolve_ffmpeg(ffmpeg_path.as_ref());
+    let ffmpeg = resolve_off_worker(ffmpeg_path, resolve_ffmpeg).await;
     combine::plan(&ffmpeg, &paths(&clips)).await
 }
 
@@ -40,7 +41,7 @@ pub async fn combine_clips(
 ) -> Result<(), String> {
     let cancel = Arc::clone(&state.cancel);
     cancel.store(false, Ordering::SeqCst);
-    let ffmpeg = crate::render_live_ffmpeg::resolve_ffmpeg(ffmpeg_path.as_ref());
+    let ffmpeg = resolve_off_worker(ffmpeg_path, resolve_ffmpeg).await;
     let emit = |p: CombineProgress| {
         let _ = app_handle.emit("combine_progress", p);
     };

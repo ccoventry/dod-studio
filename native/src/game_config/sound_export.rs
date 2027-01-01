@@ -4,8 +4,8 @@
 //! HLAE leaves it at 0, and at 0 it writes no `sound.wav` beside a take's
 //! streams, so Studio turns it on with its own capture commands when nothing
 //! else states it. What the user states wins, with the precedence
-//! `ring_limit` uses: Initial Commands (with a config they `exec` in a Seek
-//! Between Clips batch) first, a config the game runs at start-up next,
+//! `ring_limit` uses: Initial Commands (with a config they `exec` in a seeking
+//! batch) first, a config the game runs at start-up next,
 //! Studio's own value last. A stated 0 is kept, never overruled, and the
 //! batch says in the activity log that its takes will have no sound.
 //!
@@ -41,8 +41,8 @@ const RESEND_CONFIG_VALUE: bool = true;
 pub enum SoundExportSource {
     /// Typed in Initial Commands.
     Initial,
-    /// A line of a config an `exec` in Initial Commands runs, in a Seek
-    /// Between Clips batch: the file's name, the line and the `exec`.
+    /// A line of a config an `exec` in Initial Commands runs, in a
+    /// seeking batch: the file's name, the line and the `exec`.
     Exec {
         file: String,
         line: usize,
@@ -283,7 +283,7 @@ pub(crate) fn log_sound_export(config: &PatcherConfig) {
 /// For a batch planned seeking that falls back to patching (`config` has
 /// `hook_runs_batch` off already): writes the sound line again when the
 /// patched batch's differs from the one the seeking plan wrote.
-pub(super) fn log_again_for_patched(config: &PatcherConfig) {
+pub fn log_again_for_patched(config: &PatcherConfig) {
     let seeking = PatcherConfig {
         hook_runs_batch: true,
         ..config.clone()

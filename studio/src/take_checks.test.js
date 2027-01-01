@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { findingLine, findingLines, checkChip, checksProgress, createTakeChecks, CHECK_STATE } from './take_checks.js';
 import { RECHECK_MS, RETRY_MS } from './take_preview.js';
+import { STRINGS } from './strings.js';
 
 const job = (over = {}) => ({ id: '0', take_folder: 'D:/caps/s/chain_01_b0/take0000', stream_folder: 'all', ...over });
 
@@ -25,6 +26,16 @@ describe('take checks (#1084)', () => {
     expect(findingLine({ check: 'something_new' })).toBeNull();
   });
 
+  it('says whether the demo or a game freeze held the picture still', () => {
+    const still = { check: 'frozen', warn: true, at_secs: 4, secs: 21 };
+    const demo = findingLine({ ...still, cause: 'demo' });
+    expect(demo.text).toContain('no camera data');
+    expect(demo.cause).toContain('The demo itself');
+    const game = findingLine({ ...still, cause: 'capture' });
+    expect(game.text).toBe("The picture doesn't move for 21.0 s from 4.0 s: the game froze while it was being captured.");
+    expect(game.cause).toBe('Capturing again helps');
+  });
+
   it('says a take far off its planned length is a capture problem, with both frame counts', () => {
     const line = findingLine({ check: 'length', cause: 'capture', warn: true, frames: 1500, planned_frames: 5700, secs: 5 });
     expect(line.text).toContain('1500 frames (5.0 s) but 5700 were planned');
@@ -44,6 +55,21 @@ describe('take checks (#1084)', () => {
     expect(chip.label).toBe('OK');
     expect(chip.title).toBe("The clip's length and kills weren't checked: this take has no plan recorded (captured before Studio kept one, or from a demo scanned before then).");
     expect(findingLine({ check: 'no_plan', cause: 'unknown', warn: false }).cause).toBe('');
+  });
+
+  it("says nothing about the picture of a take's HUD stream, which is mostly black and still", () => {
+    const FROZEN = { check: 'frozen', cause: 'capture', warn: true, at_secs: 0, secs: 6 };
+    const NO_SOUND = { check: 'no_sound', cause: 'capture', warn: true };
+    const chip = (stream, findings) => checkChip({ status: CHECK_STATE.DONE, result: { stream, findings } });
+    for (const stream of ['hudcolor', 'hudColor']) {
+      expect(findingLines({ stream, findings: [BLACK, FROZEN, HOLDS] })).toEqual([]);
+      for (const findings of [[BLACK], []]) {
+        expect(chip(stream, findings)).toMatchObject({ label: 'OK', title: STRINGS.RENDER.TAKE_CHECK_HUD_GOOD });
+      }
+      expect(findingLines({ stream, findings: [BLACK, NO_SOUND] })).toEqual([findingLine(NO_SOUND)]);
+    }
+    expect(chip('all', [BLACK, FROZEN]).label).toBe('⚠ 2');
+    expect(chip('all', []).title).toBe(STRINGS.RENDER.TAKE_CHECK_ALL_GOOD);
   });
 
   it('lists warnings before notes', () => {

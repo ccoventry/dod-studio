@@ -215,6 +215,22 @@ fn a_subcommand_is_not_an_assignment() {
     assert!(scan(&dir).effective("mirv_fov").is_none());
 }
 
+/// An accented letter in a player's name can be one byte that is no UTF-8:
+/// the config still counts, that line and the ones around it.
+#[test]
+fn a_config_with_a_byte_that_is_not_utf_8_is_read_whole() {
+    let dir = scratch("not_utf_8");
+    let config = b"r_decals \"300\"\nname \"caf\xe9\"\nexec movie.cfg\n";
+    std::fs::write(dir.join("config.cfg"), config).unwrap();
+    std::fs::write(dir.join("movie.cfg"), "mirv_fov \"105\"\n").unwrap();
+
+    let scan = scan(&dir);
+    assert_eq!(scan.files_read, 2);
+    assert_eq!(scan.effective("r_decals").unwrap().value, "300");
+    assert_eq!(scan.effective("name").unwrap().value, "caf\u{FFFD}");
+    assert_eq!(scan.effective("mirv_fov").unwrap().value, "105");
+}
+
 #[test]
 fn a_config_nothing_execs_sets_nothing_but_is_still_reported() {
     // A movie.cfg no one runs is not a warning about the current capture —
@@ -373,6 +389,61 @@ fn an_autoexec_cfg_a_valve_rc_runs_is_read_once() {
     assert_eq!(scan.files_read, 2);
 }
 
+/// #2273: a `valve.rc` of the folder's own replaces the stock one, so an
+/// `autoexec.cfg` it doesn't exec isn't run, and isn't read as if it were.
+#[test]
+fn an_autoexec_cfg_a_valve_rc_leaves_out_is_not_run() {
+    let dir = scratch("valve_rc_without_autoexec");
+    std::fs::write(dir.join("valve.rc"), "stuffcmds\n").unwrap();
+    std::fs::write(dir.join("autoexec.cfg"), "r_decals \"0\"\n").unwrap();
+    let found = scan(&dir);
+    assert_eq!(found.effective("r_decals"), None);
+    assert_eq!(found.unreferenced, [dir.join("autoexec.cfg")]);
+
+    // One the scan can't read says nothing of it, so the file still counts.
+    std::fs::write(dir.join("valve.rc"), b"// caf\xE9\nexec autoexec.cfg\n").unwrap();
+    assert_eq!(scan(&dir).effective("r_decals").unwrap().value, "0");
+    std::fs::remove_file(dir.join("valve.rc")).unwrap();
+    assert_eq!(scan(&dir).effective("r_decals").unwrap().value, "0");
+}
+
+/// #2273: the start-up configs themselves are found the same way.
+#[test]
+fn a_start_up_config_in_the_addon_folder_runs() {
+    let root = scratch("startup_config_addon");
+    let (dod, addon) = (root.join("dod"), root.join("dod_addon"));
+    std::fs::create_dir_all(&dod).unwrap();
+    std::fs::create_dir_all(&addon).unwrap();
+    std::fs::write(addon.join("autoexec.cfg"), "r_decals 0\n").unwrap();
+    assert_eq!(scan(&dod).effective("r_decals").unwrap().value, "0");
+    std::fs::write(dod.join("autoexec.cfg"), "r_decals 300\n").unwrap();
+    assert_eq!(scan(&dod).effective("r_decals").unwrap().value, "300");
+    std::fs::write(addon.join("valve.rc"), "stuffcmds\n").unwrap();
+    assert_eq!(scan(&dod).effective("r_decals"), None);
+}
+
+/// #2273: the game looks for an `exec`'s file in `dod`, then `dod_addon`,
+/// then `dod_downloads`, for a start-up config's as for an Initial Command's.
+#[test]
+fn a_start_up_exec_finds_its_file_in_the_addon_folder() {
+    let root = scratch("startup_exec_addon");
+    let (dod, addon) = (root.join("dod"), root.join("dod_addon"));
+    std::fs::create_dir_all(&dod).unwrap();
+    std::fs::create_dir_all(&addon).unwrap();
+    std::fs::write(dod.join("config.cfg"), "exec movie.cfg\n").unwrap();
+    std::fs::write(addon.join("movie.cfg"), "mirv_fov 100\n").unwrap();
+    let found = scan(&dod);
+    let setting = found.effective("mirv_fov").unwrap();
+    assert_eq!(
+        (setting.value.as_str(), setting.file_name().as_str()),
+        ("100", "movie.cfg")
+    );
+
+    // The game folder's own copy wins.
+    std::fs::write(dod.join("movie.cfg"), "mirv_fov 90\n").unwrap();
+    assert_eq!(scan(&dod).effective("mirv_fov").unwrap().value, "90");
+}
+
 /// `config.cfg` runs again once the command line is done
 /// (`ForceReloadProfile`), even when a `valve.rc` exec'd it first.
 #[test]
@@ -466,15 +537,16 @@ fn a_folder_of_many_configs_stops_at_the_file_limit() {
     assert_eq!(scan(&dir).files_read, MAX_FILES);
 }
 
-/// A file that will not read as text is read again at each `exec`, and each
+/// A file too large to parse is looked at again at each `exec`, and each
 /// try counts toward the read limit, so such a loop of execs stops.
 #[test]
-fn rereads_of_an_unreadable_config_count_toward_the_read_limit() {
-    let dir = scratch("unreadable_reruns");
+fn rereads_of_a_config_too_large_to_parse_count_toward_the_read_limit() {
+    let dir = scratch("too_large_reruns");
     let mut autoexec = "exec bad.cfg\n".repeat(MAX_READS + 10);
     autoexec.push_str("exec good.cfg\n");
     std::fs::write(dir.join("autoexec.cfg"), autoexec).unwrap();
-    std::fs::write(dir.join("bad.cfg"), [0xff, 0xfe, 0x00, 0x80]).unwrap();
+    let too_large = " ".repeat(MAX_FILE_BYTES as usize + 1);
+    std::fs::write(dir.join("bad.cfg"), too_large).unwrap();
     std::fs::write(dir.join("good.cfg"), "fps_max \"72\"\n").unwrap();
 
     let scan = scan(&dir);
@@ -1292,17 +1364,21 @@ fn scheduled_banned_commands_ignores_everything_else() {
 }
 
 #[test]
-fn noop_commands_in_init_covers_only_mirv_movie_filename() {
+fn noop_commands_in_init_covers_only_what_a_batch_sets_or_ignores() {
     // exec and quit are the demo filter's now (demo_filtered_commands).
     let hits = noop_commands_in_init(&[
         "sensitivity 3".to_string(),
         "mirv_movie_filename foo".to_string(),
+        "ds_demo_seek_skip_between 1".to_string(),
         "exec somefile.cfg".to_string(),
         "quit".to_string(),
     ]);
 
     let flagged: Vec<&str> = hits.iter().map(|(cvar, _)| cvar.as_str()).collect();
-    assert_eq!(flagged, vec!["mirv_movie_filename"]);
+    assert_eq!(
+        flagged,
+        ["mirv_movie_filename", "ds_demo_seek_skip_between"]
+    );
 }
 
 #[test]
