@@ -37,12 +37,6 @@ describe("a delete's question", () => {
     expect(deleteNotes([all[0], all[1]], ['D:/a'], { jobs, takeIndex, all })).toEqual([]);
   });
 
-  it('says how many takes have no finished video', () => {
-    const jobs = [job('a', 'Finished', { history: FINISHED }), job('b', 'Queued')];
-    expect(deleteNotes(all, ['D:/a', 'D:/b'], { jobs, takeIndex, all })).toEqual([S.takesWithoutVideo(1, 2)]);
-    expect(deleteNotes([all[2]], ['D:/b'], { jobs, takeIndex, all })).toEqual(['This take has no finished video.']);
-  });
-
   it('counts the clips it does not name', () => {
     expect(S.alsoLoseTheirTake(['a', 'b', 'c'], 5)).toBe('5 other clips lose their take too: a, b, c, 2 more.');
     expect(S.alsoLoseTheirTake([], 1)).toBe('Another clip loses its take too.');

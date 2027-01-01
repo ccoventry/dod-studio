@@ -33,7 +33,8 @@ export function wasRendered(job) {
  * (`take_cleanup::finished_at`): every stream of the take (both halves of a
  * HUD pair) has a last render attempt, by start time, that finished with a
  * video of the whole take, is of the take as it is now (#2365), and whose clip
- * file is still on disk. A row waiting or rendering (a Retry queues a finished
+ * file is still on disk. A partial take isn't the whole clip, so it never counts
+ * (`take_cleanup::kept_after_finish`). A row waiting or rendering (a Retry queues a finished
  * take again) keeps the take unfinished. The time is the latest of those
  * attempts' start times. #716 reads the streams from the take folder; here
  * they are the take's rows, since this only picks rows to tick and Delete Take
@@ -43,7 +44,7 @@ export function takeFinishedAt(takeJobs) {
   if (!takeJobs?.length) return null;
   let latest = 0;
   for (const j of takeJobs) {
-    if (j.status === JOB_STATUS.QUEUED || j.status === JOB_STATUS.RENDERING) return null;
+    if (j.status === JOB_STATUS.QUEUED || j.status === JOB_STATUS.RENDERING || j.partial) return null;
     let last = null;
     for (const h of j.history || []) {
       if (!last || (h.started_unix_ms || 0) > (last.started_unix_ms || 0)) last = h;

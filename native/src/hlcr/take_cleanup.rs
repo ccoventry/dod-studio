@@ -244,20 +244,54 @@ pub fn kept_after_finish(
     if let Some(partial) = why_partial(take_folder) {
         return Some(KeptAfterFinish::Partial(partial));
     }
-    let history = take_meta::read_take_history(take_folder);
-    let counted = renders_since_recorded(take_folder, history.counted);
-    let streams = streams_on_disk(take_folder);
-    let held = held_by_uncertain(&counted, &history.uncertain, &streams);
-    if !held && finished_at(&counted, &streams, output_exists).is_some() {
+    let renders = TakeRenders::read(take_folder);
+    if renders.have_finished_videos(output_exists) {
         return other_file_in(take_folder).map(KeptAfterFinish::HoldsOtherFile);
     }
-    let short = streams.iter().find_map(|stream| {
-        let last = last_attempt(&counted, stream)?;
+    let short = renders.streams.iter().find_map(|stream| {
+        let last = last_attempt(&renders.counted, stream)?;
         last.stops_short
             .map(KeptAfterFinish::StopsShort)
             .or(last.may_stop_short.then_some(KeptAfterFinish::MayStopShort))
     });
     Some(short.unwrap_or(KeptAfterFinish::Unfinished))
+}
+
+/// Whether every stream of the take at `take_folder` has a finished video that
+/// is there now (`output_exists`), by its history and its streams on the disk:
+/// without one, its files are the only copy of the clip.
+pub fn has_finished_video(
+    take_folder: &Path,
+    output_exists: impl FnMut(&RenderAttempt) -> bool,
+) -> bool {
+    TakeRenders::read(take_folder).have_finished_videos(output_exists)
+}
+
+/// A take's streams and the renders of it, as the disk has them.
+struct TakeRenders {
+    streams: Vec<String>,
+    /// The renders of the take as it is now.
+    counted: Vec<RenderAttempt>,
+    /// [`held_by_uncertain`].
+    held: bool,
+}
+
+impl TakeRenders {
+    fn read(take_folder: &Path) -> Self {
+        let history = take_meta::read_take_history(take_folder);
+        let counted = renders_since_recorded(take_folder, history.counted);
+        let streams = streams_on_disk(take_folder);
+        let held = held_by_uncertain(&counted, &history.uncertain, &streams);
+        Self {
+            streams,
+            counted,
+            held,
+        }
+    }
+
+    fn have_finished_videos(&self, output_exists: impl FnMut(&RenderAttempt) -> bool) -> bool {
+        !self.held && finished_at(&self.counted, &self.streams, output_exists).is_some()
+    }
 }
 
 /// A take folder's path as a comparable key: the scanner and the Render tab

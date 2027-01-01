@@ -71,6 +71,15 @@ describe('the confirm', () => {
     expect(confirmContent(sizes, fmt, 0, ['One.', 'Two.']).footer).toMatch(/^One\. Two\. The space comes back/);
   });
 
+  it('says how many takes have no finished video on disk now', () => {
+    const [a, b] = sizes;
+    const withVideo = (take, has) => ({ ...take, has_finished_video: has });
+    expect(confirmContent([withVideo(a, true), withVideo(b, false)], fmt, 0, ['Note.']).footer)
+      .toMatch(/^1 of these 2 takes has no finished video\. Note\. The space/);
+    expect(confirmContent([withVideo(b, false)], fmt).footer).toMatch(/^This take has no finished video\. The space/);
+    expect(confirmContent([withVideo(a, true)], fmt).footer).toMatch(/^The space/);
+  });
+
   it('says when queued renders leave the queue', () => {
     expect(confirmContent(sizes.slice(0, 1), fmt, 1).footer)
       .toBe('Its queued render is removed from the queue. The space comes back when the Recycle Bin is emptied. The render history stays.');

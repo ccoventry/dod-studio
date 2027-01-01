@@ -1,8 +1,8 @@
 // Delete Take (#644): the Render tab's button that sends a finished take's
 // folder to the Recycle Bin.
 //
-// Measure first (the backend checks each folder really is a take and sizes
-// it), confirm with the folders and the size, then move them. The backend
+// Measure first (the backend checks each folder really is a take, sizes it and
+// looks whether its finished video is there), confirm with the folders and the size, then move them. The backend
 // refuses a take that is rendering on its own; the button is off for one
 // too, so the refusal is never the first thing anyone sees. A queued take
 // may go: removing its rows pulls the job from the queue, and the confirm
@@ -43,12 +43,15 @@ export function totalBytes(sizes) {
   return (sizes || []).reduce((sum, s) => sum + (Number(s.size_bytes) || 0), 0);
 }
 
-/** The confirm dialog's content for measured takes; `queued` is how many
- *  queued renders go with them, `notes` what else to know before a yes. */
+/** The confirm dialog's content for measured takes, those with no finished video
+ *  first; `queued` is how many queued renders go with them, `notes` what else to
+ *  know before a yes. */
 export function confirmContent(sizes, formatSize, queued = 0, notes = []) {
   const n = sizes.length;
   const total = formatSize(totalBytes(sizes));
+  const without = sizes.filter((s) => s.has_finished_video === false).length;
   const footer = [
+    ...(without > 0 ? [STRINGS.RENDER.takesWithoutVideo(without, n)] : []),
     ...notes, ...(queued > 0 ? [STRINGS.RENDER.deleteTakeQueuedNote(queued)] : []), STRINGS.RENDER.DELETE_TAKE_CONFIRM_FOOTER,
   ].join(' ');
   return {

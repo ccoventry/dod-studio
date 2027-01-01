@@ -127,6 +127,8 @@ describe('finished takes (#644)', () => {
     expect(takeFinishedAt([job({ status: 'Finished', history: [done(5, { stops_short: { frames: 70, of: 120 } })] })])).toBe(null);
     // It may: FFmpeg printed an error and nobody can count the take.
     expect(takeFinishedAt([job({ status: 'Finished', history: [done(5, { may_stop_short: true })] })])).toBe(null);
+    // Partial: not the whole clip, so only the user picks it to go, as in automatic clean-up.
+    expect(takeFinishedAt([job({ status: 'Finished', partial: { why: 'started_late', ms: 400 }, history: [done(5)] })])).toBe(null);
     // Queued again by Retry, or rendering now.
     expect(takeFinishedAt([job({ status: 'Queued', history: [done(5)] })])).toBe(null);
     expect(takeFinishedAt([job({ status: 'Rendering', history: [done(5)] })])).toBe(null);

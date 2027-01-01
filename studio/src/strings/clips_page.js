@@ -118,11 +118,7 @@ export const CLIPS_PAGE_STRINGS = {
     BLENDER_TAKE: 'This take was made for Blender. The Blender page renders it.',
     NO_TAKE: 'This clip has no take yet.',
     NO_VIDEO: 'This clip has no finished video yet.',
-    // In the question before takes are deleted.
-    takesWithoutVideo: (n, total) => (total === 1
-      ? 'This take has no finished video.'
-      : `${n} of these ${total} takes ${plural(n, 'has', 'have')} no finished video.`),
-    // `names`: some of them, `n` how many in all.
+    // In the question before takes are deleted. `names`: some of them, `n` how many in all.
     alsoLoseTheirTake: (names, n) => {
       const more = n - names.length;
       const list = [...names, ...(more ? [`${more} more`] : [])].join(', ');

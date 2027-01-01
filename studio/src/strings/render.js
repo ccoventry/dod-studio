@@ -232,7 +232,7 @@ export const RENDER_STRINGS = {
     SELECT_UNRENDERED_BUTTON: 'Select unrendered',
     SELECT_UNRENDERED_TITLE: 'Tick only the takes with no finished render of their own.',
     SELECT_FINISHED_BUTTON: 'Select finished',
-    SELECT_FINISHED_TITLE: 'Tick only the takes whose clips are done: the last render of each part finished and the clip file is still there. Then Delete Take folders clears them in one go.',
+    SELECT_FINISHED_TITLE: 'Tick only the takes whose clips are done: the last render of each part finished and the clip file is still there. Partial takes stay unticked. Then Delete Take folders clears them in one go.',
     FINISHED_AGE_TITLE: 'Which finished takes Select finished ticks: all of them, or only those rendered at least this long ago.',
     FINISHED_AGE_ANY: 'of any age',
     FINISHED_AGE_DAY: 'over a day old',
@@ -269,6 +269,9 @@ export const RENDER_STRINGS = {
     deleteTakeQueuedNote: (n) => (n === 1
       ? 'Its queued render is removed from the queue.'
       : `${n} queued renders are removed from the queue.`),
+    takesWithoutVideo: (n, total) => (total === 1
+      ? 'This take has no finished video.'
+      : `${n} of these ${total} takes ${plural(n, 'has', 'have')} no finished video.`),
     DELETE_TAKE_CONFIRM_BUTTON: 'Move to Recycle Bin',
     deleteTakeMeasuring: (done, total) => `Measuring takes: ${done} of ${total}`,
     deleteTakeRecycling: (done, total) => `Moving to the Recycle Bin: ${done} of ${total}`,
