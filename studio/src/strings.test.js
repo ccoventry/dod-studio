@@ -244,3 +244,17 @@ describe('partialProblemsWarning', () => {
     );
   });
 });
+
+describe('a sentence that ends in a clock time (#2273)', () => {
+  it('ends in one full stop, in every language of Windows', () => {
+    expect(STRINGS.HD.checkedAt('8:27:00 p.m.')).toBe('Checked at 8:27:00 p.m.');
+    expect(STRINGS.HD.checkedAt('20:27:00')).toBe('Checked at 20:27:00.');
+    const undo = (...folders) => STRINGS.DEMO_RENAME.undoTitle(2, folders, '1/1/2027, 8:27:00 p.m.');
+    expect(undo()).toBe('Put back the 2 demos renamed 1/1/2027, 8:27:00 p.m.');
+    expect(undo('D:\\demos')).toBe('Put back the 2 demos in D:\\demos renamed 1/1/2027, 8:27:00 p.m.');
+    const crashed = (date, build) => STRINGS.CRASH_MAPS.seen(1, date, build);
+    expect(crashed('2027. 01. 15.')).toBe('Seen once, last on 2027. 01. 15.');
+    expect(crashed('1/15/2027', 'Anniversary')).toBe('Seen once, last on 1/15/2027, Anniversary build.');
+    expect(undo('D:\\a', 'D:\\b', 'D:\\c')).toContain('in D:\\a and 2 more folders renamed');
+  });
+});

@@ -258,7 +258,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // review's round 3 cases (a journal another program holds open at the
     // batch's end or at Undo, and the log read split by which journals it
     // adds) took it over the prompt.
-    ("native/src/demo_rename.rs", 1050),
+    // Raised by #2273: the folders a batch renamed in, for the Undo tooltip.
+    ("native/src/demo_rename.rs", 1060),
 ];
 
 #[test]

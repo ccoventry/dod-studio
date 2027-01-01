@@ -4,6 +4,7 @@
 import { DEFAULT_AGR_FPS } from '../agr_rate.js';
 import { withCommas } from '../number_text.js';
 import { counted } from '../plural.js';
+import { ended } from '../sentence_end.js';
 
 // Demos Review's left-out line names before "and N more".
 const REVIEW_LEFT_OUT_NAMED = 3;
@@ -709,7 +710,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     title: (count) => `${count} demo${count === 1 ? ' is' : 's are'} on a map the game crashed on`,
     message: (maps) => `A capture on ${maps === 1 ? 'this map' : 'these maps'} ended in a crash before, for a reason the demo file can't show. Start the batch anyway?`,
     demos: (names) => (names.length <= 2 ? names.join(', ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`),
-    seen: (count, date, build) => `Seen ${count === 1 ? 'once' : `${count} times`}, last on ${date}${build ? `, ${build} build` : ''}.`,
+    seen: (count, date, build) => `Seen ${count === 1 ? 'once' : `${count} times`}, last on ${ended(`${date}${build ? `, ${build} build` : ''}`)}`,
     START_ANYWAY: 'Start anyway',
   },
   // ── packet_entity_limit.js: demos over the engine's limit (#207) ───────
