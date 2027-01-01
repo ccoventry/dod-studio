@@ -108,6 +108,26 @@ describe('Forget these clips', () => {
     expect(s.said()).toHaveLength(1);
   });
 
+  it("forgets them while the marks of the batch's other clips aren't saved yet", async () => {
+    const s = studio([waiting('session_a', 1, { blocks: [clip('session_a')] })]);
+    await s.catchUp.start();
+    s.disk.set('session_a', waiting('session_a', 1, { blocks: [clip('session_a')], earlier: 1 }));
+    await s.press();
+    expect(s.confirm).toHaveBeenCalledTimes(1);
+    expect(s.forget.mock.calls).toEqual([['session_a']]);
+    expect(s.toast).toHaveBeenLastCalledWith(expect.stringContaining('Forgot 1 clip'), 'info', expect.any(Number));
+  });
+
+  it('counts only the clips of the drive that is back', async () => {
+    const s = studio([waiting('session_a', 1, { blocks: [clip('session_a')] })]);
+    await s.catchUp.start();
+    const late = { ...clip('session_a'), take_key: 'session_a/b1' };
+    s.disk.set('session_a', waiting('session_a', 0, { blocks: [clip('session_a'), late], earlier: 1, missing_folders: [] }));
+    await s.press();
+    expect(s.said().map(([text]) => text)).toContain('The drive is connected again, so DoD Studio checked the clip instead of forgetting it.');
+    expect(s.forget).not.toHaveBeenCalled();
+  });
+
   it('checks the clips instead when the drive is back at the press, and says so', async () => {
     const s = studio([waiting('session_a', 1), waiting('session_b', 2)]);
     await s.catchUp.start();

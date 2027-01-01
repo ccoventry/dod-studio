@@ -117,6 +117,48 @@ it('are made as the project is opened, before the user works in it', async () =>
   expect(io.markedInProject.mock.calls).toEqual([['s']]);
 });
 
+it('of a project that Studio was started with are made once, with one question about the rest', async () => {
+  const demos = [{ path: 'a.dem', name: 'a.dem', streaks: [streak()] }];
+  const missed = { take_key: 's/b1', captured: false, source_streak_indices: [1] };
+  const cutOff = batch({ streak_uids: [...batch().streak_uids, 'a.dem|other'], blocks: [...batch().blocks, missed] });
+  let loading = true;
+  let answer;
+  io.unsavedMarks = vi.fn(async () => [{ ...cutOff, marks_lost: true }]);
+  io.wait = () => new Promise((resolve) => { setTimeout(resolve, 1); });
+  const ask = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+  const starting = createBatchCatchUp({
+    getDemos: () => demos, getTakeIndex: () => ({}), getSessionPath: () => PROJECT, isLoading: () => loading,
+    onStatusChange() {}, resume: { offer: ask }, io: { ...io, catchUp: async () => ({ batches: [cutOff], waiting_for_game: false }) },
+  }).start();
+  await new Promise((resolve) => { setTimeout(resolve, 5); }); // the start waits for the project
+  loading = false;
+  await projectOpened(PROJECT);
+  await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+  answer();
+  await starting;
+  expect(io.unsavedMarks).toHaveBeenCalledTimes(1);
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(toasts()).toHaveLength(1);
+});
+
+it.each([
+  ['could not be written at the start', batch()],
+  ['waited for the drive their project is on', batch({ blocks: [], unchecked: 1, missing_folders: ['E:/p'] })],
+])('that %s are still made as the project is opened', async (_, atStart) => {
+  locked = true;
+  let open = null;
+  const demos = [{ path: 'a.dem', name: 'a.dem', streaks: [streak()] }];
+  io.unsavedMarks = async () => [batch({ marks_lost: true })];
+  await createBatchCatchUp({
+    getDemos: () => demos, getTakeIndex: () => ({}), getSessionPath: () => open, onStatusChange() {}, resume: { offer },
+    io: { ...io, catchUp: async () => ({ batches: [atStart], waiting_for_game: false }) },
+  }).start();
+  expect(demos[0].streaks[0].status).toBe('Pending');
+  open = PROJECT;
+  await projectOpened(PROJECT);
+  expect(demos[0].streaks[0].status).toBe('Captured');
+});
+
 it('that the open project turns out to have are no news', async () => {
   const demos = [{ path: 'a.dem', name: 'a.dem', streaks: [streak()] }];
   const takes = {};

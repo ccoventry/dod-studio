@@ -301,6 +301,9 @@ export function createBatchCatchUp({
   resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture: (one) => startRest(() => startCapture(one)), isCaptureBusy, io: resumeIo }),
   forgetIo,
 }) {
+  // Batches whose marks are being made or were made in this Studio. Opening a
+  // project asks for those it lacks, which at a start are the ones in hand.
+  const inHand = new Set();
   const waitingClips = createForgetClips({ toast: io.toast, lookAgain, ...forgetIo });
 
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
@@ -385,7 +388,8 @@ export function createBatchCatchUp({
 
   /** Toasts what applyToProjectFile() did. Resolves what applyBatch() does. */
   async function reportFile(batch, { result, note, failed, triesAgain = false, otherVersion = false }) {
-    if (!triesAgain) io.settleMarks?.([batch.session_id]);
+    if (triesAgain) inHand.delete(batch.session_id);
+    else io.settleMarks?.([batch.session_id]);
     if (batch.marks_lost && !failed && !result.changed) return alreadyMarked(result);
     const warns = otherVersion && toastKind(batch, result) !== 'error';
     await tell(batch, result, note, failed ? 'error' : warns ? 'warning' : undefined, otherVersion);
@@ -453,11 +457,13 @@ export function createBatchCatchUp({
   /** Marks every batch, says which clips wait for a drive, then offers to
    *  capture what the newest one with clips missing never got to: one message
    *  and one question, not one per batch. */
-  async function applyBatches(batches) {
+  async function applyBatches(found) {
+    const batches = (found || []).filter((batch) => !batch.marks_lost || !inHand.has(batch.session_id));
+    batches.filter((batch) => batch.blocks?.length).forEach((batch) => inHand.add(batch.session_id));
     applying += 1;
     try {
       let unfinished = null;
-      for (const batch of batches || []) {
+      for (const batch of batches) {
         // All its clips wait for their drive: nothing to mark, and neither
         // missing (Last Batch) nor to be captured again.
         if (batch.unchecked > 0 && !batch.blocks?.length) continue;
@@ -466,7 +472,7 @@ export function createBatchCatchUp({
         // One Studio watched had its own word on the clips it left out.
         if (result && result.captured < result.total && !batch.watched) unfinished = { batch, result };
       }
-      waitingClips.tell((batches || []).filter((batch) => batch.unchecked > 0));
+      waitingClips.tell(batches.filter((batch) => batch.unchecked > 0));
       if (unfinished) {
         const { batch, result } = withoutCapturedLater(unfinished, batches);
         if (result.captured < result.total) await resume.offer(batch, result);
@@ -485,9 +491,12 @@ export function createBatchCatchUp({
     // A drive that sleeps takes seconds.
     const looking = io.toast(STRINGS.BATCH_CATCH_UP.LOOKING_AGAIN, 'info', 0, { sticky: true });
     try {
-      const batches = await io.checkAgain(waiting.map((batch) => batch.session_id));
+      // The clips an earlier start checked come along (`earlier`): with no
+      // other, their marks are made already, and no drive is back.
+      const batches = (await io.checkAgain(waiting.map((batch) => batch.session_id)))
+        .map((batch) => (batch.earlier > 0 && batch.earlier === batch.blocks.length ? { ...batch, blocks: [], earlier: 0 } : batch));
       looking?.remove();
-      const found = batches.reduce((n, batch) => n + (batch.blocks?.length || 0), 0);
+      const found = batches.reduce((n, batch) => n + (batch.blocks?.length || 0) - (batch.earlier || 0), 0);
       if (found === 0) return batches.filter((batch) => batch.unchecked > 0);
       io.toast(STRINGS.BATCH_CATCH_UP.driveBack(found), 'info', DRIVE_BACK_TOAST_MS);
       await applyBatches(batches);
