@@ -2,7 +2,7 @@
 //
 // How many FFmpegs the render scheduler runs at once and who gets them: the
 // cap ("renders at once", or Render While Capturing's, #861), the order
-// queued jobs start in (#1438), the runners a running segmented render may
+// queued jobs start in (#1438) and the start each is given, the runners a running segmented render may
 // use for its segments when nothing is queued (#1512), and the thread share
 // the renders split the machine by. The decisions are `native`'s
 // (`segment_runners::plan_grants`, `thread_share::thread_share`); this file
@@ -60,6 +60,15 @@ pub(super) fn concurrency_cap(configured: usize, while_capturing: Option<usize>)
         Some(renders) => configured.min(renders.max(1)),
         None => configured,
     }
+}
+
+/// When the render that starts at `now` is said to have started: later than
+/// `last`, the one before it, whose place it takes. Renders started in one
+/// pass share the clock's millisecond, and a video is known by its render's
+/// start and stream (`render_locate`), so each has its own.
+pub(super) fn next_start_ms(last: &mut u64, now: u64) -> u64 {
+    *last = now.max(*last + 1);
+    *last
 }
 
 /// The order queued jobs start in, given each one's index in the list and
@@ -238,6 +247,17 @@ mod tests {
         assert_eq!(concurrency_cap(4, Some(0)), 1);
         assert_eq!(concurrency_cap(0, None), 1);
         assert_eq!(concurrency_cap(0, Some(1)), 1);
+    }
+
+    /// A video is told to be a take's by when its render started and its stream,
+    /// so two takes whose renders start in one pass must not share a start.
+    #[test]
+    fn renders_started_together_each_have_their_own_start() {
+        let mut last = 0;
+        let starts: Vec<u64> = [1_000, 1_000, 1_000, 1_001, 5_000, 4_000]
+            .map(|now| next_start_ms(&mut last, now))
+            .to_vec();
+        assert_eq!(starts, [1_000, 1_001, 1_002, 1_003, 5_000, 5_001]);
     }
 
     /// #1438: while a capture holds for room on one drive, queued renders of

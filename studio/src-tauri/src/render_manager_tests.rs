@@ -39,7 +39,7 @@ fn the_scan_count_is_sent_at_most_every_33_ms_and_once_at_the_end() {
     assert_eq!(throttle.last(), Some(5));
 }
 
-fn attempt(stream: &str, outcome: RenderOutcome, path: &str) -> RenderAttempt {
+pub(super) fn attempt(stream: &str, outcome: RenderOutcome, path: &str) -> RenderAttempt {
     RenderAttempt {
         started_unix_ms: 1,
         stream: stream.to_string(),
@@ -656,6 +656,68 @@ fn a_row_whose_render_is_still_ending_is_not_taken_out() {
     assert_eq!(row_count(&manager), 0);
 }
 
+/// Delete Take refuses a take that renders whatever way its folder is
+/// spelled: a Destination can be typed `D:/Captures`.
+#[test]
+fn a_takes_rows_are_found_by_any_spelling_of_its_folder() {
+    let (manager, _dir, _path) = recovered_manager("rm_spelling");
+    let take = r"D:\Captures\s\b\take0000";
+    {
+        let mut jobs = lock_or_recover(&manager.jobs);
+        jobs[1].clip.take_folder = take.to_string();
+        jobs[1].status = "Rendering".to_string();
+    }
+    for spelled in [
+        take,
+        r"D:/captures\s\b\take0000",
+        "D:/Captures/s/b/take0000/",
+    ] {
+        assert_eq!(manager.take_statuses(spelled), ["Rendering"], "{spelled}");
+        assert!(manager.drop_idle_take_rows(spelled).is_err(), "{spelled}");
+        assert!(manager.take_rows_of(&[spelled.to_string()]).is_err());
+        let several = ["D:/elsewhere".to_string(), spelled.to_string()];
+        let statuses = manager.statuses_of_takes(&several);
+        assert_eq!(statuses, [vec![], vec!["Rendering".to_string()]]);
+    }
+}
+
+/// Delete Take and take cleanup take the folder next, so no row of it stays.
+#[test]
+fn a_deleted_takes_rows_go_by_any_spelling_of_its_folder() {
+    type Drop = fn(&RenderManager) -> Result<(), String>;
+    const SPELLED: &str = "D:/captures/s/b/TAKE0000/";
+    let drops: [Drop; 2] = [
+        |manager| manager.drop_idle_take_rows(SPELLED),
+        |manager| manager.take_rows_of(&[SPELLED.to_string()]).map(drop),
+    ];
+    for (i, drop) in drops.into_iter().enumerate() {
+        let (manager, _dir, _path) = recovered_manager(&format!("rm_spelling_drop_{i}"));
+        {
+            let mut jobs = lock_or_recover(&manager.jobs);
+            jobs[1].clip.take_folder = r"D:\Captures\s\b\take0000".to_string();
+            jobs[1].status = "Finished".to_string();
+        }
+        drop(&manager).unwrap();
+        let left: Vec<String> = lock_or_recover(&manager.jobs)
+            .iter()
+            .map(|j| j.id.clone())
+            .collect();
+        assert_eq!(left, ["0"], "drop {i}");
+    }
+}
+
+/// A row a scan spelled another way still finds its entry in the recovery
+/// file, or its render would be offered again after a crash.
+#[test]
+fn a_rows_recovery_entry_is_found_by_any_spelling_of_its_folder() {
+    let (manager, _dir, _path) = recovered_manager("rm_spelling_entry");
+    let mut clip = lock_or_recover(&manager.jobs)[1].clip.clone();
+    clip.take_folder = clip.take_folder.to_uppercase() + "/";
+    let mut held = lock_or_recover(&manager.render_session);
+    let session = held.as_mut().unwrap();
+    assert!(autosave::autosave_entry(session, &clip).is_some());
+}
+
 fn take_of(manager: &RenderManager, folder_end: char) -> String {
     let id = id_of(manager, folder_end);
     let jobs = lock_or_recover(&manager.jobs);
@@ -732,6 +794,27 @@ fn the_only_take_can_be_rendered_after_a_failed_delete() {
     manager.reset_ended_rows(&path, |_| true).unwrap();
     let (_config, starting) = start(&manager, &path).expect("starts");
     assert_eq!(starting, 1);
+}
+
+/// A take listed `D:/Captures/...` and deleted as `D:\Captures\...` is one
+/// take: its row comes back, and not beside one a scan listed meanwhile.
+#[test]
+fn a_row_comes_back_by_any_spelling_of_its_folder() {
+    for listed_again in [false, true] {
+        let (manager, _dir, _path) = four_takes(&format!("rm_delete_spelling_{listed_again}"));
+        lock_or_recover(&manager.jobs)[1].clip.take_folder = "D:/Captures/s/b".to_string();
+        let spelled = [r"d:\captures\s\b".to_string()];
+        let taken = manager.take_rows_of(&spelled).unwrap();
+        assert_eq!(row_count(&manager), 3);
+        if listed_again {
+            let mut row = lock_or_recover(&manager.jobs)[0].clone();
+            row.clip.take_folder = r"D:\Captures\s\b".to_string();
+            lock_or_recover(&manager.jobs).push(row);
+        }
+        let back = manager.put_back(taken, &spelled);
+        assert_eq!(back.is_empty(), listed_again);
+        assert_eq!(row_count(&manager), 4);
+    }
 }
 
 /// Clear Queue during the delete means the rows that were out, too: one that

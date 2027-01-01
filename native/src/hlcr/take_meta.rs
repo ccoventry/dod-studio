@@ -27,7 +27,7 @@
 //! and the walk stops two folders up, so it describes the frames beside it,
 //! and a fixed 300 made every take captured at another rate the wrong speed.
 
-use crate::sys::file_in_use::rename_over;
+use crate::sys::file_in_use::{rename_over, retry_while_in_use};
 use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};
 
@@ -75,8 +75,9 @@ pub fn is_metadata(file_name: &std::ffi::OsStr) -> bool {
 /// How far up from a take folder to look. HLAE nests its own `take0000` inside
 /// the block folder, and callers hand out either — Render Studio's scanner
 /// admits both — so the file is one level up about as often as it is in the
-/// folder given. Two is enough to cover that and stops well short of the
-/// session folder, where a file would describe a batch rather than this take.
+/// folder given. Two is enough to cover that. From a block folder two up is
+/// the capture folder itself, whose file is that of a take captured there by
+/// hand, so what knows a clip's block folder looks in it alone.
 const MAX_ANCESTOR_DEPTH: usize = 2;
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
@@ -126,6 +127,12 @@ impl SessionMeta {
             plan: None,
             settings: None,
         }
+    }
+
+    /// Whether this build can read its format: a newer one's may say what
+    /// this one would lose.
+    pub(super) fn has_known_format(&self) -> bool {
+        (OLDEST_FORMAT..=FORMAT).contains(&self.format)
     }
 
     /// An AGR take (#450): the same record, plus the mode and the rate the
@@ -211,11 +218,14 @@ pub struct RenderAttempt {
 
 /// Writes a take's capture settings into its block folder at the batch's end,
 /// keeping the renders its file already lists: a take can be rendered while
-/// the batch runs (#861). One step to the file's other writers and readers.
+/// the batch runs (#861). Only its own file's: one further up is another
+/// take's. One step to the file's other writers and readers. Fails, writing
+/// nothing, when its file or kept record is there and can't be read or
+/// understood.
 pub fn write_keeping_renders(block_folder: &Path, meta: SessionMeta) -> std::io::Result<()> {
     with_file_lock(|| {
-        let renders = read_unlocked(block_folder)
-            .map(|on_disk| on_disk.renders)
+        let renders = read_own(block_folder)?
+            .map(|own| own.renders)
             .unwrap_or_default();
         write(block_folder, &SessionMeta { renders, ..meta })
     })
@@ -253,9 +263,10 @@ fn save(path: &Path, meta: &SessionMeta) -> std::io::Result<()> {
 }
 
 /// The bytes of the take file `path`, or its [`whole_partial`]'s when it is
-/// missing.
+/// missing. Waited for, about 2 s, while another program lets nobody read it,
+/// a backup or sync program say.
 fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
-    std::fs::read(path).or_else(|e| {
+    retry_while_in_use(|| std::fs::read(path)).or_else(|e| {
         if e.kind() != std::io::ErrorKind::NotFound {
             return Err(e);
         }
@@ -263,10 +274,47 @@ fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
     })
 }
 
+/// [`read_file`], with `None` for a file that isn't there. An error is then
+/// one that is there and can't be read, which a write must leave as it is.
+fn read_file_if_there(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match read_file(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// What a clip's block folder says of it by itself: its own file, else the
+/// record kept of it (#1527), never a file further up, which is another
+/// take's. An error is one of the two that is there and can't be read or
+/// understood. The caller holds the file lock.
+fn read_own(block_folder: &Path) -> std::io::Result<Option<SessionMeta>> {
+    match read_file_if_there(&block_folder.join(TAKE_FILE))? {
+        Some(bytes) => parse(&bytes).map(Some).ok_or_else(not_understood),
+        None => super::take_record::read_if_there(block_folder),
+    }
+}
+
+/// What a take file's `bytes` say, when this build can read them.
+fn parse(bytes: &[u8]) -> Option<SessionMeta> {
+    serde_json::from_slice::<SessionMeta>(bytes)
+        .ok()
+        .filter(SessionMeta::has_known_format)
+}
+
+/// The error of a write that would take the place of a take's file or kept
+/// record this build can't understand.
+pub(super) fn not_understood() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        "the take's dodstudio_take.json, or the record Studio kept of it, is unreadable or from a newer build; left as it is",
+    )
+}
+
 /// The bytes of the partial beside the take file `path`, when it is whole: it
 /// answers for a missing file, since a drive without a journal (exFAT) can
 /// lose the old name to a power cut before the new one is there.
-fn whole_partial(path: &Path) -> Option<Vec<u8>> {
+pub(super) fn whole_partial(path: &Path) -> Option<Vec<u8>> {
     std::fs::read(super::take_record::partial_path(path))
         .ok()
         .filter(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).is_ok())
@@ -282,7 +330,8 @@ pub(super) fn holds_file(dir: &Path) -> bool {
 /// Adds what a take was planned to hold, and what it was captured with, to
 /// its file while its batch still runs, for a render that starts before the
 /// batch's end writes the whole record (Render While Capturing, #861): its
-/// kill times come from the plan. The capture rate stays unknown (#2010)
+/// kill times come from the plan. Never into a file further up, which is
+/// another take's. The capture rate stays unknown (#2010)
 /// and the history as it is. A file that already has a plan keeps it: the
 /// batch's end got there first, and knows more (a clip that came up short).
 /// Logged, not returned, when it can't be saved: the video then only lacks
@@ -292,7 +341,7 @@ pub fn note_plan(
     plan: Option<super::take_plan::TakePlan>,
     settings: Option<super::take_settings::CaptureSettings>,
 ) {
-    let saved = update_file(block_folder, |meta, _| {
+    let saved = update_file(block_folder, &[block_folder.to_path_buf()], |meta, _| {
         if meta.plan.is_none() {
             meta.plan = plan;
             meta.settings = settings;
@@ -379,10 +428,7 @@ fn read_on_disk(take_folder: &Path) -> Option<(PathBuf, SessionMeta)> {
         let Ok(bytes) = read_file(&candidate) else {
             continue;
         };
-        let Ok(meta) = serde_json::from_slice::<SessionMeta>(&bytes) else {
-            continue;
-        };
-        if (OLDEST_FORMAT..=FORMAT).contains(&meta.format) {
+        if let Some(meta) = parse(&bytes) {
             return Some((dir, meta));
         }
     }
@@ -403,31 +449,30 @@ enum HistoryTarget {
     Kept(PathBuf),
 }
 
-/// Where a take's file is, or would go: the nearest existing one, else the
+/// Where a take's file is, or would go: the first one in `dirs`, else the
 /// kept record of a removed block folder, else the block folder (the folder
-/// given, or its parent for HLAE's nested `take*`). `None` when the nearest
-/// file exists but can't be read, so it is never overwritten with a fresh one.
-fn history_file(take_folder: &Path) -> Option<(HistoryTarget, SessionMeta)> {
-    for dir in search_path(take_folder) {
+/// given, or its parent for HLAE's nested `take*`). `None` when the first
+/// file, or the kept record, exists but can't be read, so a fresh one never
+/// takes its place.
+fn history_file(take_folder: &Path, dirs: &[PathBuf]) -> Option<(HistoryTarget, SessionMeta)> {
+    for dir in dirs {
         let candidate = dir.join(TAKE_FILE);
-        let Ok(bytes) = read_file(&candidate) else {
-            continue;
+        let bytes = match read_file_if_there(&candidate) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => continue,
+            Err(_) => return None,
         };
-        return match serde_json::from_slice::<SessionMeta>(&bytes) {
-            Ok(meta) if (OLDEST_FORMAT..=FORMAT).contains(&meta.format) => {
-                Some((HistoryTarget::File(candidate), meta))
-            }
-            _ => None,
-        };
+        return parse(&bytes).map(|meta| (HistoryTarget::File(candidate), meta));
     }
     let block = super::take_record::block_folder_of(take_folder)?;
-    if let Some(meta) = super::take_record::read_for_take(take_folder) {
-        return Some((HistoryTarget::Kept(block.to_path_buf()), meta));
+    match super::take_record::read_if_there(block) {
+        Ok(Some(meta)) => Some((HistoryTarget::Kept(block.to_path_buf()), meta)),
+        Ok(None) => Some((
+            HistoryTarget::File(block.join(TAKE_FILE)),
+            SessionMeta::new(String::new(), 0),
+        )),
+        Err(_) => None,
     }
-    Some((
-        HistoryTarget::File(block.join(TAKE_FILE)),
-        SessionMeta::new(String::new(), 0),
-    ))
 }
 
 /// A take's render history, oldest first; empty when there is none. Only
@@ -463,7 +508,27 @@ pub fn read_take_history(take_folder: &Path) -> TakeHistory {
     let Some((dir, meta)) = with_file_lock(|| read_located(take_folder)) else {
         return TakeHistory::default();
     };
-    let take = TakeInRecord::of(take_folder, &dir);
+    history_in(take_folder, &dir, meta)
+}
+
+/// The render history of a clip Studio captured, oldest first, whether its
+/// folder is there or gone: what its block folder's own file says, else the
+/// record kept of it (#1527), never a file further up, which is another
+/// take's. Empty when there is neither, or it can't be read.
+pub fn read_clip_history(take_folder: &Path) -> Vec<RenderAttempt> {
+    let Some(block) = super::take_record::block_folder_of(take_folder) else {
+        return Vec::new();
+    };
+    with_file_lock(|| read_own(block))
+        .ok()
+        .flatten()
+        .map(|meta| history_in(take_folder, block, meta).own)
+        .unwrap_or_default()
+}
+
+/// The history of the take at `take_folder` in `meta`, the record of `dir`.
+fn history_in(take_folder: &Path, dir: &Path, meta: SessionMeta) -> TakeHistory {
+    let take = TakeInRecord::of(take_folder, dir);
     let mut history = TakeHistory::default();
     for attempt in meta.renders {
         match take.claim(&attempt) {
@@ -776,27 +841,30 @@ fn update_history(
     take_folder: &Path,
     change: impl FnOnce(&mut Vec<RenderAttempt>, &TakeInRecord),
 ) -> std::io::Result<()> {
-    update_file(take_folder, |meta, record_dir| {
-        change(
-            &mut meta.renders,
-            &TakeInRecord::of(take_folder, record_dir),
-        )
-    })
+    update_file(
+        take_folder,
+        &search_path(take_folder),
+        |meta, record_dir| {
+            change(
+                &mut meta.renders,
+                &TakeInRecord::of(take_folder, record_dir),
+            )
+        },
+    )
 }
 
-/// Applies `change` to a take's record, new when it has none, and saves it.
+/// Applies `change` to a take's record, the first in `dirs`, new when it has
+/// none, and saves it.
 /// `change` is given the folder the record describes too, as `read_located`
 /// returns it.
 fn update_file(
     take_folder: &Path,
+    dirs: &[PathBuf],
     change: impl FnOnce(&mut SessionMeta, &Path),
 ) -> std::io::Result<()> {
     let _guard = lock_or_recover(&TAKE_FILES);
-    let Some((target, mut meta)) = history_file(take_folder) else {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "the take's dodstudio_take.json is unreadable or from a newer build; left as it is",
-        ));
+    let Some((target, mut meta)) = history_file(take_folder, dirs) else {
+        return Err(not_understood());
     };
     meta.format = FORMAT;
     let record_dir = match &target {
@@ -826,18 +894,29 @@ pub fn record_render_start(take_folder: &Path, attempt: &RenderAttempt) -> std::
 
 /// Records how an attempt ended: `ended` takes the place of the one
 /// [`record_render_start`] wrote (same start, same stream), and keeps the take
-/// and the recorded time that one was saved with.
+/// and the recorded time that one was saved with. One whose start couldn't be
+/// saved is added as it ends, so the render still counts.
 pub fn record_render_end(take_folder: &Path, ended: &RenderAttempt) -> std::io::Result<()> {
     update_history(take_folder, |renders, take| {
-        // Takes beside each other can start in the same millisecond (#2316).
-        if let Some(attempt) = renders.iter_mut().rev().find(|a| {
+        // Renders an older build started at once can share a start (#2316).
+        let started = renders.iter_mut().rev().find(|a| {
             a.started_unix_ms == ended.started_unix_ms && a.stream == ended.stream && take.owns(a)
-        }) {
-            *attempt = RenderAttempt {
-                take: attempt.take.take(),
-                take_recorded_unix_ms: attempt.take_recorded_unix_ms,
+        });
+        match started {
+            Some(attempt) => {
+                *attempt = RenderAttempt {
+                    take: attempt.take.take(),
+                    take_recorded_unix_ms: attempt.take_recorded_unix_ms,
+                    ..ended.clone()
+                };
+            }
+            None => renders.push(RenderAttempt {
+                take: take.tag().map(str::to_string),
+                take_recorded_unix_ms: ended
+                    .take_recorded_unix_ms
+                    .or_else(|| super::take_recorded::recorded_unix_ms(take_folder)),
                 ..ended.clone()
-            };
+            }),
         }
     })
 }

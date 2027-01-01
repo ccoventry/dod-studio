@@ -14,7 +14,7 @@ use native::hlcr::autosave::{
 use native::hlcr::autosave_lock::{self, Claim};
 use native::hlcr::config::{RenderCodec, RenderColours, RenderConfig};
 use native::hlcr::scanner::{ClipData, ClipType};
-use native::hlcr::take_cleanup::attempt_stream;
+use native::hlcr::take_cleanup::{attempt_stream, folder_key};
 use native::log_markdown;
 use native::sys::cloud_file::CloudCheck;
 use serde::Serialize;
@@ -275,7 +275,7 @@ pub(super) fn autosave_entry<'a>(
 /// (`autosave_entry`).
 fn is_entry_for(rj: &AutosaveJob, clip: &ClipData) -> bool {
     let stream = attempt_stream(clip);
-    rj.take_folder == clip.take_folder
+    folder_key(&rj.take_folder) == folder_key(&clip.take_folder)
         && rj.clip.as_ref().is_none_or(|c| attempt_stream(c) == stream)
 }
 

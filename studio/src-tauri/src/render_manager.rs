@@ -31,10 +31,10 @@ use native::hlcr::renderer::{
 use native::hlcr::scanner::{ClipData, scan_folder_background};
 use native::hlcr::take_cleanup::{attempt_stream, folder_key};
 use native::hlcr::take_meta::{RenderAttempt, RenderOutcome};
-use native::hlcr::take_recorded::{may_be_its_render, recorded_unix_ms};
+use native::hlcr::take_recorded::{may_be_its_render, recorded_times_in};
 use native::hlcr::take_writing::leave_out_being_written;
 use native::log_markdown;
-use native::shared::paths::take_key;
+use native::shared::paths::{destination_folder, take_key};
 use native::sys::cloud_file::CloudCheck;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -57,6 +57,8 @@ mod clear;
 mod job_codec;
 #[path = "render_job_view.rs"]
 mod job_view;
+#[path = "render_kept_history.rs"]
+mod kept_history;
 #[path = "render_remove.rs"]
 mod remove;
 #[path = "render_start.rs"]
@@ -68,10 +70,13 @@ use autosave::{
 };
 use clear::ClearOutcome;
 pub use job_view::RenderJobView;
+pub(crate) use kept_history::clip_history_for;
 
 #[path = "render_slots.rs"]
 mod slots;
-use slots::{LiveRendersAtOnce, RunnerBook, ShareFor, concurrency_cap, share_for, start_order};
+use slots::{
+    LiveRendersAtOnce, RunnerBook, ShareFor, concurrency_cap, next_start_ms, share_for, start_order,
+};
 
 /// Codec is a string id ("prores" (HQ) | "prores_422" | "prores_lt" |
 /// "prores_4444" | "dnxhr" | "h264" | "h264_nvenc" | ...) mapped
@@ -179,21 +184,38 @@ pub struct HistoryEntry {
     may_be_its_render: bool,
 }
 
-/// A take's render history. `cloud` is the caller's one check for all its takes.
+/// The render history of a take, or of the takes in a block folder. `cloud` is
+/// the caller's one check for all its takes.
 pub(crate) fn history_for(take_folder: &str, cloud: &mut CloudCheck) -> Vec<HistoryEntry> {
     let take_folder = std::path::Path::new(take_folder);
     let attempts = native::hlcr::take_meta::read_history(take_folder);
     // A take with no history needs no look at its files.
     let recorded = if attempts.is_empty() {
-        None
+        Vec::new()
     } else {
-        recorded_unix_ms(take_folder)
+        recorded_times_in(take_folder)
+    };
+    history_entries(attempts, &recorded, cloud)
+}
+
+/// `attempts` of the takes captured at `recorded` (a block folder can hold
+/// several), with what the disk says of each. With no time known, each can be
+/// the take's.
+fn history_entries(
+    attempts: Vec<RenderAttempt>,
+    recorded: &[u64],
+    cloud: &mut CloudCheck,
+) -> Vec<HistoryEntry> {
+    let is_of_one = |attempt: &RenderAttempt| {
+        recorded
+            .iter()
+            .any(|&at| may_be_its_render(attempt, Some(at)))
     };
     attempts
         .into_iter()
         .map(|attempt| HistoryEntry {
             output_exists: video_in_place(&attempt, cloud),
-            may_be_its_render: may_be_its_render(&attempt, recorded),
+            may_be_its_render: recorded.is_empty() || is_of_one(&attempt),
             attempt,
         })
         .collect()
@@ -544,11 +566,13 @@ impl RenderManager {
 
     /// The statuses of the jobs rendering from `take_folder`: two for a take
     /// with a HUD pair, none for a take not in the list. Delete Take (#644)
-    /// refuses on these.
+    /// refuses on these. The folder can be spelled any way `folder_key` takes
+    /// for one, here and where rows are taken out.
     pub(crate) fn take_statuses(&self, take_folder: &str) -> Vec<String> {
+        let key = folder_key(take_folder);
         lock_or_recover(&self.jobs)
             .iter()
-            .filter(|j| j.clip.take_folder == take_folder)
+            .filter(|j| j.is_of_take(&key))
             .map(|j| j.settled_status().to_string())
             .collect()
     }
@@ -561,19 +585,7 @@ impl RenderManager {
         app: &AppHandle,
         take_folder: &str,
     ) -> Result<(), String> {
-        {
-            let mut jobs = lock_or_recover(&self.jobs);
-            let statuses: Vec<&str> = jobs
-                .iter()
-                .filter(|j| j.clip.take_folder == take_folder)
-                .map(RenderJobRuntime::settled_status)
-                .collect();
-            if let Some(refusal) = crate::take_cleanup_manager::busy_refusal(take_folder, &statuses)
-            {
-                return Err(refusal);
-            }
-            jobs.retain(|j| j.clip.take_folder != take_folder);
-        }
+        self.drop_idle_take_rows(take_folder)?;
         settle_batch_state(self);
         emit_jobs_snapshot(app, &self.jobs);
         Ok(())
@@ -590,8 +602,7 @@ impl RenderManager {
     }
 
     /// The Render tab's own spelling of a take folder, found by `folder_key`:
-    /// the scanner and the list can spell one folder differently, and the
-    /// rows are matched by their exact text.
+    /// take cleanup's own walk and the list can spell one folder differently.
     pub(crate) fn listed_take_folder(&self, key: &str) -> Option<String> {
         lock_or_recover(&self.jobs)
             .iter()
@@ -786,6 +797,11 @@ fn note_frames(jobs: &Mutex<Vec<RenderJobRuntime>>, id: &str, frames: usize) {
 }
 
 impl RenderJobRuntime {
+    /// Whether its take is the one `key` (a `folder_key`) names.
+    fn is_of_take(&self, key: &str) -> bool {
+        folder_key(&self.clip.take_folder) == key
+    }
+
     /// Whether a render of this row runs, or has ended with its end not
     /// recorded yet: a render sends its last status a moment before the update
     /// that records its video, so the row reads Finished in between (#2273).
@@ -1115,6 +1131,8 @@ fn spawn_scheduler(
         let live_thread_share = LiveThreadShare::new(config.max_concurrent_renders.max(1));
         // Each running job's runners (#1512), regranted at the end of each pass.
         let mut runner_book = RunnerBook::default();
+        // The newest start handed out (`next_start_ms`).
+        let mut last_start = 0;
 
         loop {
             // Studio is closing (#1439): its way out has stopped the renders
@@ -1232,7 +1250,7 @@ fn spawn_scheduler(
                             // #438: recorded as Started before
                             // FFmpeg runs, written once the lock is released.
                             let attempt = RenderAttempt {
-                                started_unix_ms: unix_now_ms(),
+                                started_unix_ms: next_start_ms(&mut last_start, unix_now_ms()),
                                 stream: attempt_stream(&job.clip),
                                 codec: job.codec.to_str_id().to_string(),
                                 custom_codec_args: if job.codec == RenderCodec::Custom {
@@ -1493,7 +1511,8 @@ async fn scan_and_merge(
         crate::messages::spawn_blocking_result(tokio::task::spawn_blocking({
             let dirs = payload.render_directories.clone();
             move || {
-                let source_folders: Vec<PathBuf> = dirs.into_iter().map(PathBuf::from).collect();
+                let source_folders: Vec<PathBuf> =
+                    dirs.iter().map(|d| destination_folder(d)).collect();
                 let (clip_tx, clip_rx) = std::sync::mpsc::channel();
                 let (status_tx, status_rx) = std::sync::mpsc::channel::<String>();
                 let capture_before = crate::takes_recording::look(&scan_app);

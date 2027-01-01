@@ -204,7 +204,7 @@ describe('the list', () => {
       clip('clip9', { streak: { kill_count: 5 } }),
       clip('clip1', { streak: { kill_count: 3, status: 'Captured' }, keys: ['t2'] }),
     ];
-    const by = (sort) => sortClips(clips, sort, takeIndex).map((c) => c.name);
+    const by = (sort) => sortClips(clips, sort, { takeIndex, byTake: new Map() }).map((c) => c.name);
     expect(by('demos')).toEqual(['clip10', 'clip9', 'clip1']);
     expect(by('name')).toEqual(['clip1', 'clip9', 'clip10']);
     expect(by('kills')).toEqual(['clip9', 'clip10', 'clip1']);
@@ -233,6 +233,8 @@ describe('the main button', () => {
     expect(runState({ ...now, renderOnly: true, renderReason: 'no folder' }).reason).toBe('no folder');
     expect(runState({ ...now, renderOnly: true, toRender: 0, renderReason: 'no folder' }).reason).toBe(S.NOTHING_TO_RENDER);
     expect(runState({ ...now, renderOnly: true, toRender: 0, needsScan: true }).reason).toBe(S.NEEDS_SCAN);
+    expect(runState({ ...now, renderOnly: true, toRender: 0, takeDeleted: true }).reason).toBe(S.TICKED_TAKE_DELETED);
+    expect(runState({ ...now, renderOnly: true, toRender: 0, needsScan: true, takeDeleted: true }).reason).toBe(S.NEEDS_SCAN);
   });
 
   it('says what becomes of the other takes that wait in the render list', () => {

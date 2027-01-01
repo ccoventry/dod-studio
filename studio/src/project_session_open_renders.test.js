@@ -51,7 +51,7 @@ function projectText() {
   });
 }
 
-function open({ renders = [finished], beforePickUp } = {}) {
+function open({ renders = [finished], deleted = false, beforePickUp } = {}) {
   let demos = [];
   let takeIndex = {};
   const onStatusChange = vi.fn();
@@ -69,7 +69,7 @@ function open({ renders = [finished], beforePickUp } = {}) {
   ipc.readProjectFile.mockResolvedValue(projectText());
   ipc.takeCaptureStates.mockImplementation(async () => {
     if (beforePickUp) beforePickUp(session);
-    return [{ exists: true, renders }];
+    return [{ exists: !deleted, deleted, renders }];
   });
   return { session, onStatusChange, demos: () => demos };
 }
@@ -110,6 +110,17 @@ describe('opening a project whose take folders hold new renders', () => {
     await settle();
     expect(ipc.writeProjectFile).not.toHaveBeenCalled();
     expect(t.session.needsSavePrompt()).toBe(true);
+  });
+
+  it('saves a take noted as deleted with the open too, and draws its clips again', async () => {
+    const t = open({ renders: [], deleted: true });
+    await t.session.openProject(PATH);
+    await settle();
+    const [path, text] = ipc.writeProjectFile.mock.calls.at(-1);
+    expect([path, JSON.parse(text).takeCaptures['s/b0'].gone]).toEqual([PATH, true]);
+    expect(t.session.needsSavePrompt()).toBe(false);
+    expect(t.onStatusChange).toHaveBeenCalled();
+    expect(ipc.logFrontendEvent.mock.calls.flat()).toContain(`[project] saved ${PATH} with the 1 take noted as deleted`);
   });
 
   it('opens saved and writes nothing when there is nothing new', async () => {

@@ -8,7 +8,7 @@ import { pickPath, pickSaveFile } from './pick_path.js';
 import { defaultProjectsDir, readProjectFile, logFrontendEvent } from './ipc_bridge.js';
 import {
   projectSavedLine, projectOpenedLine, projectFailedLine, projectUpdatedLine, projectNewerLine,
-  projectNeedsCopyLine, projectSavedBehindLine, NEW_SESSION_LINE, rendersSavedOnOpenLine,
+  projectNeedsCopyLine, projectSavedBehindLine, NEW_SESSION_LINE, rendersSavedOnOpenLine, goneSavedOnOpenLine,
 } from './project_log.js';
 import {
   openProjectText, buildProjectFile, saveProjectFile, isNewerProject, canSaveOver, isProjectData, ProjectFileError,
@@ -22,6 +22,7 @@ import { streakUid, pruneTakeIndex, markTakesRendered } from './take_index.js';
 import { attachCaptures, capturesToSave } from './take_record.js';
 import { attachRenders, rendersToSave } from './take_renders.js';
 import { createProjectRenders } from './project_renders.js';
+import { createGoneTakes } from './gone_takes.js';
 import { emptyProjectTeams, normalizeProjectTeams } from './project_teams.js';
 import { refreshTeamsPane } from './teams_pane.js';
 import { projectFolders } from './project_paths.js';
@@ -220,8 +221,12 @@ export function createProjectSession({
 
   // The project's record of its rendered videos (#1264): kept current as
   // renders finish, and filled from the take folders when a project opens.
-  const projectRenders = createProjectRenders({ getTakeIndex, markDirty: markProjectDirty });
+  const goneTakes = createGoneTakes({ getTakeIndex, markDirty: markProjectDirty });
+  const projectRenders = createProjectRenders({
+    getTakeIndex, markDirty: markProjectDirty, noteGone: goneTakes.noteFoundGone,
+  });
   projectRenders.startRecording();
+  goneTakes.start();
 
   // Where this save writes. A project that needs a newer build to save over
   // it has only Save a copy, so a quiet save has nowhere to go and is refused:
@@ -515,26 +520,30 @@ export function createProjectSession({
   }
 
   // The renders the take folders hold that the project doesn't (#1264): their
-  // highlights become Rendered, and when they are the only change since the
-  // open, they're saved with it, so a project opens saved instead of asking
-  // about changes nobody made (#1345). Any other change since the open (a
-  // relocated demo, an edit made meanwhile) leaves it all unsaved: those are
-  // the user's to save. A quiet open (Rescan Recent Sessions) saves itself.
+  // highlights become Rendered, and when they, and the takes found deleted,
+  // are the only change since the open, they're saved with it, so a project
+  // opens saved instead of asking about changes nobody made (#1345). Any other
+  // change since the open (a relocated demo, an edit made meanwhile) leaves it
+  // all unsaved: those are the user's to save. A quiet open (Rescan Recent
+  // Sessions) saves itself.
   async function pickUpRendersOnOpen(path, quiet) {
     let marked = 0;
     const { result, saved } = await saveIfOnlyChange(async () => {
       const found = await projectRenders.pickUpTakeFolderRenders();
-      if (found.added === 0 || currentSessionPath !== path) return found;
+      if (currentSessionPath !== path) return found;
       marked = markTakesRendered(getTakeIndex(), found.takeKeys, getDemos());
-      if (marked > 0) onStatusChange();
+      if (marked > 0 || found.gone > 0) onStatusChange();
       return found;
     }, {
       // Asked after the read: the project may have been renamed or replaced
       // meanwhile (Switch to .dodstudio, #528), and with nothing found the
       // one mark since the open is someone else's.
-      madeChange: (found) => !quiet && found.added > 0 && currentSessionPath === path,
+      madeChange: (found) => !quiet && (found.added > 0 || found.gone > 0) && currentSessionPath === path,
     });
-    if (saved) logFrontendEvent(rendersSavedOnOpenLine(path, result.added, marked));
+    if (!saved) return;
+    logFrontendEvent(result.added > 0
+      ? rendersSavedOnOpenLine(path, result.added, marked)
+      : goneSavedOnOpenLine(path, result.gone));
   }
 
   /**

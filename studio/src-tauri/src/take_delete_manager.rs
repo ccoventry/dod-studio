@@ -159,14 +159,15 @@ fn unique(take_folders: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// The configured Destinations folders: the only places a take is ever
-/// deleted from.
+/// The configured Destinations folders, spelled as the takes in the render
+/// list are (`destination_folder`): the only places a take is ever deleted
+/// from.
 pub(crate) fn capture_dirs(settings: &SettingsManager) -> Vec<PathBuf> {
     lock_or_recover(&settings.inner)
         .target_drives
         .iter()
         .filter(|d| !d.trim().is_empty())
-        .map(PathBuf::from)
+        .map(|d| native::shared::paths::destination_folder(d))
         .collect()
 }
 
@@ -253,8 +254,7 @@ impl Progress {
 }
 
 fn check_listed_and_idle(render: &RenderManager, folders: &[String]) -> Result<(), String> {
-    for folder in folders {
-        let statuses = render.take_statuses(folder);
+    for (folder, statuses) in folders.iter().zip(render.statuses_of_takes(folders)) {
         let statuses: Vec<&str> = statuses.iter().map(String::as_str).collect();
         if let Some(refusal) = refusal(folder, &statuses) {
             return Err(refusal);
@@ -322,11 +322,10 @@ pub async fn delete_take_folders(
 
     // Read before the rows go: whether each take's clip had rendered, for
     // the Last Batch panel (#2272).
-    let rendered: Vec<bool> = plans
+    let rendered: Vec<bool> = render
+        .statuses_of_takes(&folders)
         .iter()
-        .map(|(folder, _)| {
-            crate::take_cleanup_manager::all_jobs_finished(&render.take_statuses(folder))
-        })
+        .map(|statuses| crate::take_cleanup_manager::all_jobs_finished(statuses))
         .collect();
 
     // Marked leaving before the rows go, so a scan in between doesn't list a
@@ -477,6 +476,47 @@ mod tests {
                 .unwrap()
                 .contains("isn't in the Render tab's list")
         );
+    }
+
+    /// A take waiting to render again is known by the path its row has: take
+    /// cleanup must find it under that one, however the Destination was typed.
+    #[test]
+    fn a_queued_take_is_kept_whatever_way_its_destination_was_typed() {
+        use native::hlcr::take_cleanup::{finished_takes, folder_key};
+        use native::hlcr::take_meta::{RenderAttempt, record_render_start};
+        let root = Scratch::new("take_delete_typed");
+        let take = root.join("caps").join("s").join("b0").join("take0000");
+        std::fs::create_dir_all(take.join("all")).unwrap();
+        std::fs::write(take.join("all").join("00000.bmp"), b"bmp").unwrap();
+        std::fs::write(take.join("sound.wav"), b"wavdata").unwrap();
+        let video = root.join("clip.mov");
+        std::fs::write(&video, b"video").unwrap();
+        let render: RenderAttempt = serde_json::from_value(serde_json::json!({
+            "started_unix_ms": 1,
+            "stream": "all",
+            "codec": "prores",
+            "fps": 120,
+            "outcome": "finished",
+            "output_path": video,
+            "output_size_bytes": 5,
+        }))
+        .unwrap();
+        record_render_start(&take, &render).unwrap();
+        let slash = std::path::MAIN_SEPARATOR;
+        let settings = SettingsManager {
+            inner: std::sync::Arc::new(std::sync::Mutex::new(
+                crate::settings_manager::AppSettings {
+                    target_drives: vec![format!("{}{slash}{slash}caps", root.path().display())],
+                    ..Default::default()
+                },
+            )),
+        };
+        let offered = |busy: &[&Path]| {
+            let busy = busy.iter().map(|t| folder_key(&t.to_string_lossy()));
+            finished_takes(&capture_dirs(&settings), &busy.collect()).len()
+        };
+        assert_eq!(offered(&[]), 1);
+        assert_eq!(offered(&[&take]), 0);
     }
 
     #[test]

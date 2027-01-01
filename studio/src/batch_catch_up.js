@@ -38,7 +38,7 @@ import { catchUpUnwatchedBatches, checkWaitingClips, filesExist, logFrontendEven
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { streakUid, recordTake, setVerifiedStatus } from './take_index.js';
 import { noteCapturedRange } from './captured_range.js';
-import { captureOf, captureRateOf, attachCaptures, capturesToSave } from './take_record.js';
+import { captureOf, captureRateOf, attachCaptures, capturesToSave, setTakeGone } from './take_record.js';
 import { openProjectText, buildProjectFile, changeProjectFile } from './project_file.js';
 import { updateSummary } from './project_migrations.js';
 import { showToast } from './toast.js';
@@ -170,6 +170,8 @@ export function applyCaughtUpBatch(batch, demos, takeIndex) {
       // holds: a batch of other demos, or one applied twice, changes nothing (#2041).
       const factsBefore = JSON.stringify(captureOf(takeIndex, takeKey) ?? null);
       recordTake(takeIndex, takeKey, uids, meta);
+      // Render While Capturing deleted it once it was rendered.
+      if (rendered) setTakeGone(takeIndex, takeKey, true);
       // Facts that reach a take the index already knows are saved too.
       const factsChanged = JSON.stringify(captureOf(takeIndex, takeKey) ?? null) !== factsBefore;
       if (uids.some((uid) => held.has(uid) && (!known.has(uid) || factsChanged))) changed = true;

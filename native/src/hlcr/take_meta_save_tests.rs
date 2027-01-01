@@ -162,3 +162,227 @@ fn a_write_beside_a_whole_partial_is_what_the_next_read_finds() {
     write(&block, &SessionMeta::new("session_x", 120)).expect("write");
     assert_eq!(recorded_fps(&take), Some(120));
 }
+
+/// A take captured by hand straight into the Destination, `<root>/take0000`,
+/// has its file in the Destination itself, two folders above every block.
+fn hand_made_take_rendered(root: &Scratch) -> PathBuf {
+    let hand_made = root.join("take0000");
+    std::fs::create_dir_all(&hand_made).expect("take dir");
+    record_render_start(&hand_made, &attempt_at(1, "all")).expect("start");
+    assert!(root.join(TAKE_FILE).is_file());
+    hand_made
+}
+
+#[test]
+fn the_batchs_end_takes_no_renders_from_a_take_captured_by_hand() {
+    let (root, block, take) = block_with_take("no_foreign_renders");
+    let hand_made = hand_made_take_rendered(&root);
+    write_keeping_renders(&block, SessionMeta::new("session_x", 120)).expect("write");
+    assert_eq!(read_history(&take), []);
+    assert_eq!(recorded_fps(&take), Some(120));
+    assert_eq!(read_history(&hand_made).len(), 1);
+}
+
+#[test]
+fn a_noted_plan_goes_into_the_clips_own_file_not_the_destinations() {
+    let (root, block, take) = block_with_take("plan_own_file");
+    let hand_made = hand_made_take_rendered(&root);
+    let plan = super::super::take_plan::TakePlan {
+        length_secs: 10.0,
+        kill_offsets_secs: vec![2.0],
+        sped_up: Vec::new(),
+        lead_secs: None,
+        kills: Vec::new(),
+    };
+    note_plan(&block, Some(plan.clone()), None);
+    assert!(block.join(TAKE_FILE).is_file());
+    assert_eq!(read_for_take(&take).and_then(|m| m.plan), Some(plan));
+    assert_eq!(read_history(&take), []);
+    assert_eq!(read_for_take(&hand_made).and_then(|m| m.plan), None);
+}
+
+/// A clip that was deleted answers from the record Studio kept of it, and one
+/// with no record from nothing: not from the Destination's file, whose
+/// renders an older build saved without a take's name.
+#[test]
+fn a_gone_clips_history_is_its_kept_record_alone() {
+    let store = Scratch::new("take_meta_save_gone_store");
+    super::super::take_record::use_store_for_test(store.path());
+    let (root, block, _take) = block_with_take("gone_history");
+    let mut hand_made = SessionMeta::new("", 0);
+    hand_made.renders.push(attempt_at(1, "all"));
+    write(&root, &hand_made).expect("the Destination's file");
+    std::fs::remove_dir_all(&block).expect("the clip goes");
+    assert_eq!(read_clip_history(&block), []);
+    let mut clip = SessionMeta::new("session_x", 120);
+    clip.renders.push(attempt_at(2, "all"));
+    super::super::take_record::keep(&block, &clip).expect("keep");
+    assert_eq!(read_clip_history(&block), clip.renders);
+    assert_eq!(read_clip_history(&block.join("take0000")), clip.renders);
+}
+
+/// The file is there and can't be read: no fresh one takes its place.
+#[test]
+fn a_file_that_cannot_be_read_is_never_started_afresh() {
+    let (_root, block, take) = block_with_take("unreadable");
+    std::fs::create_dir(block.join(TAKE_FILE)).unwrap();
+    assert!(history_file(&take, &search_path(&take)).is_none());
+    let batch_end = write_keeping_renders(&block, SessionMeta::new("session_x", 120));
+    assert!(batch_end.is_err());
+    assert!(!block.join(TAKE_FILE_PARTIAL).exists());
+}
+
+/// A backup that holds the file for a moment, letting nothing else read it:
+/// `save` waits and keeps what the file says.
+#[cfg(windows)]
+fn waits_for_a_program_that_lets_nobody_read(
+    name: &str,
+    save: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_root, block, take) = block_with_take(name);
+    write(&block, &SessionMeta::new("session_x", 120)).expect("write");
+    record_render_start(&take, &attempt_at(1, "all")).expect("start");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(block.join(TAKE_FILE))
+        .unwrap();
+    let letting_go = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        drop(held);
+    });
+    let saved = save(&block, &take);
+    letting_go.join().unwrap();
+    assert!(saved.is_ok(), "{saved:?}");
+    assert_eq!(read_history(&take)[0].started_unix_ms, 1);
+    assert_eq!(recorded_fps(&take), Some(120));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_save_waits_for_a_program_that_lets_nobody_read() {
+    waits_for_a_program_that_lets_nobody_read("held_unread", |_, take| {
+        record_render_start(take, &attempt_at(2, "all"))
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn the_batchs_end_waits_for_a_program_that_lets_nobody_read() {
+    waits_for_a_program_that_lets_nobody_read("held_unread_end", |block, _| {
+        write_keeping_renders(block, SessionMeta::new("session_x", 120))
+    });
+}
+
+/// A render whose start couldn't be saved, say because another program held
+/// the file: its end is then all there is to keep.
+#[test]
+fn a_render_whose_start_could_not_be_saved_is_recorded_as_it_ends() {
+    let (_root, block, take) = block_with_take("end_alone");
+    let wav = take.join("sound.wav");
+    std::fs::write(&wav, b"x").unwrap();
+    filetime::set_file_mtime(&wav, filetime::FileTime::from_unix_time(3, 0)).unwrap();
+    write(&block, &SessionMeta::new("session_x", 120)).expect("write");
+    let ended = RenderAttempt {
+        outcome: RenderOutcome::Finished,
+        ..attempt_at(5_000, "all")
+    };
+    record_render_end(&take, &ended).expect("end");
+    let expected = RenderAttempt {
+        take: Some("take0000".to_string()),
+        take_recorded_unix_ms: Some(3_000),
+        ..ended
+    };
+    assert_eq!(read_history(&take), [expected]);
+}
+
+/// Puts a link to itself where `file` is, so nothing can read it, and the
+/// file beside it under the name returned.
+#[cfg(unix)]
+fn make_unreadable(file: &Path) -> PathBuf {
+    let aside = file.with_extension("aside");
+    std::fs::rename(file, &aside).expect("aside");
+    std::os::unix::fs::symlink(file, file).expect("link");
+    aside
+}
+
+#[cfg(unix)]
+#[test]
+fn the_batchs_end_leaves_a_take_file_it_cannot_read() {
+    let (_root, block, take) = block_with_take("end_unreadable");
+    record_render_start(&take, &attempt_at(1, "all")).expect("start");
+    let file = block.join(TAKE_FILE);
+    let aside = make_unreadable(&file);
+    assert!(write_keeping_renders(&block, SessionMeta::new("session_x", 120)).is_err());
+    std::fs::rename(&aside, &file).expect("back");
+    assert_eq!(read_history(&take).len(), 1);
+}
+
+/// What a take's file, or the record kept of it, can hold that this build
+/// can't understand: half a write, and a newer Studio's format.
+fn not_understood(whole: &Path, newer: impl Fn(&mut serde_json::Value)) -> [Vec<u8>; 2] {
+    let bytes = std::fs::read(whole).expect("bytes");
+    let mut json = serde_json::from_slice(&bytes).expect("json");
+    newer(&mut json);
+    let newer = serde_json::to_vec(&json).expect("bytes");
+    [bytes[..bytes.len() / 2].to_vec(), newer]
+}
+
+#[test]
+fn the_batchs_end_leaves_a_take_file_it_cannot_understand() {
+    let (_root, block, take) = block_with_take("end_not_understood");
+    record_render_start(&take, &attempt_at(1, "all")).expect("start");
+    let file = block.join(TAKE_FILE);
+    for bytes in not_understood(&file, |json| json["format"] = (FORMAT + 1).into()) {
+        std::fs::write(&file, &bytes).expect("write");
+        assert!(write_keeping_renders(&block, SessionMeta::new("session_x", 120)).is_err());
+        assert_eq!(std::fs::read(&file).expect("read"), bytes);
+    }
+}
+
+/// The folder is there without its file, as a delete that stopped partway
+/// leaves it: a new file would overrule the record.
+#[test]
+fn no_file_is_started_over_a_kept_record_that_cannot_be_understood() {
+    let store = Scratch::new("take_meta_save_not_understood_store");
+    super::super::take_record::use_store_for_test(store.path());
+    let (_root, block, take) = block_with_take("kept_not_understood");
+    let mut clip = SessionMeta::new("session_x", 120);
+    clip.renders.push(attempt_at(2, "all"));
+    super::super::take_record::keep(&block, &clip).expect("keep");
+    let records = std::fs::read_dir(store.join("session_x")).unwrap();
+    let record = records.flatten().next().expect("the record").path();
+    for bytes in not_understood(&record, |json| json["meta"]["format"] = (FORMAT + 1).into()) {
+        std::fs::write(&record, &bytes).expect("write");
+        assert!(record_render_start(&take, &attempt_at(3, "all")).is_err());
+        assert!(write_keeping_renders(&block, SessionMeta::new("session_x", 120)).is_err());
+        assert!(!block.join(TAKE_FILE).exists());
+        assert_eq!(std::fs::read(&record).expect("read"), bytes);
+    }
+    // Half a partial is what a crash mid-write left: there is no record.
+    let partial = super::super::take_record::partial_path(&record);
+    std::fs::write(partial, b"{ \"block_fol").expect("write");
+    std::fs::remove_file(&record).expect("remove");
+    write_keeping_renders(&block, SessionMeta::new("session_x", 120)).expect("write");
+    assert!(block.join(TAKE_FILE).exists());
+}
+
+/// A delete that stopped partway left the folder without its file, and the
+/// record kept of it can't be read: a new file would overrule the record.
+#[cfg(unix)]
+#[test]
+fn no_file_is_started_over_a_kept_record_that_cannot_be_read() {
+    let store = Scratch::new("take_meta_save_unreadable_store");
+    super::super::take_record::use_store_for_test(store.path());
+    let (_root, block, take) = block_with_take("kept_unreadable");
+    let mut clip = SessionMeta::new("session_x", 120);
+    clip.renders.push(attempt_at(2, "all"));
+    super::super::take_record::keep(&block, &clip).expect("keep");
+    let records = std::fs::read_dir(store.join("session_x")).unwrap();
+    let record = records.flatten().next().expect("the record").path();
+    make_unreadable(&record);
+    assert!(record_render_start(&take, &attempt_at(3, "all")).is_err());
+    assert!(write_keeping_renders(&block, SessionMeta::new("session_x", 120)).is_err());
+    assert!(!block.join(TAKE_FILE).exists());
+}

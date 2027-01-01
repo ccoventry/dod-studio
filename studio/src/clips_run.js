@@ -11,6 +11,7 @@ import { isCaptureBusy, isCaptureStarting } from './capture_pane.js';
 import { capturedBefore, RUN, runState, waitingText } from './clips_page_logic.js';
 import { hasExportDir, isRenderBatchRunning, renderJobs } from './render_pane.js';
 import { JOB_STATUS } from './render_jobs.js';
+import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { STRINGS } from './strings.js';
 import { placesNow } from './place_names.js';
 import { onSetupRead } from './setup_shared.js';
@@ -124,6 +125,7 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
     return runState({
       renderOnly, rendersAfter: rendersAfter(), ticked, toRender: toRender().length,
       needsScan: getTicked().some((clip) => viewOf(clip).needsScan),
+      takeDeleted: getTicked().map((clip) => viewOf(clip)).some((view) => view.takeDeleted && view.status === HIGHLIGHT_STATUS.CAPTURED),
       captureReason: idle && canAsk(mode) ? '' : captureReason(),
       renderReason: hasExportDir() || canAsk(RUN.RENDER) ? '' : placesNow(STRINGS.RENDER.START_RENDER_NO_EXPORT_DIR_TITLE),
     });

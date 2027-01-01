@@ -33,6 +33,7 @@ use std::time::UNIX_EPOCH;
 
 use super::scanner::{FIRST_FRAME, collect_image_folders, collect_wav_files, stream_video_path};
 use super::take_meta::RenderAttempt;
+use super::take_record::is_take_number_folder;
 
 /// The modified time, ms since 1970, of the oldest file a take was recorded
 /// into: each stream's first frame (`00000.bmp`) or video, and its wavs.
@@ -55,6 +56,22 @@ pub fn recorded_unix_ms(take_folder: &Path) -> Option<u64> {
         .chain(wavs)
         .filter_map(|file| modified_unix_ms(&file))
         .min()
+}
+
+/// When each take in `folder` was captured: the folder's own time, or, for a
+/// block folder, which holds its frames in the `take0000` HLAE or OBS makes
+/// in it, that of every take there. Empty when no file tells.
+pub fn recorded_times_in(folder: &Path) -> Vec<u64> {
+    if let Some(own) = recorded_unix_ms(folder) {
+        return vec![own];
+    }
+    std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| is_take_number_folder(&entry.file_name()))
+        .filter_map(|entry| recorded_unix_ms(&entry.path()))
+        .collect()
 }
 
 fn modified_unix_ms(file: &Path) -> Option<u64> {

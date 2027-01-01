@@ -37,6 +37,7 @@ export const CLIPS_PAGE_STRINGS = {
     ENDING: 'The last batch is still ending: its takes are being checked.',
     CHECKING: 'Studio is checking the demos and settings first.',
     NOTHING_TO_RENDER: 'Tick a clip that is captured and not rendered yet.',
+    TICKED_TAKE_DELETED: 'The take of a ticked clip was deleted. Capture the clip again, or put the take back and press Scan for Takes.',
     // Takes in the render list that nothing renders yet and the button isn't asked for.
     waitingAsksFirst: (n) => `The render list has ${counted(n, 'other take', 'other takes')} waiting. Studio asks whether to render ${plural(n, 'it', 'them')} too.`,
     waitingRenderToo: (n) => `The render list has ${counted(n, 'other take', 'other takes')} waiting. ${plural(n, 'It renders', 'They render')} too.`,
@@ -117,6 +118,7 @@ export const CLIPS_PAGE_STRINGS = {
     TAKE_IN_RENDER: 'This take is rendering.',
     BLENDER_TAKE: 'This take was made for Blender. The Blender page renders it.',
     NO_TAKE: 'This clip has no take yet.',
+    TAKE_DELETED: 'Its take was deleted. Capture it again, or put the take back and press Scan for Takes.',
     NO_VIDEO: 'This clip has no finished video yet.',
     // In the question before takes are deleted.
     takesWithoutVideo: (n, total) => (total === 1

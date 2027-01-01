@@ -18,6 +18,22 @@ fn without_dots_drops_each_dot_and_takes_each_dot_dot_back_a_folder() {
     );
 }
 
+/// Scans and take clean-up walk a Destination under the name its batches
+/// capture into.
+#[cfg(windows)]
+#[test]
+fn a_destination_is_spelled_as_its_batches_spell_it() {
+    for typed in [
+        r"D:\Captures",
+        "D:/Captures",
+        r"D:\\Captures",
+        r"D:\x\..\Captures",
+    ] {
+        let folder = destination_folder(typed);
+        assert_eq!(folder.as_os_str(), r"D:\Captures", "{typed}");
+    }
+}
+
 #[test]
 fn test_take_key_uses_last_two_components_lowercased() {
     let key = take_key(Path::new(

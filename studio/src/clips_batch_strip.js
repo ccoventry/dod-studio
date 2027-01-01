@@ -10,7 +10,7 @@ import { captureJust, isCaptureBusy } from './capture_pane.js';
 import { againLabel, captureWords, endWords, renderCounts, renderWords } from './clips_batch_words.js';
 import { cancelQueuedRenderJobs, cancelRenderJobs, logFrontendEvent } from './ipc_bridge.js';
 import { batchProgress, JOB_STATUS } from './render_jobs.js';
-import { RUN } from './clips_page_logic.js';
+import { clipsOfJobs, RUN } from './clips_page_logic.js';
 import { isRenderBatchRunning, renderBatchNow } from './render_pane.js';
 import { borrow, button, el, find, panelOf } from './shell_nodes.js';
 import { isSaidElsewhere } from './status_line.js';
@@ -35,12 +35,6 @@ function offer(node, { label, title = '', off = false } = {}) {
   node.hidden = !label;
   node.title = title;
   node.disabled = off;
-}
-
-/** The clips whose newest take is one of the render list's rows `jobs`. */
-function clipsWith(jobs, all) {
-  const takes = new Set(jobs.map((job) => job.take_key));
-  return all.filter((clip) => takes.has(clip.keys[0]));
 }
 
 /**
@@ -141,8 +135,7 @@ export function buildBatchStrip(parent, { news, source, render, finish, only }) 
   }
 
   function drawRender({ rows, left: seconds }, all) {
-    const rendering = new Set(rows.filter(({ status }) => status === JOB_STATUS.RENDERING).map((job) => job.take_key));
-    const names = all.filter((clip) => rendering.has(clip.keys[0])).map((clip) => clip.name);
+    const names = clipsOfJobs(rows.filter(({ status }) => status === JOB_STATUS.RENDERING), all).map((clip) => clip.name);
     const { now, queued } = renderCounts(rows);
     offer(stopAfter, queued && now ? { label: S.stopAfter(now), title: S.STOP_AFTER_RENDER_TITLE } : {});
     stopAfter.removeAttribute('aria-disabled');
@@ -170,8 +163,8 @@ export function buildBatchStrip(parent, { news, source, render, finish, only }) 
     const clipsOf = (rows) => rows.flatMap(({ uids }) => uids.map((uid) => byUid.get(uid)).filter(Boolean));
     const canCapture = (row) => clipsOf([row]).some(({ streak }) => !isSkipped(streak));
     const rows = (batch?.rows ?? []).filter((row) => !row.captured && canCapture(row));
-    const failed = clipsWith((renders?.rows ?? []).filter(({ status }) => status === JOB_STATUS.ERROR), all).filter((clip) => source.viewOf(clip).failed);
-    const its = batch ? clipsOf(batch.rows ?? []) : clipsWith(renders?.rows ?? [], all);
+    const failed = clipsOfJobs((renders?.rows ?? []).filter(({ status }) => status === JOB_STATUS.ERROR), all).filter((clip) => source.viewOf(clip).failed);
+    const its = batch ? clipsOf(batch.rows ?? []) : clipsOfJobs(renders?.rows ?? [], all);
     const uids = (clips) => new Set(clips.map(({ uid }) => uid));
     offer(showOnly, (only.get() || (its.length && its.length < all.length)) && { label: only.get() ? S.SHOW_ALL : S.showThese(!batch || its.length === batch.rows?.length ? its.length : 0) });
     pressed.showOnly = () => only.set(only.get() ? null : { uids: uids(its), first: uids([...clipsOf(rows), ...failed]) });
@@ -224,7 +217,7 @@ export function buildBatchStrip(parent, { news, source, render, finish, only }) 
     const ended = capturing ? null : news.result();
     const batch = ended && (!ended.uids.length || ended.uids.some((uid) => byUid.has(uid))) ? ended : null;
     const since = capturing || rendering ? null : news.renders();
-    const renders = since && (batch || clipsWith(since.rows, all).length) ? since : null;
+    const renders = since && (batch || clipsOfJobs(since.rows, all).length) ? since : null;
     const came = endWords({ batch, renders });
     end.hidden = !came && (!!mode || lines.hidden);
     say(endTitle, came?.title ?? '');

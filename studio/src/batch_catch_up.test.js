@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { capturedTakes, applyCaughtUpBatch, createBatchCatchUp, isBatchStillRunningInGame, isCatchUpMarking, isCatchUpPending, onGameWait } from './batch_catch_up.js';
 import { streakUid } from './take_index.js';
-import { captureOf, capturesToSave } from './take_record.js';
+import { captureOf, capturesToSave, isTakeGone } from './take_record.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { STRINGS } from './strings.js';
 import { CURRENT_SCHEMA } from './project_migrations.js';
@@ -136,6 +136,18 @@ describe('applyCaughtUpBatch', () => {
     expect(applyCaughtUpBatch(batch(d), d, takeIndex).changed).toBe(true);
     expect(captureOf(takeIndex, 'session_x/chain_01_b0')).toBeTruthy();
     expect(applyCaughtUpBatch(batch(d), d, takeIndex).changed).toBe(false);
+  });
+});
+
+describe('a take the batch rendered and deleted before Studio closed', () => {
+  it('is noted as gone, so its clip goes back to the take it still has', () => {
+    const d = demos();
+    const b = batch(d);
+    b.blocks[0].rendered = true;
+    const index = {};
+    applyCaughtUpBatch(b, d, index);
+    expect(isTakeGone(index, 'session_x/chain_01_b0')).toBe(true);
+    expect(applyCaughtUpBatch(b, d, index).changed).toBe(false);
   });
 });
 

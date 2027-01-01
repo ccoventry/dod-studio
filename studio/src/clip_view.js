@@ -4,7 +4,7 @@
 // doing, and the one thing the row's button does next.
 
 import {
-  canRender, clipStatus, isBlenderTake, isDimmed, killsWords, renderState, takeFolderOf, videoOf,
+  areTakesGone, canRender, clipStatus, isBlenderTake, isDimmed, killsWords, renderState, shownTake, takeFolderOf, videoOf,
 } from './clips_page_logic.js';
 import { SPOT } from './clip_batch.js';
 import { changedSinceCapture } from './captured_range.js';
@@ -34,21 +34,28 @@ function mainAction({ state, take, video, status }) {
   return null;
 }
 
-/** The line under the status: the render at work, else the newest take. `live`: its
+/** What the renders of its `take` are doing, but for a failed one when the row speaks of
+ *  another take (`shown`), whose video is out. */
+function rendersState({ take, shown }, running) {
+  const state = renderState(take, running);
+  return state?.kind === 'failed' ? renderState(shown, running) : state;
+}
+
+/** The line under the status: the render at work, else the take `shown`. `live`: its
  *  text changes many times a second, and nothing else in the row with it. */
-function stateLine({ state, keys, takeIndex }) {
+function stateLine({ state, shown, takeIndex }) {
   if (state?.kind === 'starting') return { text: S.STARTING };
   if (state?.kind === 'rendering') return { text: S.rendering(state.percent), live: true };
   if (state?.kind === 'queued') return { text: S.WAITING };
   if (state?.kind === 'failed') return { text: S.RENDER_FAILED, problem: true };
-  if (!keys.length) return null;
-  const at = capturedAtOf(takeIndex, keys[0]);
-  const name = keys[0].split('/').pop();
+  if (!shown) return null;
+  const at = capturedAtOf(takeIndex, shown);
+  const name = shown.split('/').pop();
   // The day in the row, and the time too where the row is pointed at.
   return at ? { text: S.takeOf(name, formatWhen(at).split(' ')[0]), title: formatWhen(at) } : { text: name };
 }
 
-/** What is wrong with the newest take, `[{ label, title }]`: the Render tab's own marks,
+/** What is wrong with the take shown, `[{ label, title }]`: the Render tab's own marks,
  *  and `warningOf(job)`, what its checks found. */
 function takeProblems(jobs, warningOf) {
   const marks = (jobs || []).flatMap((job) => [partialTakeMark(job.partial), noSoundMark(job), stopsShortMark(job), warningOf(job)]).filter(Boolean);
@@ -83,10 +90,11 @@ function changedSince(streak) {
 }
 
 /** Why its take can't be rendered or opened here, or ''. */
-function takeReason({ take, keys, forBlender }) {
+function takeReason({ take, needsScan, takeDeleted, forBlender }) {
   if (forBlender) return S.BLENDER_TAKE;
   if (take) return '';
-  return keys.length ? S.NEEDS_SCAN : S.NO_TAKE;
+  if (takeDeleted) return S.TAKE_DELETED;
+  return needsScan ? S.NEEDS_SCAN : S.NO_TAKE;
 }
 
 /**
@@ -99,13 +107,16 @@ function takeReason({ take, keys, forBlender }) {
  */
 export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarting, spot = null, trouble = null }) {
   const { streak, keys, demo } = clip;
-  const jobs = byTake.get(keys[0]);
+  const shown = shownTake(clip, takeIndex, byTake);
+  const jobs = { take: byTake.get(keys[0]), shown: byTake.get(shown) };
   const status = clipStatus(streak);
   const take = takeFolderOf(takeIndex, keys, byTake);
   // The take its button acts on, or its newest one while the list knows no folder.
-  const state = isStarting(take?.key ?? keys[0]) ? { kind: 'starting' } : renderState(jobs, running);
+  const state = isStarting(take?.key ?? keys[0]) ? { kind: 'starting' } : rendersState(jobs, running);
   const forBlender = isBlenderTake(takeIndex, take);
   const video = videoOf(takeIndex, keys, byTake);
+  const takeDeleted = areTakesGone(takeIndex, keys);
+  const needsScan = !take && keys.length > 0 && !takeDeleted;
   const place = placeInBatch(spot, status);
   const maybe = streak.curation === CURATION.MAYBE ? STRINGS.HIGHLIGHTS.CURATION_MAYBE : '';
   const skipped = streak.curation === CURATION.SKIP ? STRINGS.HIGHLIGHTS.CURATION_SKIP : '';
@@ -121,13 +132,14 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
     status,
     place,
     byHand: !place && streak.statusByHand === true,
-    line: place ? place.line ?? null : stateLine({ state, keys, takeIndex }),
-    problems: place ? [] : [...changedSince(streak), ...batchProblem(trouble, status), ...takeProblems(jobs, warningOf)],
+    line: place ? place.line ?? null : stateLine({ state, shown, takeIndex }),
+    problems: place ? [] : [...changedSince(streak), ...batchProblem(trouble, status), ...takeProblems(jobs.shown, warningOf)],
     // A clip in the batch has nothing to do but wait for it.
     action: place ? null : mainAction({ state, take: forBlender ? null : take, video, status }),
     renderable: canRender({ streak, take, state, forBlender }),
-    renderReason: state?.kind === 'starting' ? S.STARTING : takeReason({ take, keys, forBlender }),
-    needsScan: !take && keys.length > 0,
+    renderReason: state?.kind === 'starting' ? S.STARTING : takeReason({ take, needsScan, takeDeleted, forBlender }),
+    needsScan,
+    takeDeleted,
     busy: state?.kind === 'rendering' || state?.kind === 'queued',
     failed: state?.kind === 'failed',
     dimmed: isDimmed(clip),

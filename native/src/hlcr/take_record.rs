@@ -18,6 +18,7 @@
 use std::path::{Path, PathBuf};
 
 use super::take_meta::SessionMeta;
+use crate::sys::file_in_use::retry_while_in_use;
 
 /// One kept record: the folder it described, and what its file said.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
@@ -100,11 +101,45 @@ pub(crate) fn read_original(block_folder: &Path) -> Option<serde_json::Value> {
 /// the disk), that one: it was complete and flushed, and the take file it
 /// stands for may already be gone (#1527). The next `keep` replaces it.
 fn read_kept(block_folder: &Path) -> Option<KeptRecord> {
-    let path = record_path(block_folder)?;
-    let bytes = std::fs::read(&path)
-        .or_else(|_| std::fs::read(partial_path(&path)))
-        .ok()?;
-    let kept: KeptRecord = serde_json::from_slice(&bytes).ok()?;
+    let bytes = read_record_file(block_folder).ok()??;
+    parse_kept(&bytes, block_folder).ok()?
+}
+
+/// [`read`], with an error for a record that is there and can't be read or
+/// understood: a write must not take that one for none.
+pub(super) fn read_if_there(block_folder: &Path) -> std::io::Result<Option<SessionMeta>> {
+    let Some(bytes) = read_record_file(block_folder)? else {
+        return Ok(None);
+    };
+    match parse_kept(&bytes, block_folder) {
+        Ok(Some(kept)) if kept.meta.has_known_format() => Ok(Some(kept.meta)),
+        Ok(None) => Ok(None),
+        Ok(Some(_)) | Err(_) => Err(super::take_meta::not_understood()),
+    }
+}
+
+/// The bytes of `block_folder`'s record, or its whole partial's when it is
+/// missing; `None` when neither is there. Waited for, about 2 s, while another
+/// program lets nobody read it, as a take's own file is.
+fn read_record_file(block_folder: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::ErrorKind::NotFound;
+    let Some(path) = record_path(block_folder) else {
+        return Ok(None);
+    };
+    let read = retry_while_in_use(|| std::fs::read(&path)).or_else(|e| match e.kind() {
+        NotFound => super::take_meta::whole_partial(&path).ok_or(e),
+        _ => Err(e),
+    });
+    match read {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The record in `bytes`, when it is `block_folder`'s.
+fn parse_kept(bytes: &[u8], block_folder: &Path) -> serde_json::Result<Option<KeptRecord>> {
+    let kept: KeptRecord = serde_json::from_slice(bytes)?;
     #[cfg(test)]
     let kept = KeptRecord {
         original: kept
@@ -112,7 +147,8 @@ fn read_kept(block_folder: &Path) -> Option<KeptRecord> {
             .filter(|_| !DROP_ORIGINAL.with(std::cell::Cell::get)),
         ..kept
     };
-    (path_key(Path::new(&kept.block_folder)) == path_key(block_folder)).then_some(kept)
+    let is_its = path_key(Path::new(&kept.block_folder)) == path_key(block_folder);
+    Ok(is_its.then_some(kept))
 }
 
 /// Where a record, or a take's own file, is written before it is renamed

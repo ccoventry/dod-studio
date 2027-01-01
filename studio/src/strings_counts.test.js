@@ -152,6 +152,7 @@ const PROJECT_LOG_LINES = [
   ['reviewSkippedMissingLine', (n) => ['a.dem', n], '[review] skipped a.dem: its file is missing; reviewing the other 1 demo', '[review] skipped a.dem: its file is missing; reviewing the other 2 demos'],
   ['changedDemosLine', (n) => [n, false], '[project] 1 demo changed since it was scanned, left as it is', '[project] 2 demos changed since they were scanned, left as they are'],
   ['rendersPickedUpLine', (n) => [n, n, 5], '[project] read the render history of 1 take folder: 1 video new to the project (5 ms)', '[project] read the render history of 2 take folders: 2 videos new to the project (5 ms)'],
+  ['goneSavedOnOpenLine', (n) => ['p.dodstudio', n], '[project] saved p.dodstudio with the 1 take noted as deleted', '[project] saved p.dodstudio with the 2 takes noted as deleted'],
   ['rendersSavedOnOpenLine', (n) => ['p.dodstudio', n, n], '[project] saved p.dodstudio with the 1 video found in its take folders; 1 highlight now Rendered', '[project] saved p.dodstudio with the 2 videos found in its take folders; 2 highlights now Rendered'],
   ['rendersPickUpFailedLine', (n) => [n], '[project] could not read the render history of 1 take folder', '[project] could not read the render history of 2 take folders'],
   ['projectEdlStartLine', (n) => [n, 0, 'all'], '[project] exporting VEGAS EDL: 0 of 1 recorded video (all)', '[project] exporting VEGAS EDL: 0 of 2 recorded videos (all)'],

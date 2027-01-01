@@ -5,7 +5,7 @@
 // takes it, and a skipped one with a take, since the take is still on the disk.
 
 import { CURATION, isClipInProject, isSkipped, streakUid } from './take_index.js';
-import { capturedAtOf, captureOf } from './take_record.js';
+import { capturedAtOf, captureOf, isTakeGone } from './take_record.js';
 import { isHudRender, rendersOf } from './take_renders.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { JOB_STATUS } from './render_jobs.js';
@@ -33,15 +33,28 @@ export function clipStatus(streak) {
   return streak.status === CAPTURED || streak.status === RENDERED ? streak.status : PENDING;
 }
 
-/** uid -> its take keys, the newest first. */
+/** Compares two take keys, the one captured last first. */
+function byNewest(takeIndex) {
+  const when = (key) => capturedAtOf(takeIndex, key) ?? 0;
+  return (a, b) => when(b) - when(a) || b.localeCompare(a);
+}
+
+/** A clip's `keys` by when they were captured, with no heed to which are gone. */
+function byCapture(takeIndex, keys) {
+  return keys.some((key) => isTakeGone(takeIndex, key)) ? [...keys].sort(byNewest(takeIndex)) : keys;
+}
+
+/** uid -> its take keys, the newest first and those whose take is gone after the rest,
+ *  so the first is the one to render, open or delete. */
 function takesByClip(takeIndex) {
   const takes = new Map();
   Object.entries(takeIndex || {}).forEach(([key, uids]) => uids.forEach((uid) => {
     if (!takes.has(uid)) takes.set(uid, []);
     takes.get(uid).push(key);
   }));
-  const when = (key) => capturedAtOf(takeIndex, key) ?? 0;
-  takes.forEach((keys) => { if (keys.length > 1) keys.sort((a, b) => when(b) - when(a) || b.localeCompare(a)); });
+  const newest = byNewest(takeIndex);
+  const gone = (key) => Number(isTakeGone(takeIndex, key));
+  takes.forEach((keys) => { if (keys.length > 1) keys.sort((a, b) => gone(a) - gone(b) || newest(a, b)); });
   return takes;
 }
 
@@ -80,6 +93,13 @@ export function jobsByTake(jobs) {
   return byTake;
 }
 
+/** The `clips` with a take among the render list's rows `jobs`. Any take, not the newest
+ *  alone: the one a batch rendered can be deleted since, with an older one still there. */
+export function clipsOfJobs(jobs, clips) {
+  const takes = new Set(jobs.map((job) => job.take_key));
+  return clips.filter(({ keys }) => keys.some((key) => takes.has(key)));
+}
+
 /** What the renders of one take are doing, `{ kind, percent }`, or null for nothing to
  *  say. A take can have two rows (the HUD's own video): the busiest one speaks. A row
  *  waits only while a batch runs (`running`): one a scan put there waits for a press. */
@@ -95,19 +115,23 @@ export function renderState(jobs, running) {
   return null;
 }
 
-/** The folder of a clip's newest take that has one: the render list's, else the project's. */
+/** Whether a clip had a take and each one it had was deleted. */
+export const areTakesGone = (takeIndex, keys) => keys.length > 0 && keys.every((key) => isTakeGone(takeIndex, key));
+
+/** The folder of a clip's newest take that is there and has one: the render list's, else
+ *  the project's. */
 export function takeFolderOf(takeIndex, keys, byTake) {
-  for (const key of keys) {
+  for (const key of keys.filter((one) => !isTakeGone(takeIndex, one))) {
     const folder = byTake.get(key)?.find((job) => job.take_folder)?.take_folder || captureOf(takeIndex, key)?.take_folder;
     if (folder) return { key, folder };
   }
   return null;
 }
 
-/** The newest finished render of a clip's takes, for its video, or null. The HUD's own is
- *  not the clip's. A listed one that is in no history has only its path. */
+/** The newest finished render of a clip's takes, gone ones too, for its video, or null.
+ *  The HUD's own is not the clip's. A listed one that is in no history has only its path. */
 export function videoOf(takeIndex, keys, byTake) {
-  for (const key of keys) {
+  for (const key of byCapture(takeIndex, keys)) {
     const listed = byTake.get(key)?.find((job) => job.status === JOB_STATUS.FINISHED && job.output_path && job.stream !== HUD_STREAM);
     if (listed) return listed.history?.findLast((render) => render.output_path === listed.output_path) ?? { output_path: listed.output_path };
     const recorded = rendersOf(takeIndex, key).findLast((render) => !render.forgotten && !isHudRender(render));
@@ -115,6 +139,16 @@ export function videoOf(takeIndex, keys, byTake) {
   }
   return null;
 }
+
+/** The take that says whether a clip is done with: its newest one, but for those deleted
+ *  with no video to show for it. Undefined for none. */
+export const decidingTake = (takeIndex, keys, byTake) =>
+  byCapture(takeIndex, keys).find((key) => !isTakeGone(takeIndex, key) || videoOf(takeIndex, [key], byTake));
+
+/** The take a clip's row speaks of: the one to render, or, of a clip that is rendered,
+ *  the one that says so, which can be gone with an older one still there. */
+export const shownTake = ({ streak, keys }, takeIndex, byTake) =>
+  (clipStatus(streak) === RENDERED ? decidingTake(takeIndex, keys, byTake) : undefined) ?? keys[0];
 
 /** Whether a take is one for Blender (AGR), which has no picture to render here. */
 export const isBlenderTake = (takeIndex, take) => captureOf(takeIndex, take?.key)?.capture_mode === 'agr';
@@ -170,8 +204,8 @@ export function tabCounts(clips) {
 const WORK_ORDER = [PENDING, CAPTURED, RENDERED];
 
 /** `clips` in the order asked for; equal ones keep the demos' order. */
-export function sortClips(clips, sort, takeIndex) {
-  const taken = ({ keys }) => (keys.length ? capturedAtOf(takeIndex, keys[0]) ?? 1 : 0);
+export function sortClips(clips, sort, { takeIndex, byTake }) {
+  const taken = (clip) => (clip.keys.length ? capturedAtOf(takeIndex, shownTake(clip, takeIndex, byTake)) ?? 1 : 0);
   const compare = {
     [CLIP_SORT.NAME]: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }),
     [CLIP_SORT.KILLS]: (a, b) => (b.streak.kill_count || 0) - (a.streak.kill_count || 0),
@@ -202,8 +236,9 @@ export function roomTexts(required, free) {
 
 /** What the main button does and on how many clips, with why not when it can't:
  *  `{ mode, count, reason }`. `rendersAfter`: the settings render what a batch captures. */
-export function runState({ renderOnly, rendersAfter, ticked, toRender, needsScan, captureReason, renderReason }) {
-  const none = needsScan ? S.NEEDS_SCAN : S.NOTHING_TO_RENDER;
+export function runState({ renderOnly, rendersAfter, ticked, toRender, needsScan, takeDeleted, captureReason, renderReason }) {
+  const noTake = takeDeleted ? S.TICKED_TAKE_DELETED : S.NOTHING_TO_RENDER;
+  const none = needsScan ? S.NEEDS_SCAN : noTake;
   if (renderOnly) return { mode: RUN.RENDER, count: toRender, reason: toRender ? renderReason : none };
   return { mode: rendersAfter ? RUN.CAPTURE_AND_RENDER : RUN.CAPTURE, count: ticked, reason: captureReason };
 }

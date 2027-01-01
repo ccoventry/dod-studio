@@ -2,7 +2,7 @@
 // Which takes the new look's Clips page deletes and what its question has to say of
 // them, and which clips count as rendered for its Tick menu, with no DOM.
 
-import { clipStatus } from './clips_page_logic.js';
+import { areTakesGone, clipStatus, decidingTake } from './clips_page_logic.js';
 import { finishedTakeFolders } from './render_selection.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { renderingTakeFolders } from './take_delete.js';
@@ -48,11 +48,16 @@ export function deleteNotes(clips, folders, { jobs, takeIndex, all }) {
   ].filter(Boolean);
 }
 
+/** Whether a clip is captured and not rendered, and its takes weren't all deleted since:
+ *  those leave nothing to render. */
+export const awaitsRender = ({ streak, keys }, takeIndex) => clipStatus(streak) === HIGHLIGHT_STATUS.CAPTURED && !areTakesGone(takeIndex, keys);
+
 /** Whether a clip's status is Rendered and its newest take is the rendered one: one
  *  captured again since, or whose video is gone, isn't done with. */
 export function isRendered({ streak, keys }, { byTake, takeIndex, finished }) {
   if (clipStatus(streak) !== HIGHLIGHT_STATUS.RENDERED) return false;
   if (!keys.length) return true;
-  const listed = byTake.get(keys[0]);
-  return listed ? foldersOf(listed).some((folder) => finished.has(folder)) : rendersOf(takeIndex, keys[0]).some((render) => !render.forgotten && !isHudRender(render));
+  const newest = decidingTake(takeIndex, keys, byTake);
+  const listed = byTake.get(newest);
+  return listed ? foldersOf(listed).some((folder) => finished.has(folder)) : rendersOf(takeIndex, newest).some((render) => !render.forgotten && !isHudRender(render));
 }
