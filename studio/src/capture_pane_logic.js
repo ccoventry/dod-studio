@@ -36,14 +36,22 @@ export function createDispatches() {
       noteSent(dispatch.streaks || []);
       sent = [dispatch, ...sent].slice(0, DISPATCHES_KEPT);
     },
+    /** isSameProject, also for a queue whose every demo was split or repaired: it has
+     *  `dispatch`'s own highlights, which followed (followSwaps). */
+    isInProject(dispatch, started, now) {
+      if (isSameProject(started, now)) return true;
+      const queued = new Set((now.currentScannedDemos || []).flatMap((demo) => demo.streaks || []));
+      return dispatch.streaks.some((streak) => queued.has(streak));
+    },
     /** Takes out of `payload`, in place, what the user took back while Studio got the batch
      *  ready (Steam's sign-in alone can take two minutes, with the lists free to use): a
-     *  highlight unticked or marked Skip since, or in none of `demos`, the queue now
-     *  (null: another project's, which says nothing of it). Returns why the batch can't
-     *  start when none is left, else null. */
-    leaveOutDropped(payload, demos) {
+     *  highlight unticked or marked Skip since, or no longer in the queue. `started` is the
+     *  page's state at the start and `now` the one it has: another project's queue says
+     *  nothing of them. Returns why the batch can't start when none is left, else null. */
+    leaveOutDropped(payload, started, now) {
       const dispatch = this.of(payload.session_id);
-      if (!dispatch?.streaks || !demos) return null;
+      if (!dispatch?.streaks || !now || !this.isInProject(dispatch, started, now)) return null;
+      const demos = now.currentScannedDemos || [];
       pointAtQueue(dispatch, demos);
       const queued = new Set(demos.flatMap((demo) => demo.streaks || []));
       const isWanted = (streak) => queued.has(streak) && !isSkipped(streak) && (streak.selected === true || !dispatch.byTick);

@@ -1456,10 +1456,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       }
 
       // Why nothing is left to capture, or null: looked at again after each wait.
-      const nothingLeft = () => {
-        const now = getState?.();
-        return dispatches.leaveOutDropped(activePayload, now && isSameProject(state, now) ? now.currentScannedDemos : null);
-      };
+      const nothingLeft = () => dispatches.leaveOutDropped(activePayload, state, getState?.());
       const runBatch = () => {
         const why = nothingLeft();
         if (why) return stopWith(why);
@@ -1513,7 +1510,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   function startBatchWithPayload(activePayload, state) {
     keepRenderSettings(activePayload.session_id);
     // A new project's first save can come while the checks run; another project's queue is not this batch's.
-    if (getState?.().currentScannedDemos === state.currentScannedDemos) activePayload.project_path = getState().projectPath || activePayload.project_path;
+    if (getState && dispatches.isInProject(dispatches.of(activePayload.session_id), state, getState())) activePayload.project_path = getState().projectPath || activePayload.project_path;
     return startCaptureBatch(dispatches.sent(activePayload))
         // No "queued" toast: this resolves before the backend has built the
         // queue, which can still refuse the batch a moment later (#1097). The

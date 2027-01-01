@@ -332,9 +332,22 @@ describe('what is taken back while Steam signs in', () => {
         projectPath = 'C:\\projects\\named.dodstudio';
       };
       await start.click();
-      expect(sentPayload().streaks).toEqual([third]);
+      expect(sentPayload()).toMatchObject({ streaks: [third], project_path: projectPath });
       await send('capture_status', { running: false, cancelled: true });
     }
+  });
+
+  it('is left out when every demo of the project was split and the project saved under a new name', async () => {
+    projectPath = null;
+    const [kept, dropped] = [highlight({ selected: true }), highlight({ selected: true, kills: [[500, 5, 'K98'], [600, 6, 'K98']] })];
+    demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [kept, dropped] }];
+    steam.signIn = async () => {
+      demos = [{ ...demos[0] }];
+      dropped.selected = false;
+      projectPath = 'C:\\projects\\named.dodstudio';
+    };
+    await start.click();
+    expect(sentPayload()).toMatchObject({ streaks: [kept], project_path: projectPath });
   });
 
   it('is left out of the question on map versions of an open game too', async () => {
