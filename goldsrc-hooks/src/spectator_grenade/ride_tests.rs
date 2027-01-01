@@ -713,3 +713,29 @@ fn its_number_on_the_throwers_next_grenade_does_not_end_the_hold() {
     let next = [grenade(210, 3, [0.0; 3])];
     assert_eq!(play.pass(0.5, &next), Some(View::InHand(7)));
 }
+
+/// A fuse is 5.08 to 5.20 s, so the wait for its blast can outlast the
+/// longest one: it still went off.
+#[test]
+fn however_late_in_its_fuse_it_goes_it_went_off() {
+    for gone in [4.95, 5.08, 5.14, 5.17, 5.2, 5.3] {
+        let mut play = Play::of(Whose::Player(Some(3)));
+        play.pass(gone, &[grenade(210, 3, [500.0, 0.0, 0.0])]);
+        play.pass(0.5, &[]);
+        let news = play.ride.take_news();
+        assert!(
+            matches!(news[..], [_, News::WentOff { heard: false, .. }]),
+            "{gone}: {news:?}"
+        );
+        // In a hand, which is then empty. Taken at 0.1 s, held for 1 s.
+        let mut play = Play::held_by_player_3(true);
+        play.pass(gone - 1.1, &[]);
+        play.people[0].holds_grenade = false;
+        play.pass(0.5, &[]);
+        let news = play.ride.take_news();
+        assert!(
+            matches!(news[..], [.., News::WentOff { heard: false, .. }]),
+            "{gone}, in the hand: {news:?}"
+        );
+    }
+}

@@ -464,8 +464,11 @@ impl Ride {
         } else if blew {
             self.at = self.newest;
             self.end(News::WentOff { age, heard: true });
-        } else if gave_up && self.fuse_out(since) {
-            self.end(News::WentOff { age, heard: false });
+        } else if self.fuse_out(since) {
+            // Its blast can still come, even past the longest fuse.
+            if gave_up {
+                self.end(News::WentOff { age, heard: false });
+            }
         } else if age > LONGEST_FUSE_SECONDS {
             self.end(News::Lost { age });
         }
@@ -593,7 +596,7 @@ impl Ride {
         if blew && without(empty) >= GAP_SECONDS {
             return self.end(News::WentOff { age, heard: false });
         }
-        if another || age > LONGEST_FUSE_SECONDS {
+        if another || (age > LONGEST_FUSE_SECONDS && !blew) {
             return self.end(News::EndedUnseen { age });
         }
         self.phase = Phase::Held {
