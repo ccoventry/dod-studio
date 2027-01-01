@@ -102,7 +102,38 @@ fn followed_settings(game_dir: &Path, command: &str) -> Arc<Vec<CvarSetting>> {
 
 /// The values `config`'s Initial Commands state for any of `names`, as
 /// `(name, value)` with the name as written, oldest first, so the caller
-/// takes the last one that parses, as the console does.
+/// takes the last one that parses, as the console does. [`init_stated_for`]
+/// without where each came from.
+pub(super) fn init_values_for(config: &PatcherConfig, names: &[&str]) -> Vec<(String, String)> {
+    without_source(init_stated_for(config, names))
+}
+
+/// One value Initial or Scheduled Commands state for a cvar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct InitValue {
+    /// The cvar, as written.
+    pub cvar: String,
+    pub value: String,
+    /// The config line it comes from, when an `exec` there ran it.
+    pub from_exec: Option<ExecLine>,
+}
+
+/// A line of a config an `exec` ran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ExecLine {
+    /// The file's name (`CvarSetting::file_name`).
+    pub file: String,
+    pub line: usize,
+    /// The `exec` command that ran it, as split there.
+    pub exec: String,
+}
+
+fn without_source(values: Vec<InitValue>) -> Vec<(String, String)> {
+    values.into_iter().map(|v| (v.cvar, v.value)).collect()
+}
+
+/// The values `config`'s Initial Commands state for any of `names`, oldest
+/// first, each with the config line it comes from when an `exec` ran it.
 ///
 /// Only what the batch delivers counts. A seeking batch
 /// (`hook_runs_batch`) runs every Initial Command through the console, so an
@@ -113,7 +144,7 @@ fn followed_settings(game_dir: &Path, command: &str) -> Arc<Vec<CvarSetting>> {
 /// commands as the console splits it (`;`, quotes, `//` comments), and an
 /// assignment is read as the value rules read it ([`assigned_cvar`]: any
 /// case, value unquoted). Reads configs; never writes one.
-pub(super) fn init_values_for(config: &PatcherConfig, names: &[&str]) -> Vec<(String, String)> {
+pub(super) fn init_stated_for(config: &PatcherConfig, names: &[&str]) -> Vec<InitValue> {
     values_in(config, config.init_commands.iter(), names)
 }
 
@@ -124,18 +155,18 @@ pub(super) fn scheduled_values_for(
     config: &PatcherConfig,
     names: &[&str],
 ) -> Vec<(String, String)> {
-    values_in(
+    without_source(values_in(
         config,
         config.custom_commands.iter().map(|c| &c.command),
         names,
-    )
+    ))
 }
 
 fn values_in<'a>(
     config: &PatcherConfig,
     lines: impl Iterator<Item = &'a String>,
     names: &[&str],
-) -> Vec<(String, String)> {
+) -> Vec<InitValue> {
     let seeking = config.hook_runs_batch;
     let game_dir = if seeking { game_dir_for(config) } else { None };
     let wanted = |cvar: &str| names.iter().any(|n| cvar.eq_ignore_ascii_case(n));
@@ -151,13 +182,25 @@ fn values_in<'a>(
                         followed_settings(dir, &command)
                             .iter()
                             .filter(|s| wanted(&s.cvar))
-                            .map(|s| (s.cvar.clone(), s.value.clone())),
+                            .map(|s| InitValue {
+                                cvar: s.cvar.clone(),
+                                value: s.value.clone(),
+                                from_exec: Some(ExecLine {
+                                    file: s.file_name(),
+                                    line: s.line,
+                                    exec: command.clone(),
+                                }),
+                            }),
                     );
                 }
             } else if let Some((cvar, value)) = assigned_cvar(&command)
                 && wanted(&cvar)
             {
-                out.push((cvar, value));
+                out.push(InitValue {
+                    cvar,
+                    value,
+                    from_exec: None,
+                });
             }
         }
     }
