@@ -162,20 +162,35 @@ fn keep_last_good(path: &Path, good: &Path, version: &str) -> Result<(), String>
     // one's is copied too when a program that reads it stops the move.
     let moved = good == copy_path(path, &file_safe(version)) && fs::rename(good, &aside).is_ok();
     if !moved {
-        fs::write(&aside, &text).map_err(|e| msg::copy_not_written(&aside, e))?;
+        fs::write(&aside, &text).map_err(|e| {
+            // A full disk leaves part of it, which would be kept as a copy.
+            let _ = fs::remove_file(&aside);
+            msg::copy_not_written(&aside, e)
+        })?;
     }
     native::log_markdown(&msg::copy_kept_from_reset(&aside));
     Ok(())
 }
 
 /// Whether a copy `version` kept from a reset holds the settings in `text`:
-/// one more would push out an older one that holds others.
+/// one more would push out an older one that holds others. One between the
+/// first and the newest is made the newest: it was in use again (put back by
+/// hand), and is the next to go otherwise.
 fn is_kept_from_reset(path: &Path, text: &[u8], version: &str) -> bool {
-    let settings = as_object(text);
-    settings.is_some()
-        && asides(path, version, Aside::Reset)
-            .iter()
-            .any(|(_, kept)| fs::read(kept).is_ok_and(|b| as_object(&b) == settings))
+    let Some(settings) = as_object(text) else {
+        return false;
+    };
+    let kept = asides(path, version, Aside::Reset);
+    let holds =
+        |copy: &Path| fs::read(copy).is_ok_and(|b| as_object(&b).as_ref() == Some(&settings));
+    let Some(at) = kept.iter().position(|(_, copy)| holds(copy)) else {
+        return false;
+    };
+    if at > 0 && at + KEEP_RESETS < kept.len() {
+        // Left where it is when this fails: the settings are still kept now.
+        let _ = fs::rename(&kept[at].1, next_aside(path, version, RESET));
+    }
+    true
 }
 
 /// Where [`before_save`] copies a settings file at `path` that isn't a JSON

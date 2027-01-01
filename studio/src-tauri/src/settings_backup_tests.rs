@@ -488,6 +488,30 @@ fn settings_redone_after_a_reset_outlive_later_resets() {
     );
 }
 
+/// The third of four, in use again when more resets come.
+#[test]
+fn a_copy_put_back_by_hand_outlives_later_resets() {
+    let dir = Scratch::new("settings_backup_reset_put_back");
+    let (path, _) = saved_settings(dir.path(), "0.3.0");
+    for n in 0..4 {
+        reset_and_save(&path, "0.3.0");
+        change_and_save(&path, &format!("redone {n}"), "0.3.0");
+    }
+    let third = dir.path().join("settings.0.3.0.before-reset.3.json");
+    let wanted = read_json(&third);
+    fs::copy(&third, &path).unwrap();
+    run_and_save(&path, "0.3.0");
+    for n in 0..2 {
+        reset_and_save(&path, "0.3.0");
+        change_and_save(&path, &format!("later {n}"), "0.3.0");
+    }
+    assert!(
+        is_held_somewhere(dir.path(), &wanted),
+        "{:?}",
+        names(dir.path())
+    );
+}
+
 /// Each save tried while the file is held open is a reset's first one again.
 #[cfg(windows)]
 #[test]
