@@ -38,7 +38,7 @@ async function bootLikely(page, { demos = makeKinds(), saved = {}, change = true
 /** Takes one of the three demos out of the queue. Studio asks first only when the demo `hasWork`. */
 async function removeDemo(page, name, { hasWork }) {
   await pressMenuButton(page.locator('.demo-card', { hasText: name }).locator('.demo-card-menu'));
-  await page.locator('.context-menu-item', { hasText: 'Remove from Queue' }).click();
+  await page.locator('.context-menu-item', { hasText: 'Remove from List' }).click();
   if (hasWork) await page.locator('#clear-all-confirm-btn').click();
   await expect(page.locator('#master-demo-table-body tr')).toHaveCount(2);
 }

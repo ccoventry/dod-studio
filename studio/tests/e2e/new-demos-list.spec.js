@@ -267,7 +267,7 @@ test('the review\'s options sit beside it, HLTV\'s only with an HLTV demo in the
   await page.locator('#review-covers-select').selectOption('unmarked');
   await expect(pane(page).locator('.demos-review-plays')).toHaveText('Review plays: Unmarked');
   await pressMenuButton(await cardMenu(page, NAMES.HLTV));
-  await menuItem(page, 'Remove from Queue').click();
+  await menuItem(page, 'Remove from List').click();
   await page.locator('#clear-all-confirm-btn').click();
   await expect(cards(page)).toHaveCount(5);
   await expect(page.locator('#review-hltv-select')).toBeHidden();

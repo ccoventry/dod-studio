@@ -796,7 +796,7 @@ test('the header goes with the last demo', async ({ page }) => {
   await bootSide(page, { demos: makeDemos().slice(0, 1) });
   await expect(side(page).locator('.highlights-header')).toBeVisible();
   await page.locator('.demo-card-menu').click();
-  await page.locator('.context-menu-item').filter({ hasText: 'Remove from Queue' }).click();
+  await page.locator('.context-menu-item').filter({ hasText: 'Remove from List' }).click();
   await page.locator('#clear-all-confirm-btn').click();
   await expect(side(page)).toContainText('Open a demo in the list to see its highlights here.');
   await expect(side(page).locator('.highlights-header')).toBeHidden();
