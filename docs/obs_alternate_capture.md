@@ -12,6 +12,8 @@
 > profiles/scenes. What a connection check or a batch does switch in their live OBS (the profile, the scene, the mute of
 > OBS's own desktop sounds and microphones, which OBS lists by whatever name they have: `GetSpecialInputs`,
 > `native/src/obs/own_sound.rs`) is written down and put back when it ends (`native/src/obs/borrowed.rs`).
+> A source someone puts into DoD Studio's own scene by hand is muted and put back the same way, never removed.
+> `[DoD-Studio] Game Audio` is Studio's own, so a mute on it is taken off for good.
 > **Markers now also arrive over the game's events pipe** (`native/src/obs/pipe_tail.rs`, #434 step 1);
 > `qconsole.log` stays the source until the pipe connects and for a game without the hook. Where the text below says
 > `qconsole.log`, read "log, or pipe".

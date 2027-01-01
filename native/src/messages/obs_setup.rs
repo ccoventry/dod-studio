@@ -67,7 +67,8 @@ pub fn not_set_up_again(why: impl Display) -> String {
     )
 }
 
-/// OBS's own desktop sounds and microphones, muted while it is used.
+/// OBS's own desktop sounds and microphones, and what the user put into DoD
+/// Studio's scene, muted while it is used.
 pub fn own_sound_muted(inputs: impl Display) -> String {
     format!(
         "🎬 **OBS** — muted your own sound so it isn't in the clips: {inputs} (restored afterwards)."
@@ -81,14 +82,37 @@ pub fn own_sound_not_listed(why: impl Display) -> String {
     format!("⚠️ **OBS** — didn't say which desktop sounds and microphones it has: {why}")
 }
 
+pub fn scene_sources_not_listed(scene: &str, why: impl Display) -> String {
+    format!("⚠️ **OBS** — didn't say what is in `{scene}`: {why}")
+}
+
 pub fn own_sound_not_muted(input: &str, why: impl Display) -> String {
     format!("⚠️ **OBS** — couldn't mute `{input}`: {why}")
+}
+
+pub fn game_audio_unmuted(source: &str) -> String {
+    format!("🎬 **OBS** — `{source}` was muted, so the clips would have been silent: unmuted it.")
+}
+
+pub fn game_audio_not_unmuted(source: &str, why: impl Display) -> String {
+    format!(
+        "⚠️ **OBS** — couldn't make sure that `{source}` isn't muted, so the clips may be silent: \
+         {why}"
+    )
 }
 
 /// The window's warning, before a batch's first clip or at Test Connection.
 pub const OWN_SOUND_UNKNOWN: &str = "DoD Studio couldn't find out which microphones and desktop \
      sounds OBS has, so they can be heard in your clips. To keep them out, mute them in OBS's \
      Audio Mixer.";
+
+/// As [`OWN_SOUND_UNKNOWN`], for a scene or group whose sources OBS didn't name.
+pub fn scene_sound_unknown(scene: &str) -> String {
+    format!(
+        "DoD Studio couldn't find out what is in \"{scene}\" in OBS, so a sound you put there can \
+         be heard in your clips. To keep it out, mute it in OBS's Audio Mixer."
+    )
+}
 
 /// As [`OWN_SOUND_UNKNOWN`], for the inputs that OBS did name.
 pub fn own_sound_heard(inputs: &[String]) -> String {
@@ -113,6 +137,14 @@ pub fn given_scene(scene: &str) -> String {
 
 pub fn given_sound(input: &str) -> String {
     format!("`{input}` unmuted")
+}
+
+/// OBS knows a source only by its name, so one renamed meanwhile isn't found.
+pub fn sound_not_given_back(input: &str, why: impl Display) -> String {
+    format!(
+        "⚠️ **OBS** — couldn't unmute `{input}` again: {why}. If you renamed it while DoD Studio \
+         used OBS, unmute it in OBS's Audio Mixer under its new name."
+    )
 }
 
 /// The log's line for the warnings below and a failed Test Connection, which

@@ -158,7 +158,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     OBS_ENABLE_HINT:
         'OBS 28+: enable this under Tools → WebSocket Server Settings (the checkbox, not the Connect Info panel).',
     OBS_PROVISION_HINT:
-        'DoD Studio records with its own OBS profile and scene ([DoD-Studio]), with your desktop sound and mic muted, then puts your own setup back.',
+        'DoD Studio captures with its own OBS profile and scene ([DoD-Studio]), with your desktop sound, mic and any sound you put into that scene muted, then puts your own setup back.',
     // ── Orphaned recording left by a previous run ───────────────────────────
     OBS_ORPHAN_TITLE: 'OBS is still recording',
     obsOrphanPrompt: (directory) =>
@@ -883,7 +883,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     GAME_UNMEASURED: "The game's own frame rate wasn't measured: the hook DLL in use is older than this test.",
     soundOk: (peak) => `Sound: present, loudest moment ${peak} dB.`,
     SOUND_MISSING: "Sound: the clip has no sound track. Check OBS's [DoD-Studio] Game Audio source.",
-    SOUND_SILENT: "Sound: the clip is silent. Check that OBS's [DoD-Studio] Game Audio source isn't muted.",
+    SOUND_SILENT: "Sound: the clip is silent. Check that OBS's [DoD-Studio] Game Audio source and the game's own volume aren't turned down.",
     COUNTERS_UNREAD: "OBS's own frame counters couldn't be read, so only the clip itself was checked.",
     ladderBest: (best, recommended, quality) =>
         `Steady up to ${best} fps at OBS Quality ${quality} on this demo. Recommended: ${recommended} fps (one step lower, for busier maps).`,
