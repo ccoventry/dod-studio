@@ -327,6 +327,12 @@ mod tests {
         for player in &mut state.players {
             player.team = Some(Team::Spectators);
         }
+        // A death told after the move is stamped with the spectators, and says nothing.
+        let Ok(late) = dod::UserMessage::new(b"DeathMsg", &[1, 2, 10]) else {
+            panic!("DeathMsg did not parse");
+        };
+        let event = crate::AnalyzerEvent::UserMessage(late);
+        crate::position::use_position_updates(&mut state, &event);
         let sides: Vec<_> = state
             .players
             .iter()
