@@ -542,7 +542,7 @@ fn ends_too_soon(end: f64, kills: &[f64]) -> Option<String> {
 /// Moves to highlight `at` and starts it: loads its demo, or plays it at
 /// once when that demo is the one in the player. A demo to load that isn't
 /// the file Studio checked any more can't be played (#1978): its highlights'
-/// times are another demo's.
+/// times are another demo's. One whose file is gone can't either.
 fn go_to(review: &mut Review, at: usize) {
     review.at = at;
     GENERATION.fetch_add(1, Ordering::Relaxed);
@@ -557,7 +557,7 @@ fn go_to(review: &mut Review, at: usize) {
         }
         return;
     }
-    if demo_check::changed(&demo, review.handed.get(&demo).copied()) {
+    if let Some(why) = demo_check::not_playable(&demo, review.handed.get(&demo).copied()) {
         // Answered mid-highlight (#1141), the last demo still plays, maybe
         // sped up, and no load is coming to end it: stop it here. Either call
         // fails only with no demo player running, so with nothing to stop.
@@ -566,7 +566,7 @@ fn go_to(review: &mut Review, at: usize) {
             review.speed = None;
         }
         let _ = crate::demo_seek::set_paused(true);
-        fail(review, demo_check::CHANGED.into());
+        fail(review, why.into());
         return;
     }
     let dod = crate::texture_hires::game_dir();
@@ -595,10 +595,10 @@ fn sped(review: &Review) -> bool {
     matches!(review.phase, Phase::Playing { fast: true, .. }) || review.speed.is_some()
 }
 
-/// Whether the current highlight failed because its demo's file changed:
-/// no highlight of that demo can play, so Next and Back leave the demo.
+/// Whether the current highlight failed because its demo's file changed or is
+/// gone: no highlight of that demo can play, so Next and Back leave the demo.
 fn demo_changed(review: &Review) -> bool {
-    matches!(&review.phase, Phase::Failed(why) if why == demo_check::CHANGED)
+    matches!(&review.phase, Phase::Failed(why) if demo_check::is_about_the_file(why))
 }
 
 /// Moves on from the current highlight, or ends the review after the last.

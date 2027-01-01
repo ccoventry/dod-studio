@@ -986,7 +986,7 @@ pub const NOOP_IN_INIT_COMMANDS: &[&str] = &[
     "ds_demo_seek_skip_between",
 ];
 
-/// A batch's own seeks ignore it (`goldsrc-hooks` `demo_seek::seek_for_batch`):
+/// A batch's own seeks ignore it (`goldsrc-hooks` `demo_seek::seek_running_between`):
 /// it is for the ones the user types. So in a config it does what it is there
 /// for, and only in Initial Commands is it reported.
 pub const SEEK_SKIP_CVAR: &str = "ds_demo_seek_skip_between";

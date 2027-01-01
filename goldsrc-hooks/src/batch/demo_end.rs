@@ -8,7 +8,7 @@
 use std::time::{Duration, Instant};
 
 use super::finish::says_batch_complete;
-use super::{Action, Batch, Cursor, Entry, go_to, run, skip, trace};
+use super::{Action, Batch, Cursor, Entry, fast_forward, go_to, run, skip, trace};
 use crate::demo_seek::Clock;
 use crate::plural::plural;
 
@@ -16,7 +16,7 @@ use crate::plural::plural;
 /// fast-forward to it (the helper cfg's aliases, `builder/helper_cfg.rs`).
 pub(super) const RECORD_START_LINE: &str = "sys_record_start";
 pub(super) const RECORD_STOP_LINE: &str = "sys_record_stop";
-const NORMAL_SPEED_LINE: &str = "sys_normal_speed";
+pub(super) const NORMAL_SPEED_LINE: &str = "sys_normal_speed";
 
 /// How close to its end a demo counts as over, in seconds: a few game
 /// frames, as the demo player may not be asked again before it stops.
@@ -108,6 +108,7 @@ pub(super) fn gone(guard: &mut Option<Batch>, mut cursor: Cursor) {
     ));
     for line in cursor.due(entries, f64::INFINITY).0 {
         batch.said_complete |= says_batch_complete(&line);
+        batch.fast_forwarding = fast_forward::after(&line, batch.fast_forwarding);
         run(&line);
     }
     let next = batch.at + 1;
