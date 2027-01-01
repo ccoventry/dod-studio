@@ -1649,6 +1649,28 @@ mod tests {
         assert_eq!((summary.moved, summary.leaving), (0, 1));
     }
 
+    /// A recovered row without its take knows no stream, only the folder: that
+    /// alone says the copy is its, so the row out of reach leaves it there.
+    #[test]
+    fn a_row_follows_no_copy_a_recovered_row_holds_however_it_is_spelled() {
+        let here = "E:/caps/s/b0/take0000";
+        let copy = r"F:\caps\s\b0\take0000";
+        let mut stub = row("1", copy, "Queued");
+        stub.clip.img_folder = String::new();
+        stub.clip.frame_count = 0;
+        let (rows, summary) = merge_missing(
+            vec![row("0", here, "Queued"), stub],
+            vec![scanned("F:/Caps/s/b0/take0000", 7)],
+            &away(&[here]),
+        );
+        let got: Vec<(&str, usize)> = rows
+            .iter()
+            .map(|r| (r.clip.take_folder.as_str(), r.clip.frame_count))
+            .collect();
+        assert_eq!(got, [(here, 300), ("F:/Caps/s/b0/take0000", 7)]);
+        assert_eq!((summary.moved, summary.out_of_reach), (0, 1));
+    }
+
     /// #2022 (review 3, finding 17): a listed take whose folder goes after
     /// the gone check but before the disk filter is gone for the merge too,
     /// so its row is dropped rather than kept for a missing folder.

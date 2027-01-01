@@ -78,6 +78,18 @@ describe('a clip that counts as rendered', () => {
     rendersOf(takeIndex, 'a')[0].forgotten = true;
     expect(isRendered(clip(1, ['a'], 'Rendered'), nowOf([], takeIndex))).toBe(false);
   });
+
+  it('goes by the older take it was rendered from once its newest is deleted unrendered', () => {
+    const takeIndex = {};
+    recordTake(takeIndex, 'old', [1], { captured_at: 1 });
+    recordTake(takeIndex, 'new', [1], { captured_at: 2 });
+    setTakeGone(takeIndex, 'new', true);
+    const jobs = [job('old', 'Finished', { history: FINISHED, output_path: 'E:/a.mov' })];
+    expect(isRendered(clip(1, ['old', 'new'], 'Rendered'), nowOf(jobs, takeIndex))).toBe(true);
+    // Deleted with a video to show for it, the newest still says.
+    recordRender(takeIndex, 'new', { started_unix_ms: 9, stream: 'main', output_path: 'E:/b.mov' });
+    expect(isRendered(clip(1, ['old', 'new'], 'Rendered'), nowOf([job('old', 'Queued')], takeIndex))).toBe(true);
+  });
 });
 
 describe('a clip that is captured and not rendered', () => {

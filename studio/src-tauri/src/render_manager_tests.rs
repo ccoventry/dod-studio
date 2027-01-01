@@ -673,6 +673,33 @@ fn a_takes_rows_are_found_by_any_spelling_of_its_folder() {
         "D:/Captures/s/b/take0000/",
     ] {
         assert_eq!(manager.take_statuses(spelled), ["Rendering"], "{spelled}");
+        assert!(manager.drop_idle_take_rows(spelled).is_err(), "{spelled}");
+        assert!(manager.drop_take_rows(&[spelled.to_string()]).is_err());
+    }
+}
+
+/// Delete Take and take cleanup take the folder next, so no row of it stays.
+#[test]
+fn a_deleted_takes_rows_go_by_any_spelling_of_its_folder() {
+    type Drop = fn(&RenderManager) -> Result<(), String>;
+    const SPELLED: &str = "D:/captures/s/b/TAKE0000/";
+    let drops: [Drop; 2] = [
+        |manager| manager.drop_idle_take_rows(SPELLED),
+        |manager| manager.drop_take_rows(&[SPELLED.to_string()]),
+    ];
+    for (i, drop) in drops.into_iter().enumerate() {
+        let (manager, _dir, _path) = recovered_manager(&format!("rm_spelling_drop_{i}"));
+        {
+            let mut jobs = lock_or_recover(&manager.jobs);
+            jobs[1].clip.take_folder = r"D:\Captures\s\b\take0000".to_string();
+            jobs[1].status = "Finished".to_string();
+        }
+        drop(&manager).unwrap();
+        let left: Vec<String> = lock_or_recover(&manager.jobs)
+            .iter()
+            .map(|j| j.id.clone())
+            .collect();
+        assert_eq!(left, ["0"], "drop {i}");
     }
 }
 

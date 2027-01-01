@@ -584,20 +584,7 @@ impl RenderManager {
         app: &AppHandle,
         take_folder: &str,
     ) -> Result<(), String> {
-        {
-            let key = folder_key(take_folder);
-            let mut jobs = lock_or_recover(&self.jobs);
-            let statuses: Vec<&str> = jobs
-                .iter()
-                .filter(|j| j.is_of_take(&key))
-                .map(RenderJobRuntime::settled_status)
-                .collect();
-            if let Some(refusal) = crate::take_cleanup_manager::busy_refusal(take_folder, &statuses)
-            {
-                return Err(refusal);
-            }
-            jobs.retain(|j| !j.is_of_take(&key));
-        }
+        self.drop_idle_take_rows(take_folder)?;
         settle_batch_state(self);
         emit_jobs_snapshot(app, &self.jobs);
         Ok(())
@@ -647,21 +634,7 @@ impl RenderManager {
         app: &AppHandle,
         take_folders: &[String],
     ) -> Result<(), String> {
-        {
-            let mut jobs = lock_or_recover(&self.jobs);
-            let keys: Vec<String> = take_folders.iter().map(|f| folder_key(f)).collect();
-            for (folder, key) in take_folders.iter().zip(&keys) {
-                let statuses: Vec<&str> = jobs
-                    .iter()
-                    .filter(|j| j.is_of_take(key))
-                    .map(RenderJobRuntime::settled_status)
-                    .collect();
-                if let Some(refusal) = crate::take_delete_manager::refusal(folder, &statuses) {
-                    return Err(refusal);
-                }
-            }
-            self.remove_rows(&mut jobs, |j| keys.iter().any(|key| j.is_of_take(key)));
-        }
+        self.drop_take_rows(take_folders)?;
         settle_batch_state(self);
         emit_jobs_snapshot(app, &self.jobs);
         Ok(())

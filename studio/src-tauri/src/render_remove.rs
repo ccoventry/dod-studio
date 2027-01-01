@@ -1,11 +1,12 @@
 // studio/src-tauri/src/render_remove.rs
 //
-// Taking rows out of the render list: the Remove commands' own rows, and the
-// counting every removal shares. A child module of `render_manager`, which
+// Taking rows out of the render list: the Remove commands' own rows, those of
+// a take that is deleted, and the counting every removal shares. A child module of `render_manager`, which
 // owns the job list.
 
 use super::{RenderJobRuntime, RenderManager};
 use lock_recover::lock_or_recover;
+use native::hlcr::take_cleanup::folder_key;
 use std::sync::atomic::Ordering;
 
 impl RenderManager {
@@ -30,6 +31,40 @@ impl RenderManager {
         self.remove_rows(&mut jobs, |j| {
             !j.render_in_progress() && job_ids.contains(&j.id)
         })
+    }
+
+    /// The list's half of [`RenderManager::remove_idle_take_rows`].
+    pub(super) fn drop_idle_take_rows(&self, take_folder: &str) -> Result<(), String> {
+        let key = folder_key(take_folder);
+        let mut jobs = lock_or_recover(&self.jobs);
+        let statuses: Vec<&str> = jobs
+            .iter()
+            .filter(|j| j.is_of_take(&key))
+            .map(RenderJobRuntime::settled_status)
+            .collect();
+        if let Some(refusal) = crate::take_cleanup_manager::busy_refusal(take_folder, &statuses) {
+            return Err(refusal);
+        }
+        jobs.retain(|j| !j.is_of_take(&key));
+        Ok(())
+    }
+
+    /// The list's half of [`RenderManager::remove_take_rows`].
+    pub(super) fn drop_take_rows(&self, take_folders: &[String]) -> Result<(), String> {
+        let mut jobs = lock_or_recover(&self.jobs);
+        let keys: Vec<String> = take_folders.iter().map(|f| folder_key(f)).collect();
+        for (folder, key) in take_folders.iter().zip(&keys) {
+            let statuses: Vec<&str> = jobs
+                .iter()
+                .filter(|j| j.is_of_take(key))
+                .map(RenderJobRuntime::settled_status)
+                .collect();
+            if let Some(refusal) = crate::take_delete_manager::refusal(folder, &statuses) {
+                return Err(refusal);
+            }
+        }
+        self.remove_rows(&mut jobs, |j| keys.iter().any(|key| j.is_of_take(key)));
+        Ok(())
     }
 
     /// Takes the rows `remove` picks out of the list, under the jobs lock
