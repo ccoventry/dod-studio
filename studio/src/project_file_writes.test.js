@@ -1,7 +1,7 @@
 // The saves of one project file wait in line, and another file's never do.
 
 import { describe, it, expect } from 'vitest';
-import { inFileTurn, isOwnText, noteOwnWrite, savesAsked, savesEnded } from './project_file_writes.js';
+import { inFileTurn, isOwnText, isSavingProject, noteOwnWrite, savesAsked, savesEnded } from './project_file_writes.js';
 
 describe('inFileTurn', () => {
   it("runs one file's work in the order asked, past a failed one", async () => {
@@ -18,6 +18,20 @@ describe('inFileTurn', () => {
     expect(ran).toEqual(['another file', 'second']);
     expect(savesAsked(path)).toBe(2);
     await savesEnded(path);
+  });
+});
+
+describe('isSavingProject', () => {
+  it('holds while any file is being written, and not after, a failed save included', async () => {
+    expect(isSavingProject()).toBe(false);
+    let fail;
+    const slow = inFileTurn('D:/p/slow.dodstudio', () => new Promise((_, reject) => { fail = () => reject(new Error('no disk')); }));
+    await inFileTurn('D:/p/quick.dodstudio', async () => {});
+    expect(isSavingProject()).toBe(true);
+    fail();
+    await expect(slow).rejects.toThrow('no disk');
+    await savesEnded('D:/p/slow.dodstudio');
+    expect(isSavingProject()).toBe(false);
   });
 });
 

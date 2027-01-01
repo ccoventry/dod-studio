@@ -40,6 +40,12 @@ export async function savesEnded(path) {
   await turns.get(pathKey(path));
 }
 
+/** Whether a save of any project file is still being written or waiting for
+ *  its turn, one of a project that isn't open any more included. */
+export function isSavingProject() {
+  return turns.size > 0;
+}
+
 const markKey = (path, mark) => `${pathKey(path)}|${mark}`;
 const replacedBy = new Map(); // markKey of a text -> the mark this window wrote over it
 const keptAt = new Map(); // markKey of a text -> the backup that holds it
