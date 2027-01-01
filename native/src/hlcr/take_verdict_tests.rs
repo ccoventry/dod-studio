@@ -120,6 +120,24 @@ fn a_video_exactly_the_frame_slack_short_of_the_hook_is_captured() {
     assert_eq!(notes(&evidence), vec![]);
 }
 
+/// With or without anything to hold it to.
+#[test]
+fn a_video_with_no_frames_is_never_captured() {
+    for sound in [
+        Sound::Finished(Some(10.0)),
+        Sound::Off,
+        Sound::Finished(None),
+    ] {
+        let mut evidence = movie(Measure::Known(0), sound);
+        assert_eq!(refusal(&evidence), Some(Refusal::EmptyVideo));
+        evidence.game = None;
+        evidence.plan = None;
+        assert_eq!(refusal(&evidence), Some(Refusal::EmptyVideo));
+    }
+    assert_eq!(Refusal::EmptyVideo.kind(), RefusalKind::Failed);
+    assert_eq!(Refusal::EmptyVideo.reason(), "The video holds no frames");
+}
+
 #[test]
 fn a_video_one_frame_past_the_slack_is_not_captured() {
     let evidence = movie(Measure::Known(997), Sound::Finished(Some(10.0)));

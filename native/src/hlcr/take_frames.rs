@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
+use crate::hlcr::combine::{self, ClipInfo};
 use crate::hlcr::ffmpeg_stall::{StallWatch, progress_advanced};
 use crate::hlcr::scanner;
 
@@ -83,14 +84,17 @@ pub fn sequence_files(folder: &Path) -> Vec<PathBuf> {
         .flatten()
         .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
         .map(|e| e.path())
-        .filter(|p| {
-            p.extension()
-                .map(|x| x.to_string_lossy().to_lowercase())
-                .is_some_and(|x| SEQUENCE_EXTENSIONS.contains(&x.as_str()))
-        })
+        .filter(|p| is_frame_file(p))
         .collect();
     files.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
     files
+}
+
+/// Whether a file is a frame of a sequence, by its type.
+pub(super) fn is_frame_file(path: &Path) -> bool {
+    path.extension()
+        .map(|x| x.to_string_lossy().to_lowercase())
+        .is_some_and(|x| SEQUENCE_EXTENSIONS.contains(&x.as_str()))
 }
 
 /// Where `n` frames sit across a clip, as fractions of its length: the
@@ -379,6 +383,19 @@ pub async fn probe_video(
     video: &Path,
     cancel: &AtomicBool,
 ) -> Result<(f64, Option<f64>), String> {
+    let info = report_with_length(ffmpeg, video, cancel)
+        .await?
+        .ok_or_else(|| crate::messages::take_frames_no_length(video.display()))?;
+    Ok((info.duration_secs, parse_rate(&info.fps)))
+}
+
+/// `ffmpeg -i`'s report on a video, or `None` when it finds none in the file,
+/// or none with a length.
+pub(super) async fn report_with_length(
+    ffmpeg: &Path,
+    video: &Path,
+    cancel: &AtomicBool,
+) -> Result<Option<ClipInfo>, String> {
     let args = vec![
         "-hide_banner".to_string(),
         "-i".to_string(),
@@ -386,10 +403,11 @@ pub async fn probe_video(
     ];
     // `ffmpeg -i` with no output exits 1 after printing the report.
     let run = run_ffmpeg(ffmpeg, &args, cancel, FFMPEG_TIMEOUT).await?;
-    let info = crate::hlcr::combine::parse_report(&video.to_string_lossy(), &run.stderr)
-        .filter(|i| i.duration_secs > 0.0)
-        .ok_or_else(|| crate::messages::take_frames_no_length(video.display()))?;
-    Ok((info.duration_secs, parse_rate(&info.fps)))
+    Ok(video_with_length(&video.to_string_lossy(), &run.stderr))
+}
+
+fn video_with_length(video: &str, report: &str) -> Option<ClipInfo> {
+    combine::parse_report(video, report).filter(|info| info.duration_secs > 0.0)
 }
 
 /// A frame rate as FFmpeg prints it: a number, or a whole thousand with a
@@ -658,6 +676,19 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn a_video_with_no_length_is_no_report() {
+        let report = |clock: &str| {
+            format!(
+                "  Duration: {clock}, start: 0.000000, bitrate: 9 kb/s\n    \
+                 Stream #0:0: Video: mjpeg, yuvj420p, 64x48, 30 fps"
+            )
+        };
+        let secs = |clock| video_with_length("a.mp4", &report(clock)).map(|i| i.duration_secs);
+        assert_eq!(secs("00:00:02.50"), Some(2.5));
+        assert_eq!(secs("00:00:00.00"), None);
     }
 
     #[test]

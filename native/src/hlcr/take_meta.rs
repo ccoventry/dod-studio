@@ -765,7 +765,7 @@ fn follows_take_name(tail: &str, wavs: impl FnOnce() -> Vec<String>) -> bool {
 }
 
 /// Whether a word is `take` and digits, as HLAE numbers takes.
-fn is_take_number(word: &str) -> bool {
+pub(super) fn is_take_number(word: &str) -> bool {
     word.strip_prefix("take")
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }

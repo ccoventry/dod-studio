@@ -187,11 +187,24 @@ pub fn save(block_folder: &Path, state: ObsTakeState) {
     }
 }
 
+/// [`read`] for a caller that has to tell no file (`Ok(None)`: a whole take, or
+/// one from before this existed) from one that is there and can't be read or
+/// parsed, which says nothing about the take.
+pub fn read_checked(block_folder: &Path) -> std::io::Result<Option<ObsTakeState>> {
+    match std::fs::read(block_folder.join(FILE)) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(std::io::Error::from),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// What the session recorded for the take in `block_folder`, or `None`: no
 /// file (a whole take, or one from before this existed) or one that can't be
 /// read.
 pub fn read(block_folder: &Path) -> Option<ObsTakeState> {
-    serde_json::from_slice(&std::fs::read(block_folder.join(FILE)).ok()?).ok()
+    read_checked(block_folder).ok().flatten()
 }
 
 /// Whether the take in `block_folder` was salvaged after OBS's stop failed
@@ -277,13 +290,9 @@ pub fn partial_take(take_folder: &Path) -> Option<PartialTake> {
 /// The state file in `folder`: `None` when there is none, else why the take
 /// is partial (`Some(None)` for a whole one).
 fn partial_at(folder: &Path) -> Option<Option<PartialTake>> {
-    match std::fs::read(folder.join(FILE)) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+    match read_checked(folder) {
+        Ok(state) => state.map(|state| state.partial()),
         Err(_) => Some(Some(PartialTake::Unreadable)),
-        Ok(bytes) => Some(match serde_json::from_slice::<ObsTakeState>(&bytes) {
-            Ok(state) => state.partial(),
-            Err(_) => Some(PartialTake::Unreadable),
-        }),
     }
 }
 

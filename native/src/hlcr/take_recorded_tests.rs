@@ -131,6 +131,22 @@ fn a_stored_take_time_decides_whatever_the_start() {
     assert!(may_be_its_render(&attempt_for(9_000, 10_000), None));
 }
 
+/// The first frame the stored time was read from is gone, and the sound was
+/// written later.
+#[test]
+fn a_render_from_after_the_sound_was_written_can_be_of_what_is_gone() {
+    let sound = Some(60_000);
+    let gone = |attempt| may_have_rendered_what_is_gone(&attempt, sound);
+    assert!(gone(attempt_for(70_000, 5_000)));
+    assert!(gone(attempt_at(70_000)));
+    // A drive whose clock is ahead: the stored time is the sound's.
+    assert!(gone(attempt_for(30_000, 60_000)));
+    // An older recording's, at the same place.
+    assert!(!gone(attempt_for(30_000, 5_000)));
+    assert!(!gone(attempt_at(30_000)));
+    assert!(may_have_rendered_what_is_gone(&attempt_at(1), None));
+}
+
 /// #2365: an older build's attempt that started before an attempt turned
 /// down by its stored time doesn't count either, so it can't stand in for
 /// that newer attempt as the stream's last; one started after it still does.

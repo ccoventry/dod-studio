@@ -36,12 +36,12 @@
 //! seconds (frames over the capture rate, or the plan's `video_secs` of the
 //! game's span), never against the demo clock the span runs on.
 //!
-//! This is the judge alone: evidence in, verdict out, no disk reads. Reading
-//! the evidence for a take and keeping the verdict are the plan's later
-//! steps. Each refusal carries the numbers it was refused on, and
-//! [`TakeVerdict::not_captured_reason`] turns it into the plain line that
-//! says why (`messages::take_verdict`): the owner's condition (Dec 25) is
-//! that a clip never shows as not Captured without it.
+//! This is the judge alone: evidence in, verdict out, no disk reads.
+//! `take_evidence` reads the evidence off a take's files; keeping the verdict
+//! is one of the plan's later steps. Each refusal carries the numbers it was
+//! refused on, and [`TakeVerdict::not_captured_reason`] turns it into the
+//! plain line that says why (`messages::take_verdict`): the owner's condition
+//! (Dec 25) is that a clip never shows as not Captured without it.
 
 use crate::capture_engine::ClipSummary;
 use crate::capture_engine::clip_verdict::{self, ClipFailure, ClipVerdict, ShortClip};
@@ -224,7 +224,8 @@ pub struct ObsFiles {
     pub salvaged: bool,
     /// Studio saw OBS stop this recording.
     pub stopped: bool,
-    /// The video's length in seconds.
+    /// The file's length in seconds: its longest track's, sound included, as
+    /// FFmpeg gives it and the Render tab's length check reads it.
     pub video: Measure<f64>,
     /// The video holds an audio stream.
     pub has_audio: bool,
@@ -314,6 +315,10 @@ pub enum Refusal {
     GameFailed(ClipFailure),
     /// HLAE's sound and no picture: its FFmpeg never started (#2082).
     NoVideo,
+    /// The video is there and holds no frames at all: HLAE's FFmpeg never
+    /// wrote one, or never closed the file. Whatever else is known, or isn't,
+    /// it is not the clip.
+    EmptyVideo,
     /// The video holds more than [`FRAME_SLACK`] frames fewer than the hook
     /// counted.
     FewerFrames {
@@ -397,7 +402,9 @@ impl Refusal {
             Refusal::NotReached => RefusalKind::NotReached,
             Refusal::SkippedByGame => RefusalKind::Skipped,
             Refusal::NothingOnDisk | Refusal::ObsNotRecorded => RefusalKind::Missing,
-            Refusal::GameFailed(_) | Refusal::NoVideo | Refusal::AgrEmpty => RefusalKind::Failed,
+            Refusal::GameFailed(_) | Refusal::NoVideo | Refusal::EmptyVideo | Refusal::AgrEmpty => {
+                RefusalKind::Failed
+            }
             Refusal::CutShort(_)
             | Refusal::FewerFrames { .. }
             | Refusal::SoundUnfinished
@@ -637,6 +644,9 @@ fn check_movie(
     }
     if movie.sound == Sound::Unfinished {
         return Err(Refusal::SoundUnfinished);
+    }
+    if movie.video == Measure::Known(0) {
+        return Err(Refusal::EmptyVideo);
     }
     let fps = f64::from(movie.capture_fps);
     let game_frames = game.and_then(|g| g.frames);

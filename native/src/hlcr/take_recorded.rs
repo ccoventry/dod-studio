@@ -78,6 +78,21 @@ pub fn may_be_its_render(attempt: &RenderAttempt, recorded_unix_ms: Option<u64>)
     })
 }
 
+/// [`may_be_its_render`] for a take that has only its sound left, written at
+/// `sound_unix_ms`: the time an attempt stored can be a first frame's that is
+/// gone since, written as the recording began, so an attempt that started
+/// once the sound was written counts too. One from before that can be of
+/// another recording, made where this one is now, or this one's on a drive
+/// whose clock is ahead of the PC's.
+pub(super) fn may_have_rendered_what_is_gone(
+    attempt: &RenderAttempt,
+    sound_unix_ms: Option<u64>,
+) -> bool {
+    may_be_its_render(attempt, sound_unix_ms)
+        || sound_unix_ms
+            .is_some_and(|sound| attempt.started_unix_ms.saturating_add(SAME_TAKE_MS) >= sound)
+}
+
 /// `history` without the attempts that can't be renders of the take at
 /// `take_folder` as it is now (`may_be_its_render`), and attempts started
 /// before the newest one that can't be this take's go too: a stream's newest

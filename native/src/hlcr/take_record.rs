@@ -89,6 +89,12 @@ pub fn read(block_folder: &Path) -> Option<SessionMeta> {
     read_kept(block_folder).map(|kept| kept.meta)
 }
 
+/// [`read`] for a caller that has to tell no record (`Ok(None)`) from one that
+/// is there and can't be read, which says nothing about the take.
+pub fn read_checked(block_folder: &Path) -> std::io::Result<Option<SessionMeta>> {
+    Ok(read_kept_checked(block_folder)?.map(|kept| kept.meta))
+}
+
 /// The take file as it was when its folder was tidied, when the record holds
 /// one (`keep_file`).
 pub(crate) fn read_original(block_folder: &Path) -> Option<serde_json::Value> {
@@ -100,11 +106,24 @@ pub(crate) fn read_original(block_folder: &Path) -> Option<serde_json::Value> {
 /// the disk), that one: it was complete and flushed, and the take file it
 /// stands for may already be gone (#1527). The next `keep` replaces it.
 fn read_kept(block_folder: &Path) -> Option<KeptRecord> {
-    let path = record_path(block_folder)?;
-    let bytes = std::fs::read(&path)
-        .or_else(|_| std::fs::read(partial_path(&path)))
-        .ok()?;
-    let kept: KeptRecord = serde_json::from_slice(&bytes).ok()?;
+    read_kept_checked(block_folder).ok().flatten()
+}
+
+/// [`read_kept`], with a record that is there and can't be read as an error.
+fn read_kept_checked(block_folder: &Path) -> std::io::Result<Option<KeptRecord>> {
+    let Some(path) = record_path(block_folder) else {
+        return Ok(None);
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) => match std::fs::read(partial_path(&path)) {
+            Ok(bytes) => bytes,
+            Err(_) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            Err(partial) if partial.kind() != std::io::ErrorKind::NotFound => return Err(partial),
+            Err(_) => return Ok(None),
+        },
+    };
+    let kept: KeptRecord = serde_json::from_slice(&bytes)?;
     #[cfg(test)]
     let kept = KeptRecord {
         original: kept
@@ -112,7 +131,8 @@ fn read_kept(block_folder: &Path) -> Option<KeptRecord> {
             .filter(|_| !DROP_ORIGINAL.with(std::cell::Cell::get)),
         ..kept
     };
-    (path_key(Path::new(&kept.block_folder)) == path_key(block_folder)).then_some(kept)
+    let is_this_one = path_key(Path::new(&kept.block_folder)) == path_key(block_folder);
+    Ok(is_this_one.then_some(kept))
 }
 
 /// Where a record, or a take's own file, is written before it is renamed

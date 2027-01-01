@@ -134,6 +134,12 @@ frames. Meanwhile eight of them are HLTV by the `analysis` crate's own
 implementation is `native/src/obs/client.rs`, which is where the pinned
 handshake tests live — don't treat the copy here as authoritative.
 
+### Takes on disk
+
+| Probe | Question it answers |
+| --- | --- |
+| `judge_takes` | What does the one rule for Captured say of takes already on disk, and what did it read? Read-only (#1674) |
+
 ### Child processes
 
 | Probe | Question it answers |
