@@ -132,7 +132,7 @@ pub fn keep_from_reset(path: &Path, on_disk: &[u8], version: &str) -> Result<(),
         Some(good) => keep_last_good(path, &good, version),
         None => Ok(()),
     });
-    if as_object(on_disk).is_some() && !is_kept_from_reset(path, on_disk, version) {
+    if as_object(on_disk).is_some() && !keep_again_if_held(path, on_disk, version) {
         let aside = next_aside(path, version, RESET);
         // An object, so the text is UTF-8. A failure is no reason to hold
         // back the refresh of this version's copy.
@@ -154,7 +154,7 @@ pub fn keep_from_reset(path: &Path, on_disk: &[u8], version: &str) -> Result<(),
 /// Keeps `good` ([`last_good_copy`]) as a copy of `version`'s from a reset.
 fn keep_last_good(path: &Path, good: &Path, version: &str) -> Result<(), String> {
     let text = fs::read(good).map_err(|e| msg::copy_not_read(good, e))?;
-    if is_kept_from_reset(path, &text, version) {
+    if keep_again_if_held(path, &text, version) {
         return Ok(());
     }
     let aside = next_aside(path, version, RESET);
@@ -172,11 +172,11 @@ fn keep_last_good(path: &Path, good: &Path, version: &str) -> Result<(), String>
     Ok(())
 }
 
-/// Whether a copy `version` kept from a reset holds the settings in `text`:
+/// True when a copy `version` kept from a reset holds the settings in `text`:
 /// one more would push out an older one that holds others. One between the
-/// first and the newest is made the newest: it was in use again (put back by
-/// hand), and is the next to go otherwise.
-fn is_kept_from_reset(path: &Path, text: &[u8], version: &str) -> bool {
+/// first and the newest is renamed to be the newest: it was in use again (put
+/// back by hand), and is the next to go otherwise.
+fn keep_again_if_held(path: &Path, text: &[u8], version: &str) -> bool {
     let Some(settings) = as_object(text) else {
         return false;
     };
@@ -187,8 +187,13 @@ fn is_kept_from_reset(path: &Path, text: &[u8], version: &str) -> bool {
         return false;
     };
     if at > 0 && at + KEEP_RESETS < kept.len() {
-        // Left where it is when this fails: the settings are still kept now.
-        let _ = fs::rename(&kept[at].1, next_aside(path, version, RESET));
+        let (old, newest) = (&kept[at].1, next_aside(path, version, RESET));
+        if let Err(e) = fs::rename(old, &newest) {
+            // Kept as a copy of its own instead.
+            native::log_markdown(&msg::backup_failed(msg::copy_not_written(&newest, e)));
+            return false;
+        }
+        native::log_markdown(&msg::copy_kept_from_reset(&newest));
     }
     true
 }
