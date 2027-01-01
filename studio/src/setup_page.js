@@ -72,7 +72,8 @@ export function createSetupPage({ openOwn, closeOwn }) {
     undo.push(borrow(box, page));
     // Part of a page here, no dialog.
     box.setAttribute('role', 'region');
-    box.removeAttribute('aria-modal');
+    // Changed, not taken off: the attributes keep their order as the page closes.
+    box.setAttribute('aria-modal', 'false');
     undo.push(() => {
       box.setAttribute('role', 'dialog');
       box.setAttribute('aria-modal', 'true');

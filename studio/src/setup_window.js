@@ -329,8 +329,9 @@ export function createSetupWindow(deps) {
     if (hadFocus && !contentEl.contains(document.activeElement)) focusBox();
 
     const last = index === checklist.steps.length - 1;
+    const onBack = document.activeElement === backBtn;
     backBtn.disabled = index === 0;
-    if (backBtn.disabled && document.activeElement === backBtn) focusBox();
+    if (backBtn.disabled && onBack) focusBox();
     // The question always has an answer ticked, so there is nothing to skip.
     nextBtn.textContent = last ? S.FINISH : (key === 'use' || checklist.steps[index].done ? S.NEXT : S.SKIP_STEP);
   }

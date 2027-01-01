@@ -77,6 +77,8 @@ export function createMovieCopy({
 
   // Redraws the checks and which controls work from `state`.
   function draw() {
+    // Read first: the browser can take the focus off a control as it is turned off.
+    const hadFocus = modal.contains(document.activeElement) ? document.activeElement : null;
     const name = el('movie-copy-name').value;
     const demos = el('movie-copy-demos').checked;
     const check = copyCheck(plan, name, demos);
@@ -99,8 +101,7 @@ export function createMovieCopy({
     cancel.disabled = state === 'cancelling';
     el('movie-copy-close').disabled = running;
     // The control the keyboard was on may have just gone or been turned off.
-    const active = document.activeElement;
-    if (active && modal.contains(active)) focusBoxWhenSpent(modal, active);
+    if (hadFocus) focusBoxWhenSpent(modal, hadFocus);
   }
 
   function showProgress(p) {
