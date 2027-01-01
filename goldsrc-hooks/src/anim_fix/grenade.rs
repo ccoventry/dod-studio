@@ -76,6 +76,7 @@ use super::classify::{ATTACK_SEQUENCES, DeployState, model_stem};
 use super::play_viewmodel_animation;
 use super::sequences::{animation_lookup_any, animation_lookup_sequence};
 use crate::engine::{self, ClEngineFuncsPartial, ClEntityS, ModelSPartial};
+use crate::playback_jump::{PlaybackClock, jumped};
 
 /// How long the server holds a released grenade before it leaves the hand:
 /// `m_flStartThrow = gpGlobals->time + 0.5` in `dod.dll`'s `WeaponIdle`
@@ -116,13 +117,6 @@ const THROW_SAMPLE: &[u8] = b"grenthrow.wav";
 /// can run a few updates ahead of the real throw (the server's half second is
 /// 0.46-0.57s), and the grenade appears with the real one.
 const SETTLE_SECONDS: f64 = 0.1;
-/// A frame whose playback clock and demo clock disagree by more than this
-/// came after a seek.
-const JUMP_SECONDS: f64 = 0.5;
-/// `engine::frame::tramp_hud_frame` hands at most 1.0s to one frame; a frame
-/// that long is a hitch, a pause or a load, after which a throw being
-/// followed is stale.
-const CAPPED_FRAME_SECONDS: f64 = 0.999;
 /// With a stick grenade left, the thrower's own view draws it this long
 /// after the throw (+0.500s on every one of 12 such throws). The hand grenade
 /// draws at once instead; see [`draws_at_once`].
@@ -281,57 +275,29 @@ fn could_have_shown(throw_sound: Option<f64>, since_throw: f64) -> bool {
     throw_sound.is_some() || since_throw >= SETTLE_SECONDS
 }
 
-/// The playback clocks as one frame of `apply()` saw them.
+/// The playback as one frame of `apply()` saw it.
 pub(super) struct Playback {
-    /// `engine::client_time`.
-    pub client: f64,
-    /// The demo player's clock and its time scale, under `viewdemo`.
-    pub world: Option<(f64, f64)>,
-    /// `demo_locate::plays`: a new number is another play of a demo.
-    pub play: u64,
+    pub clock: PlaybackClock,
     /// `map_sounds::server_sounds_heard`.
     pub sounds_heard: bool,
-}
-
-/// Why the playback jumped between two frames, if it did: another play of a
-/// demo, a frame the hitch cap cut short, or the demo clock moving apart from
-/// the playback clock (a seek, forward or back).
-fn jumped(before: &Playback, now: &Playback) -> Option<&'static str> {
-    if before.client == 0.0 {
-        return None;
-    }
-    if now.play != before.play {
-        return Some("another play of a demo");
-    }
-    let elapsed = now.client - before.client;
-    if elapsed >= CAPPED_FRAME_SECONDS {
-        return Some("a frame of a second or more (a hitch, pause or load)");
-    }
-    if let (Some((was, _)), Some((is, scale))) = (before.world, now.world)
-        && ((is - was) - elapsed * scale).abs() > JUMP_SECONDS
-    {
-        return Some("the demo jumped (a seek)");
-    }
-    None
 }
 
 /// Once per frame of `apply()`, before the rest: forgets a throw being
 /// followed when the playback jumped, and keeps what [`each_frame`] reads.
 pub(super) fn follow_playback(now: Playback) {
     let world = |cell: &AtomicU64| f64::from_bits(cell.load(Ordering::Relaxed));
-    let before = Playback {
+    let before = PlaybackClock {
         client: f64::from_bits(LAST_CLIENT.load(Ordering::Relaxed)),
         world: Some((world(&LAST_WORLD), world(&LAST_SCALE))).filter(|(at, _)| !at.is_nan()),
         play: LAST_PLAY.load(Ordering::Relaxed),
-        sounds_heard: SOUNDS_HEARD.load(Ordering::Relaxed),
     };
-    LAST_CLIENT.store(now.client.to_bits(), Ordering::Relaxed);
-    let (at, scale) = now.world.unwrap_or((f64::NAN, f64::NAN));
+    LAST_CLIENT.store(now.clock.client.to_bits(), Ordering::Relaxed);
+    let (at, scale) = now.clock.world.unwrap_or((f64::NAN, f64::NAN));
     LAST_WORLD.store(at.to_bits(), Ordering::Relaxed);
     LAST_SCALE.store(scale.to_bits(), Ordering::Relaxed);
-    LAST_PLAY.store(now.play, Ordering::Relaxed);
+    LAST_PLAY.store(now.clock.play, Ordering::Relaxed);
     SOUNDS_HEARD.store(now.sounds_heard, Ordering::Relaxed);
-    if let Some(why) = jumped(&before, &now) {
+    if let Some(why) = jumped(&before, &now.clock) {
         forget(why);
     }
 }

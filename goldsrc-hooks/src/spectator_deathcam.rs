@@ -58,7 +58,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
-use crate::engine::{self, ClEntityS, RefParamsPartial, Vec3};
+use crate::engine::{self, ClEntityS, RefParamsPartial};
 use crate::names::console_name;
 use crate::scan;
 use crate::setting::Cvar;
@@ -108,9 +108,6 @@ const MOV_MEM_EDX: [u8; 2] = [0x89, 0x15];
 const SOLID_NOT: i16 = 0;
 /// Player entity indices run 1..=32.
 const MAX_PLAYERS: usize = 32;
-/// How far below the camera the gun is parked while the death cam shows:
-/// well outside any view.
-const GUN_OUT_OF_VIEW: f32 = 4096.0;
 
 /// `void V_GetDeathCam(cl_entity_t *ent1, cl_entity_t *ent2, float *angles,
 /// float *origin)`, cdecl (the callers pop four arguments).
@@ -253,19 +250,6 @@ fn resolve() -> Result<Game, String> {
     })
 }
 
-/// GoldSrc's `AngleVectors` (`mathlib.c`): pitch, yaw, roll in degrees to the
-/// view's forward, right and up.
-fn angle_vectors(angles: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
-    let [pitch, yaw, roll] = angles.map(f32::to_radians);
-    let (sp, cp) = pitch.sin_cos();
-    let (sy, cy) = yaw.sin_cos();
-    let (sr, cr) = roll.sin_cos();
-    let forward = [cp * cy, cp * sy, -sp];
-    let right = [-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp];
-    let up = [cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp];
-    (forward, right, up)
-}
-
 /// Whether the spectated player is dead: his body is no longer solid (the
 /// game's own test) or is playing a death animation (an HLTV demo can be late
 /// with `solid`).
@@ -403,27 +387,8 @@ pub unsafe fn after_calc_refdef(pparams: *mut RefParamsPartial) {
         .map(|slot| f32::from_bits(slot.load(Ordering::Relaxed)));
     let angles = [view[0], view[1], view[2]];
     let origin = [view[3], view[4], view[5]];
-    params.viewangles = angles;
-    params.vieworg = origin;
-    let (forward, right, up) = angle_vectors(angles);
-    params.forward = forward;
-    params.right = right;
-    params.up = up;
-
-    // A dead player's own view has no gun; park the viewmodel below the
-    // camera for this frame (the engine places it again next frame).
-    let viewmodel = unsafe { (engfuncs.get_view_model)() };
-    if !viewmodel.is_null() {
-        // Safety: the engine's own viewmodel entity, which V_CalcRefdef has
-        // just placed for this frame and the renderer reads next.
-        unsafe {
-            (*viewmodel).origin = Vec3 {
-                x: origin[0] - up[0] * GUN_OUT_OF_VIEW,
-                y: origin[1] - up[1] * GUN_OUT_OF_VIEW,
-                z: origin[2] - up[2] * GUN_OUT_OF_VIEW,
-            };
-        }
-    }
+    // A dead player's own view has no gun.
+    crate::view_override::place(params, origin, angles);
 }
 
 /// One line for `ds_debug_status`, while the switch is on.
@@ -471,23 +436,6 @@ mod tests {
         // The two later offsets lie past the pattern, so the runtime checks
         // their opcodes (and `verify_deathcam_offsets.py` the binary).
         assert!(LAST_ANGLES_PUSH_AT > tokens.len());
-    }
-
-    #[test]
-    fn angle_vectors_matches_the_engine_for_the_axes() {
-        let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5);
-        let (forward, right, up) = angle_vectors([0.0, 0.0, 0.0]);
-        assert!(close(forward, [1.0, 0.0, 0.0]), "{forward:?}");
-        assert!(close(right, [0.0, -1.0, 0.0]), "{right:?}");
-        assert!(close(up, [0.0, 0.0, 1.0]), "{up:?}");
-        // Looking straight down: forward is -z, up is +x.
-        let (forward, _, up) = angle_vectors([90.0, 0.0, 0.0]);
-        assert!(close(forward, [0.0, 0.0, -1.0]), "{forward:?}");
-        assert!(close(up, [1.0, 0.0, 0.0]), "{up:?}");
-        // Yaw 90: forward is +y, right is +x.
-        let (forward, right, _) = angle_vectors([0.0, 90.0, 0.0]);
-        assert!(close(forward, [0.0, 1.0, 0.0]), "{forward:?}");
-        assert!(close(right, [1.0, 0.0, 0.0]), "{right:?}");
     }
 
     #[test]

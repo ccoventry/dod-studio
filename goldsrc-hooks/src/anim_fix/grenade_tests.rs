@@ -218,9 +218,11 @@ fn unseen_means_caught_once_a_play_shows_thrown_grenades_or_no_sound_is_heard() 
 /// play `play`, sounds heard.
 fn frame(client: f64, world: f64, play: u64) -> Playback {
     Playback {
-        client,
-        world: Some((world, 1.0)),
-        play,
+        clock: PlaybackClock {
+            client,
+            world: Some((world, 1.0)),
+            play,
+        },
         sounds_heard: true,
     }
 }
@@ -246,45 +248,6 @@ fn a_play_that_showed_thrown_grenades_says_so_until_the_next_play() {
     assert_eq!(unseen_now(), Unseen::Caught);
     WORLD_GRENADES_PLAY.store(0, Ordering::Relaxed);
     LAST_CLIENT.store(0, Ordering::Relaxed);
-}
-
-#[test]
-fn a_seek_another_play_or_a_capped_frame_is_a_jump() {
-    let at = |client: f64, world: f64| frame(client, world, 1);
-    assert_eq!(
-        jumped(&frame(0.0, 0.0, 1), &at(5.0, 50.0)),
-        None,
-        "first frame"
-    );
-    assert_eq!(jumped(&at(5.0, 50.0), &at(5.01, 50.01)), None);
-    assert!(
-        jumped(&at(5.0, 50.0), &at(5.01, 60.0)).is_some(),
-        "seek forward"
-    );
-    assert!(
-        jumped(&at(5.0, 50.0), &at(5.01, 40.0)).is_some(),
-        "seek back"
-    );
-    assert!(
-        jumped(&at(5.0, 50.0), &at(6.0, 51.0)).is_some(),
-        "capped frame"
-    );
-    assert!(
-        jumped(&at(5.0, 50.0), &frame(5.01, 50.01, 2)).is_some(),
-        "another play"
-    );
-    // Slow motion: the demo clock runs at its time scale.
-    let slow = Playback {
-        world: Some((50.0025, 0.25)),
-        ..at(5.01, 0.0)
-    };
-    assert_eq!(jumped(&at(5.0, 50.0), &slow), None);
-    // `playdemo`: no demo clock to compare.
-    let no_clock = Playback {
-        world: None,
-        ..at(5.01, 0.0)
-    };
-    assert_eq!(jumped(&at(5.0, 50.0), &no_clock), None);
 }
 
 /// A seek in the middle of a throw's window forgets it: the frames after

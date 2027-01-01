@@ -253,26 +253,8 @@ mod live {
     use std::ffi::CStr;
 
     use super::*;
-    use crate::engine::{self, ClEntityS, HudPlayerInfo, ScreenInfo};
+    use crate::engine::{self, ClEntityS, ScreenInfo};
     use crate::player_info;
-
-    /// The name the scoreboard shows for `index`: a `ds_player_change_name`
-    /// rename, else the engine's.
-    fn shown_name(e: &engine::ClEngineFuncsPartial, index: i32) -> Option<&'static CStr> {
-        let mut info = HudPlayerInfo::empty();
-        // Safety: the engine's own function, on its thread, into a struct of
-        // the layout it writes.
-        unsafe { (e.pfn_get_player_info)(index, &mut info) };
-        if info.name.is_null() {
-            return None;
-        }
-        // Safety: a pointer into the engine's static player array.
-        let real = unsafe { CStr::from_ptr(info.name) };
-        if real.is_empty() {
-            return None;
-        }
-        Some(crate::player_names::new_name_for(index, real.to_bytes()).unwrap_or(real))
-    }
 
     /// # Safety
     ///
@@ -340,7 +322,7 @@ mod live {
                 continue;
             };
             let name = if show.names {
-                shown_name(e, index)
+                crate::player_names::shown_name(e, index)
             } else {
                 None
             };

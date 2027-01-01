@@ -482,6 +482,7 @@ mod pipe_security;
 mod pipe_server;
 #[cfg(test)]
 mod pipe_squatter;
+mod playback_jump;
 mod player_crosshair;
 mod player_info;
 mod player_names;
@@ -547,6 +548,7 @@ mod teammate_info;
 mod tempent_fix;
 mod texture_hires;
 mod threads;
+mod view_override;
 mod voice;
 mod voice_menus;
 mod weapon_list;
