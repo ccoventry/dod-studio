@@ -335,8 +335,8 @@ fn new_crash_dumps_are_found_but_not_freeze_dumps_unfinished_ones_others_or_olde
     );
 }
 
-/// A notice a newer Studio wrote, with a value this one doesn't know, costs
-/// that notice alone, not the user's "Don't ask again".
+/// A choice a newer Studio wrote, or none at all, asks as a first look does,
+/// and keeps the crashes waiting.
 #[test]
 fn a_choice_it_does_not_know_leaves_the_crashes_waiting() {
     let dir = Scratch::new("crash_notices_newer_choice");
@@ -358,6 +358,8 @@ fn a_choice_it_does_not_know_leaves_the_crashes_waiting() {
     }
 }
 
+/// A notice a newer Studio wrote, with a value this one doesn't know, costs
+/// that notice alone, not the user's "Don't ask again".
 #[test]
 fn one_notice_it_does_not_know_leaves_the_choice_and_the_others() {
     let dir = Scratch::new("crash_notices_newer");

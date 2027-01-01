@@ -92,6 +92,17 @@ it('a first crash only looked at, never sent: Review on the second does not file
   expect(text.indexOf('client.dll+0x2222')).toBeGreaterThan(text.indexOf('hw.dll+0x1111'));
 });
 
+it.each([['first', null], ['second', 'crash_2.dmp']])('a report about two crashes cut down to the %s carries the crash %s', async (kept, id) => {
+  const s = start();
+  const box = q('#report-description');
+  await s.crash('crash_1.dmp', 21, 5, 'hw.dll+0x1111');
+  const first = box.value.trim();
+  await s.crash('crash_2.dmp', 21, 40, 'client.dll+0x2222');
+  box.value = kept === 'first' ? first : box.value.slice(first.length).trim();
+  await q('#report-send-btn').fire('click'); await settle();
+  expect(backend.prepared.at(-1).crash_id).toBe(id);
+});
+
 it('a report the user wrote stays, and the crash it is not in stays waiting', async () => {
   const s = start();
   await s.crash('crash_1.dmp', 21, 5, 'hw.dll+0x1111');

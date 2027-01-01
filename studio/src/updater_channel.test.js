@@ -28,6 +28,7 @@ let elements;
 let initUpdater;
 let checkForUpdate;
 let downloadUpdate;
+let installUpdate;
 const at = (id) => (elements[id] ??= element());
 function element() {
   return { style: {}, handlers: {}, addEventListener(type, fn) { (this.handlers[type] ??= []).push(fn); }, fire(type) { (this.handlers[type] || []).forEach((fn) => fn()); } };
@@ -46,9 +47,10 @@ beforeEach(async () => {
   vi.stubEnv('DEV', false);
   vi.stubGlobal('document', { querySelector: at });
   ({ initUpdater } = await import('./updater_pane.js'));
-  ({ checkForUpdate, downloadUpdate } = await import('./ipc_bridge.js'));
+  ({ checkForUpdate, downloadUpdate, installUpdate } = await import('./ipc_bridge.js'));
   downloadUpdate.mockReset().mockImplementation(() => new Promise(() => {}));
   checkForUpdate.mockClear();
+  installUpdate.mockClear();
   ipc.checks = {
     experimental: async () => ({ version: '0.3.1-30', current_version: '0.3.1-29' }),
     stable: async () => null,
@@ -122,6 +124,20 @@ describe('the update offer and the picked channel', () => {
     expect(checkForUpdate.mock.calls.map(([channel]) => channel)).toEqual(['experimental', 'stable']);
     expect(offered()).toBe(false);
     expect(chip().hidden).toBe(true);
+  });
+
+  it('a channel picked during a download that ends well is asked for its own, and nothing installs', async () => {
+    let end;
+    downloadUpdate.mockImplementation(() => new Promise((resolve) => { end = resolve; }));
+    await startOn('experimental');
+    at('#download-install-update-btn').fire('click');
+    await settle();
+    pick('stable');
+    end();
+    await settle();
+    expect(installUpdate).not.toHaveBeenCalled();
+    expect(checkForUpdate.mock.calls.map(([channel]) => channel)).toEqual(['experimental', 'stable']);
+    expect(offered()).toBe(false);
   });
 
   it('a download that stops on the same channel keeps its offer', async () => {

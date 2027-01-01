@@ -244,17 +244,23 @@ async function beginDownloadAndInstall({ isAtWindow, readyToInstall }) {
   if (progressContainer) progressContainer.style.display = 'block';
   // Sliding until the first byte count arrives.
   showSliding(document.querySelector('#update-progress-bar'));
+  const isOtherChannel = () => found.version && found.channel !== currentChannel();
   const stopped = (status) => {
     installing = false;
     if (downloadBtn) downloadBtn.disabled = found.batchRunning;
     if (progressContainer) progressContainer.style.display = 'none';
     setStatus(status);
-    if (found.version && found.channel !== currentChannel()) channelChanged();
+    if (isOtherChannel()) channelChanged();
   };
   try {
     await downloadUpdate();
     found.downloaded = found.version;
     showUpdateChip(found);
+    // Another channel was picked meanwhile: not this one's version any more.
+    if (isOtherChannel()) {
+      stopped(STRINGS.UPDATE_MODAL.STATUS_DOWNLOADED_NOT_INSTALLED);
+      return;
+    }
     setStatus(STRINGS.UPDATE_MODAL.STATUS_DOWNLOADED_ASKING);
     const isWaiting = !isAtWindow();
     if (isWaiting) notify('updates', STRINGS.UPDATE_CHIP.DOWNLOADED, STRINGS.UPDATE_MODAL.DOWNLOADED_NOTIFICATION);

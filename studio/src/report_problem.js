@@ -100,7 +100,7 @@ function createProblemReport(deps) {
   let readingFiles = false; // the open's read of the files is still running
   let saved = null; // { path, text, url, form } of the last saved zip
   let sentForm = null; // the form of the last report that arrived
-  let crash = null; // { id, text } the crash prompt opened the dialog with
+  let crash = null; // { id, text, shown } the crash prompt opened the dialog with; `shown`: its text with an earlier crash's above it
   let loading = Promise.resolve(); // the open's read of the files and versions
 
   const kind = () => document.querySelector('input[name="report-kind"]:checked')?.value || 'problem';
@@ -365,7 +365,7 @@ function createProblemReport(deps) {
    *  or sent as it stands. */
   function formIsFree() {
     const text = description();
-    return !text.trim() || text === crash?.text || isSettled();
+    return !text.trim() || text === crash?.shown || isSettled();
   }
 
   /** Opens the dialog as a problem report from `where`, starting with
@@ -383,7 +383,7 @@ function createProblemReport(deps) {
         if (input) input.checked = true;
       }
       box.value = [description().trim(), text].filter(Boolean).join('\n\n');
-      crash = { id: crashId, text: box.value };
+      crash = { id: crashId, text, shown: box.value };
       applyPreticks();
     }
     await open();
