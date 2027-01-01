@@ -17,7 +17,7 @@
 // highlights, or none, and putting the whole file back has to bring the work
 // back too (#1972). Every later rescan looks for those again.
 
-import { followedWithoutWork, hasWork, matchByKills, workLossLines } from './split_carry.js';
+import { UNCARRIED_REASON, followedWithoutWork, hasWork, matchByKills, workLossLines } from './split_carry.js';
 import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside, withinRecording } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { fileNameOf } from './path_display.js';
@@ -28,6 +28,45 @@ import { STRINGS } from './strings.js';
 function idIn(streak) {
   const kills = streak.kills || [];
   return `${streak.player_index}#${kills[0]?.[0] ?? streak.start_tick}#${kills.at(-1)?.[0] ?? streak.end_tick}`;
+}
+
+/** Where `from`'s kills sit in the one highlight of `fresh` that has them all at
+ *  the same ticks with others between, or null: a newer Studio can read a kill
+ *  an older one missed in the middle of a life (#2273). Every tick being the same says it
+ *  is the same moment, so the victims, whose names it may read now, aren't
+ *  compared. */
+function withMoreBetween(from, fresh) {
+  const kills = from.kills || [];
+  const found = (fresh?.streaks || []).filter((s) => s.player_index === from.player_index).flatMap((to) => {
+    let next = 0;
+    const at = kills.map((kill) => {
+      const k = (to.kills || []).findIndex((other, i) => i >= next && other[0] === kill[0] && other[2] === kill[2]);
+      next = k < 0 ? Infinity : k + 1;
+      return k;
+    });
+    return at.length > 0 && !at.includes(-1) ? [{ to, at }] : [];
+  });
+  return found.length === 1 ? found[0] : null;
+}
+
+/** Moves what matchByKills didn't find to `result.carried` where `fresh` has
+ *  more kills between the same ones (withMoreBetween). */
+function findWithMoreBetween(fresh, taken, result) {
+  result.uncarried = result.uncarried.filter(({ from, reason }) => {
+    const found = reason === UNCARRIED_REASON.NOT_FOUND ? withMoreBetween(from, fresh) : null;
+    if (!found || taken?.has(found.to)) return true;
+    const { to, at } = found;
+    taken?.add(to);
+    const range = from.capturedRange;
+    const captured = range && at[range.start] !== undefined && at[range.end] !== undefined
+      ? { start: at[range.start], end: at[range.end] } : null;
+    result.carried.push({
+      from, to, piece: fresh, narrowed: false, captured,
+      start_index: at[from.start_index ?? 0] ?? at[0],
+      end_index: at[from.end_index ?? at.length - 1] ?? at.at(-1),
+    });
+    return false;
+  });
 }
 
 /** Finds each of `worked` in `fresh`: by its id, then by its kills. `all` has
@@ -52,7 +91,10 @@ function findIn(all, fresh, worked, taken) {
       rest.push(from);
     }
   });
-  if (rest.length > 0) matchByKills(all, [fresh], rest, taken, result);
+  if (rest.length > 0) {
+    matchByKills(all, [fresh], rest, taken, result);
+    findWithMoreBetween(fresh, taken, result);
+  }
   const place = new Map(worked.map((s, i) => [s, i]));
   result.carried.sort((a, b) => place.get(a.from) - place.get(b.from));
   return result;
@@ -61,17 +103,21 @@ function findIn(all, fresh, worked, taken) {
 /**
  * Matches `previous`'s worked-on highlights, and the ones earlier rescans set
  * aside with it, to `fresh`'s (the same demo, scanned again). The demo's own
- * go first, as work done since wins. Pure: changes nothing. Same shape as
+ * go first, as work done since wins. Another recording can have been put at the
+ * demo's path, so both go by withinRecording. Pure: changes nothing. Same shape as
  * matchSplitHighlights, with `exact: true` on the matches by id; `pick` is where
  * those a running batch was sent with went when they have no work on them.
  */
 export function matchRescanHighlights(previous, fresh) {
   const own = (previous?.streaks || []).filter(hasWork);
   const all = { streaks: allHighlights(previous) };
-  const taken = new Set();
-  const result = { ...findIn(all, fresh, own, taken), holder: fresh };
-  const aside = withinRecording(findIn(all, fresh, highlightsSetAside(previous), null), fresh?.file_key);
-  const pick = findIn(all, fresh, followedWithoutWork(previous?.streaks), null).carried;
+  const inRecording = (worked, among) => withinRecording(findIn(all, fresh, worked, among), fresh?.file_key);
+  const found = inRecording(own, new Set());
+  const uncarried = found.uncarried.map((u) => ({ reason: UNCARRIED_REASON.OTHER_MOMENT, ...u }));
+  const result = { carried: found.carried, uncarried, holder: fresh };
+  const taken = new Set(found.carried.map((c) => c.to));
+  const aside = inRecording(highlightsSetAside(previous), null);
+  const pick = inRecording(followedWithoutWork(previous?.streaks), null).carried;
   return Object.assign(addSetAside(result, aside, taken), { pick });
 }
 

@@ -49,6 +49,39 @@ describe('carrying work across a rescan', () => {
     expect(resolveTake(takeIndex, 'sess/chain_01_b0')).toEqual([streakUid(PATH, triple)]);
   });
 
+  it('a life that gained a kill in its middle keeps the work, its range and its take', () => {
+    const kills = [[100, 10, 'K98'], [400, 13, 'K98'], [600, 15, 'K98'], [800, 17.5, 'BAR']];
+    const older = [kills[0], kills[2], kills[3]];
+    const carry = (work) => {
+      const [previous, fresh] = [demo([hl(older, work)]), demo([hl(kills), hl([[5000, 60, 'BAR']])])];
+      const result = matchRescanHighlights(previous, fresh);
+      expect(result.setAside).toEqual([]);
+      applyRescanWork(previous, result);
+      return fresh.streaks[0];
+    };
+    expect(carry({ notes: 'n', curation: 'Keep' })).toMatchObject({ notes: 'n', curation: 'Keep', start_index: 0, end_index: 3 });
+    expect(carry({ curation: 'Keep', start_index: 1, end_index: 2 })).toMatchObject({ start_index: 2, end_index: 3 });
+    expect(carry({ status: 'Captured', start_index: 0, end_index: 1, capturedRange: { start: 0, end: 1 } }))
+      .toMatchObject({ status: 'Captured', start_index: 0, end_index: 2, capturedRange: { start: 0, end: 2 } });
+  });
+
+  it('another recording put at the demo\'s path takes no work, and the first one put back gets it again', () => {
+    const KEY = '100-old';
+    const from = hl([[5000, 50, 'Garand']], { curation: 'Keep', notes: 'wallbang', status: 'Captured', source_key: KEY });
+    const previous = { ...demo([from]), file_key: KEY };
+    const stranger = { ...demo([hl([[120000, 1200, 'Garand']]), hl([[90000, 900, 'BAR']])]), file_key: '200-new' };
+    const result = matchRescanHighlights(previous, stranger);
+    expect(result).toMatchObject({ carried: [], uncarried: [{ from, reason: UNCARRIED_REASON.OTHER_MOMENT }], setAside: [from] });
+    applyRescanWork(previous, result);
+    expect(stranger.streaks[0].curation).toBeUndefined();
+    expect(rescanReport([{ previous, result }]).log.join('\n')).toContain('only at another moment, or in another recording');
+
+    keepSetAside(stranger, result.setAside);
+    const back = { ...demo([hl([[5000, 50, 'Garand']])]), file_key: KEY };
+    applyRescanWork(stranger, matchRescanHighlights(stranger, back));
+    expect(back.streaks[0]).toMatchObject({ curation: 'Keep', notes: 'wallbang', status: 'Captured' });
+  });
+
   it('a highlight a damaged file had cut short comes back with every kill, unless its Kill Range says otherwise', () => {
     const kills = [[100, 10, 'K98'], [400, 13, 'K98'], [600, 15, 'K98'], [800, 17.5, 'BAR']];
     const rangeAfter = (work) => {
