@@ -82,6 +82,22 @@ describe('a batch whose demo is replaced while it runs (#1735)', () => {
       expect(now.streaks[1].kill_count).toBe(2);
     });
 
+    it('a kill found between the clip\'s own keeps its range and its take\'s', () => {
+      const between = (demo) => {
+        demo.streaks.forEach((s) => { s.kills.splice(1, 0, [s.start_tick + 20, s.kills[0][1] + 0.2, 'Colt']); s.victims.splice(1, 0, 'c'); });
+        return demo;
+      };
+      const original = fresh('C:/two.dem');
+      const dispatches = createDispatches();
+      const killRanges = [{ start: 0, end: 1 }, { start: 1, end: 1 }];
+      dispatches.add({ sessionId: 's', streaks: original.streaks.slice(0, 2), demoPaths: [original.path, original.path], killRanges });
+      const again = between(fresh(original.path));
+      applyRescanWork(original, matchRescanHighlights(original, again));
+      [0, 1].forEach((i) => markBlockCaptured(block(i), dispatches.of('s'), {}));
+      expect(again.streaks.map((s) => s.capturedRange)).toEqual([{ start: 0, end: 2 }, { start: 2, end: 2 }, undefined]);
+      expect(ranges(again)[0]).toEqual([0, 2]);
+    });
+
     it('also when that demo is replaced in turn, with more kills before them too', () => {
       const earlier = (demo) => {
         demo.streaks.forEach((s) => { s.kills.unshift([s.start_tick - 40, s.kills[0][1] - 0.4, 'Colt']); s.victims.unshift('d'); });

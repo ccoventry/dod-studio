@@ -33,6 +33,27 @@ export function withoutRemoved(scanned, asked, queued) {
   return scanned.filter((d) => !removed.has(pathKey(d.path)));
 }
 
+/** The rows of `demos` by path: `of(path)` is the number of its row, the one with
+ *  that very path first, as an older project can hold two for one file, else the
+ *  first whose path is another way to write it. `add(path, i)` notes a new row. */
+export function rowsByPath(demos) {
+  const exact = new Map();
+  const byKey = new Map();
+  const add = (path, i) => {
+    exact.set(path, i);
+    if (!byKey.has(pathKey(path))) byKey.set(pathKey(path), i);
+  };
+  demos.forEach((d, i) => add(d.path, i));
+  return { of: (path) => exact.get(path) ?? byKey.get(pathKey(path)), add };
+}
+
+/** A demo scanned again under another way to write its path keeps its row's
+ *  `path`: the row's tick, its jobs and its highlights' takes go by it. */
+export function keepRowsPath(demo, path) {
+  (demo.streaks || []).forEach((s) => { if (s.source_demo === demo.path) s.source_demo = path; });
+  demo.path = path;
+}
+
 /**
  * Splits freshly scanned demos into the ones to add to the queue and the
  * identical copies to skip. A copy is a demo whose file key (size + first

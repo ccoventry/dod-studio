@@ -17,8 +17,8 @@ import { fillFileTails, keepWhatItHeld, noteWhatTheyHold, queuedDemo } from './d
 import { applyRescanWork, matchRescanHighlights, rescanReport } from './rescan_carry.js';
 import { keepSetAside } from './set_aside.js';
 import { updateStreakVisuals } from './detail_pane.js';
-import { splitIdenticalCopies, splitKeptOriginals, withoutRemoved } from './demo_copies.js';
-import { fileNameOf, namesApart, pathKey, samePath } from './path_display.js';
+import { splitIdenticalCopies, splitKeptOriginals, withoutRemoved, rowsByPath, keepRowsPath } from './demo_copies.js';
+import { fileNameOf, namesApart, samePath } from './path_display.js';
 import { parseClock, timeLeftText, scanEndLogLine, scanFailedLogLine } from './scan_progress.js';
 import { learnFromScan } from './rescan_estimate.js';
 import { forgetRepairTry } from './repair_status.js';
@@ -296,7 +296,8 @@ export function createQueueScan({
       const known = beside().map((d) => queuedDemo(d, !scanIsCurrent(d)));
       const outcome = await scanDirectory(mine.id, pathsToScan, known, readScanWorkers(), { includeSubfolders: includeSubfolders(), gamePath: gamePath() });
       const { unchanged, copies: unparsedCopies = [], cancelled = false } = outcome;
-      const scanned = withoutRemoved(outcome.demos, known, getDemos());
+      // A swap's scan (`besides`) asked for its pieces itself, whatever their rows did.
+      const scanned = besides ? outcome.demos : withoutRemoved(outcome.demos, known, getDemos());
       const addedNothingCancelled = cancelled && scanned.length === 0;
       const endsFilled = fillFileTails(getDemos(), outcome.file_tails, known);
       if (endsFilled > 0) {
@@ -331,20 +332,21 @@ export function createQueueScan({
       // (Prior behavior replaced the whole master list with the result of
       // re-scanning everything in `scanPaths`, which is what caused a single
       // "Add Demo Files" click to report hundreds of demos.)
-      const indexByPath = new Map(getDemos().map((d, i) => [pathKey(d.path), i]));
+      const rows = rowsByPath(getDemos());
       const rescans = [];
       newlyScanned.forEach((demo) => {
         // Added back, or changed on disk: what a repair of it came to may
         // not hold for the file now (its repair deleted, a fresh copy over
         // it), so Highlight Details offers Repair again (#1974).
         forgetRepairTry(demo.path);
-        const existingIdx = indexByPath.get(pathKey(demo.path));
+        const existingIdx = rows.of(demo.path);
         if (existingIdx !== undefined) {
           // A re-scan produces brand new streak objects, so replacing
           // outright would wipe every status, mark, note and Kill Range
           // edit on this demo: carry that work across (rescan_carry.js), and
           // keep with the demo what this scan doesn't have.
           const previous = getDemos()[existingIdx];
+          keepRowsPath(demo, previous.path);
           const result = matchRescanHighlights(previous, demo);
           keepWhatItHeld(demo, previous);
           renameUidsInTakeIndex(getTakeIndex(), applyRescanWork(previous, result));
@@ -355,7 +357,7 @@ export function createQueueScan({
           rescans.push({ previous, result });
           getDemos()[existingIdx] = demo;
         } else {
-          indexByPath.set(pathKey(demo.path), getDemos().length);
+          rows.add(demo.path, getDemos().length);
           getDemos().push(demo);
           addedDemos.push(demo);
         }

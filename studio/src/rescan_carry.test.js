@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { matchRescanHighlights, matchSetAside, applyRescanWork, rescanReport } from './rescan_carry.js';
 import { keepSetAside } from './set_aside.js';
+import { noteSent } from './batch_highlights.js';
 import { UNCARRIED_REASON } from './split_carry.js';
 import { renameUidsInTakeIndex, streakUid, recordTake, resolveTake } from './take_index.js';
 
@@ -63,6 +64,61 @@ describe('carrying work across a rescan', () => {
     expect(carry({ curation: 'Keep', start_index: 1, end_index: 2 })).toMatchObject({ start_index: 2, end_index: 3 });
     expect(carry({ status: 'Captured', start_index: 0, end_index: 1, capturedRange: { start: 0, end: 1 } }))
       .toMatchObject({ status: 'Captured', start_index: 0, end_index: 2, capturedRange: { start: 0, end: 2 } });
+  });
+
+  it('a life that gained a kill takes its work although a victim is named another way now', () => {
+    const kills = [[100, 10, 'K98'], [400, 13, 'K98'], [600, 15, 'K98']];
+    const from = hl([kills[0], kills[2]], { victims: ['Player 40', 'Bob'], notes: 'n' });
+    const to = hl(kills, { victims: ['Andr\u{fffd}', 'Carl', 'Bob'] });
+    expect(matchRescanHighlights(demo([from]), demo([to])).carried).toEqual([expect.objectContaining({ from, to })]);
+  });
+
+  it('a life that gained a kill is only found as the same player\'s, in one place, and once', () => {
+    const kills = [[100, 10, 'K98'], [400, 13, 'K98'], [600, 15, 'K98']];
+    const from = hl([kills[0], kills[2]], { notes: 'n' });
+    const reasonFor = (...fresh) => matchRescanHighlights(demo([from]), demo(fresh)).uncarried.map((u) => u.reason);
+    expect(reasonFor(hl(kills, { player_index: 4, steam_id: '2' }))).toEqual([UNCARRIED_REASON.NOT_FOUND]);
+    expect(reasonFor(hl(kills), hl(kills))).toEqual([UNCARRIED_REASON.NOT_FOUND]);
+
+    // Two highlights that are one life now: the second one's work finds it taken.
+    const one = [kills[0], [400, 13, 'BAR'], kills[2]];
+    const middle = hl([one[1]], { curation: 'Keep' });
+    const result = matchRescanHighlights(demo([from, middle]), demo([hl(one)]));
+    expect(result.carried.map((c) => c.from)).toEqual([middle]);
+    expect(result.uncarried).toEqual([{ from, reason: UNCARRIED_REASON.TAKEN }]);
+  });
+
+  it('a one-kill highlight that fits two places goes to the one with its kill at its own tick', () => {
+    const from = hl([[600, 15, 'K98']], { notes: 'n' });
+    const [gained, other] = [hl([[400, 13, 'BAR'], [600, 15, 'K98']]), hl([[9000, 99, 'K98']])];
+    expect(matchRescanHighlights(demo([from]), demo([gained, other])).carried).toEqual([expect.objectContaining({ from, to: gained, start_index: 1, end_index: 1 })]);
+  });
+
+  it('a take whose kills aren\'t all the highlight\'s has no range on the life that gained one', () => {
+    const kills = [[100, 10, 'K98'], [400, 13, 'K98'], [600, 15, 'K98']];
+    const from = hl([kills[0], kills[2]], { status: 'Captured', capturedRange: { start: 0, end: 2 } });
+    expect(matchRescanHighlights(demo([from]), demo([hl(kills)])).carried[0].captured).toBeNull();
+  });
+
+  it('the same match with its start cut off keeps its work, though no kill is at its tick or time', () => {
+    const KEY = '100-old';
+    const lives = [[[5000, 50, 'K98'], [5400, 54, 'BAR']], [[9000, 90, 'Colt'], [9700, 97, 'K98']], [[15000, 150, 'BAR']]];
+    const worked = (extra) => lives.map((kills) => hl(kills, { notes: 'n', source_key: KEY, ...extra }));
+    const cut = lives.map((kills) => hl(kills.map(([tick, secs, weapon]) => [tick - 2000, secs - 20, weapon])));
+    const carried = (streaks, fresh) => matchRescanHighlights({ ...demo(streaks), file_key: KEY }, { ...demo(fresh), file_key: '200-new' }).carried.length;
+    expect(carried(worked(), cut)).toBe(3);
+    // One life that fits says nothing.
+    expect(carried(worked().slice(1), cut.slice(1))).toBe(0);
+  });
+
+  it('a highlight a batch was sent with isn\'t followed into another recording', () => {
+    const KEY = '100-old';
+    const from = hl([[5000, 50, 'Garand']], { source_key: KEY });
+    noteSent([from]);
+    const at = (tick, file_key) => ({ ...demo([hl([[tick, tick / 100, 'Garand']])]), file_key });
+    const pick = (fresh) => matchRescanHighlights({ ...demo([from]), file_key: KEY }, fresh).pick.length;
+    expect(pick(at(5001, '150-same'))).toBe(1);
+    expect(pick(at(120000, '200-new'))).toBe(0);
   });
 
   it('another recording put at the demo\'s path takes no work, and the first one put back gets it again', () => {
