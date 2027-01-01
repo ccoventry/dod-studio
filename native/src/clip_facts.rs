@@ -226,7 +226,7 @@ mod tests {
     }
 
     /// Going to the spectators before the recording stops is how many demos
-    /// end: the clip name keeps the side the kills were made on.
+    /// end: the clip name keeps the side they last played (`side_played`).
     #[test]
     fn a_killer_and_a_victim_who_end_as_spectators_keep_their_side() {
         let path = concat!(
