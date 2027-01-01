@@ -3,7 +3,7 @@
 
 use crate::decals::MAX_RENDER_DECALS;
 use crate::patch::MAX_CONSOLE_CMD_SAFE_LEN;
-use crate::patch::builder::{RUN_IN_BACKGROUND, STAY_BEHIND, obs_game_fps_max};
+use crate::patch::builder::{RUN_IN_BACKGROUND, obs_game_fps_max, stay_behind_line};
 use crate::patch::types::{PatchJob, PatcherConfig};
 
 /// The commands in `commands` that cannot fit one ConsoleCommand frame (64
@@ -48,13 +48,10 @@ pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
     // app, which slows the fast-forward between clips 5-8x (measured on both
     // builds). The hook DLL's setting; without the hook it is an unknown
     // command and does nothing. Whether the window stays behind is a separate
-    // setting, sent as 0 too when the user wants to watch, so a game left
+    // setting, sent also when the user wants to watch, so a game left
     // running from an earlier batch (#666) drops it.
     out.push(format!("{RUN_IN_BACKGROUND} 1"));
-    out.push(format!(
-        "{STAY_BEHIND} {}",
-        u8::from(config.keep_game_behind)
-    ));
+    out.push(stay_behind_line(config.keep_game_behind));
 
     // OBS mode is real time: HLAE issues no `mirv_movie_start` at all, so
     // `mirv_movie_fps` above is inert on this path — nothing reads it. OBS

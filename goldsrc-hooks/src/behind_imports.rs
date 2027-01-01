@@ -114,7 +114,7 @@ fn report(line: &str) {
 }
 
 /// Whether the game is meant to be behind now: during the start-up watch, or
-/// with `ds_capture_stay_behind` on.
+/// with `ds_capture_stay_behind` at 1.
 fn wanted() -> bool {
     STARTING_BEHIND.load(Ordering::Acquire) || crate::hlae_window::wanted()
 }

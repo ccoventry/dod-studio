@@ -11,7 +11,7 @@ ds_debug_cloak_instead 1
 
 ## Good to know
 
-- Needs `ds_capture_stay_behind 1`.
+- Needs `ds_capture_stay_behind` at `1` or `2`.
 
 ## Related
 

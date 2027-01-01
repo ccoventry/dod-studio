@@ -626,8 +626,8 @@ pub struct PatcherConfig {
     #[serde(default = "default_hook_runs_batch")]
     pub hook_runs_batch: bool,
     /// The hook DLL's `ds_capture_stay_behind` for the batch: the game stays
-    /// behind the user's windows. Off, it comes to the front while it records,
-    /// so the user can watch. Full speed either way
+    /// behind the user's windows. Off, it comes to the front as each clip
+    /// starts, so the user can watch. Full speed either way
     /// (`ds_capture_run_in_background`).
     #[serde(default = "default_keep_game_behind")]
     pub keep_game_behind: bool,
