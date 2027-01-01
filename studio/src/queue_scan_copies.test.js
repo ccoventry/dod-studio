@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // A scan the user started leaves out demos that are copies of others
 // (#1963); one that needs its rows (a split's pieces, a rescan) never does.
-const h = vi.hoisted(() => ({ outcome: null, known: null, ends: [], logs: [] }));
+const h = vi.hoisted(() => ({ outcome: null, known: null, ends: [], logs: [], shown: [] }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('./pick_path.js', () => ({ pickPath: vi.fn() }));
 vi.mock('./ipc_bridge.js', () => ({
@@ -11,7 +11,7 @@ vi.mock('./ipc_bridge.js', () => ({
 vi.mock('./master_pane.js', () => ({ renderMasterList: vi.fn() }));
 vi.mock('./map_warnings.js', () => ({ refreshMapWarnings: vi.fn() }));
 vi.mock('./teams_pane.js', () => ({ refreshTeamsPane: vi.fn() }));
-vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn() }));
+vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn(), shownDemos: () => h.shown }));
 vi.mock('./rescan_estimate.js', () => ({ learnFromScan: () => null }));
 vi.mock('./progress_view.js', async (orig) => ({ ...(await orig()), readLastRun: () => 0, rememberLastRun: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
@@ -102,20 +102,25 @@ describe('a scan and copies of one recording', () => {
     expect(t.selected).toBe(1);
   });
 
-  it('draws the open demo again, when it or its group was scanned, before the copies are settled, so work done meanwhile is kept', async () => {
-    const [old, fresh, added] = [demoOf('open', [1]), demoOf('open', [1]), demoOf('added', [8])];
-    h.outcome = { demos: [fresh, added], unchanged: 0, copies: [], cancelled: false };
-    const drawn = [];
-    let before;
-    const t = make([old], async () => { before = [...drawn]; return { leftOut: [], replaced: [] }; }, (...args) => drawn.push(args));
-    t.selected = 0;
-    await t.scan.triggerAutoScan([old.path, added.path], { leaveOutCopies: true });
-    expect(before).toEqual([[fresh, 0]]);
-    drawn.length = 0;
-    const part = demoOf('part', [3]);
-    t.demos = [part, demoOf('open', [1])];
-    await t.scan.triggerAutoScan([old.path, added.path], { leaveOutCopies: true });
-    expect(before).toEqual([[part, 0]]);
+  it('draws the open demo again before the copies are settled, when it or its group was scanned, so work done meanwhile is kept', async () => {
+    const [open, part, added] = [demoOf('open', [1]), demoOf('part', [3]), demoOf('added', [8])];
+    const other = demoOf('other', [5]);
+    const drawnBefore = async (shown, scanned) => {
+      const drawn = [];
+      let before;
+      h.shown = shown;
+      h.outcome = { demos: [...scanned.map((d) => ({ ...d })), added], unchanged: 0, copies: [], cancelled: false };
+      const t = make([open, part, other], async () => { before = drawn.length; return { leftOut: [], replaced: [] }; }, (...args) => drawn.push(args));
+      t.selected = 0;
+      await t.scan.triggerAutoScan([added.path], { leaveOutCopies: true });
+      h.shown = [];
+      return before;
+    };
+    expect(await drawnBefore([open], [open])).toBe(1);
+    expect(await drawnBefore([open, part], [part])).toBe(1);
+    // A draw takes the caret out of a note being typed, so not for another demo.
+    expect(await drawnBefore([open], [other])).toBe(0);
+    expect(await drawnBefore([open], [])).toBe(0);
   });
 
   it('leaves the open demo open when asked to, and else opens the first it added', async () => {

@@ -28,7 +28,8 @@ import { streakUid, isSkipped, markBlockCaptured } from './take_index.js';
 import { captureRateOf } from './take_record.js';
 import { effectiveAgrFps } from './agr_rate.js';
 import { STRINGS } from './strings.js';
-import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText, checkChangedProject, dispatches, isSameProject, pointAtQueue } from './capture_pane_logic.js';
+import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText, checkChangedProject, dispatches, pointAtQueue } from './capture_pane_logic.js';
+import { askedAbout, isSameProject, leaveOutTakenBack } from './capture_taken_back.js';
 import { notify, isNotificationEnabled } from './os_notifications.js';
 import { numberField } from './number_field.js';
 import { requestFinishClips, finishSummary, keepRenderSettings } from './finish_clips.js';
@@ -1377,6 +1378,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       const tickedOf = (s) => (s.currentScannedDemos || []).filter((d) => (d.streaks || []).some(isPicked));
       const ticked = tickedOf(state);
       if (!ticked.length) return stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
+      const queuedThen = new Set(state.currentScannedDemos);
       let picked = leaveOutDemosWithNoMap(ticked);
       if (!picked.length) return stopWith(STRINGS.NO_MAP_DEMOS.NOT_STARTED);
       let pickedPaths = picked.map((d) => d.path);
@@ -1406,7 +1408,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
           stopWith(line);
           return;
         }
-        const tickedNow = tickedOf(state);
+        const tickedNow = askedAbout(tickedOf(state), ticked, queuedThen);
         if (!tickedNow.length) return stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
         picked = leaveOutDemosWithNoMap(tickedNow, { named: ticked });
         if (!picked.length) return stopWith(STRINGS.NO_MAP_DEMOS.NOT_STARTED);
@@ -1416,6 +1418,10 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       precheck.step('paths');
       const activePayload = buildCapturePayload(state, picked);
       if (!activePayload) return; // buildCapturePayload already toasted the reason
+      // Why nothing is left to capture, or null: looked at again after each wait.
+      const nothingLeft = () => leaveOutTakenBack(activePayload, state, getState?.());
+      const noneLeft = nothingLeft();
+      if (noneLeft) return stopWith(noneLeft);
 
       try {
         await validatePaths(activePayload.hlae_path, activePayload.game_path);
@@ -1455,8 +1461,6 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         // legitimate batch because the detector itself errored.
       }
 
-      // Why nothing is left to capture, or null: looked at again after each wait.
-      const nothingLeft = () => dispatches.leaveOutDropped(activePayload, state, getState?.());
       const runBatch = () => {
         const why = nothingLeft();
         if (why) return stopWith(why);
@@ -1468,7 +1472,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       };
       // A game plays one version of each map (#1547): map_build_confirm.js.
       const mapVersionsStop = () => precheck.stop(STRINGS.CAPTURE_PRECHECK.MAP_VERSIONS);
-      const pathsLeft = () => [...new Set(dispatches.of(activePayload.session_id).demoPaths)];
+      const pathsLeft = () => [...new Set(activePayload.streaks.map((streak) => streak.source_demo))];
       const runInFreshGame = async () => {
         const why = nothingLeft();
         if (why) return stopWith(why);
@@ -1510,7 +1514,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   function startBatchWithPayload(activePayload, state) {
     keepRenderSettings(activePayload.session_id);
     // A new project's first save can come while the checks run; another project's queue is not this batch's.
-    if (getState && dispatches.isInProject(dispatches.of(activePayload.session_id), state, getState())) activePayload.project_path = getState().projectPath || activePayload.project_path;
+    if (getState && isSameProject(state, getState())) activePayload.project_path = getState().projectPath || activePayload.project_path;
     return startCaptureBatch(dispatches.sent(activePayload))
         // No "queued" toast: this resolves before the backend has built the
         // queue, which can still refuse the batch a moment later (#1097). The

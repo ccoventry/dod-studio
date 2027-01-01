@@ -28,7 +28,7 @@ vi.mock('./master_pane.js', () => ({ renderMasterList: vi.fn() }));
 vi.mock('./map_warnings.js', () => ({ refreshMapWarnings: vi.fn() }));
 vi.mock('./teams_pane.js', () => ({ refreshTeamsPane: vi.fn() }));
 vi.mock('./take_index.js', () => ({ renameUidsInTakeIndex: vi.fn() }));
-vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn() }));
+vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn(), shownDemos: () => [] }));
 vi.mock('./rescan_estimate.js', () => ({ learnFromScan: () => null }));
 vi.mock('./progress_view.js', async (orig) => ({ ...(await orig()), readLastRun: () => 0, rememberLastRun: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));

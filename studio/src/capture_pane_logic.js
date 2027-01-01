@@ -2,17 +2,7 @@ import { killRangeOf } from './captured_range.js';
 import { allHighlights } from './set_aside.js';
 import { STRINGS } from './strings.js';
 import { isSkipped, streakUid } from './take_index.js';
-import { logFrontendEvent } from './ipc_bridge.js';
 import { followSwaps, noteSent, rangeOf, takesPlace } from './batch_highlights.js';
-
-/** Whether the project open `now` is the one a batch was started in (both as the page's
- *  state has them): the same file, both never saved, or a demo still in the queue, for one
- *  saved under a new name. A demo taken out, split or repaired leaves a new list. */
-export function isSameProject(started, now) {
-  if ((started.projectPath || null) === (now.projectPath || null)) return true;
-  const queued = new Set(now.currentScannedDemos);
-  return (started.currentScannedDemos || []).some((demo) => queued.has(demo));
-}
 
 /** How many not-yet-created folders the launch banner names before "...and N more". */
 export const MAX_PROBLEM_PATHS_SHOWN = 3;
@@ -36,41 +26,33 @@ export function createDispatches() {
       noteSent(dispatch.streaks || []);
       sent = [dispatch, ...sent].slice(0, DISPATCHES_KEPT);
     },
-    /** isSameProject, also for a queue whose every demo was split or repaired: it has
-     *  `dispatch`'s own highlights, which followed (followSwaps). */
-    isInProject(dispatch, started, now) {
-      if (isSameProject(started, now)) return true;
-      const queued = new Set((now.currentScannedDemos || []).flatMap((demo) => demo.streaks || []));
-      return dispatch.streaks.some((streak) => queued.has(streak));
-    },
-    /** Takes out of `payload`, in place, what the user took back while Studio got the batch
-     *  ready (Steam's sign-in alone can take two minutes, with the lists free to use): a
-     *  highlight unticked or marked Skip since, or no longer in the queue. `started` is the
-     *  page's state at the start and `now` the one it has: another project's queue says
-     *  nothing of them. Returns why the batch can't start when none is left, else null. */
-    leaveOutDropped(payload, started, now) {
-      const dispatch = this.of(payload.session_id);
-      if (!dispatch?.streaks || !now || !this.isInProject(dispatch, started, now)) return null;
-      const demos = now.currentScannedDemos || [];
+    /** Which highlights of batch `sessionId` are still wanted, a true or false each: false for
+     *  one unticked or marked Skip since, or no longer in `demos`, the queue now. */
+    wantedNow(sessionId, demos) {
+      const dispatch = this.of(sessionId);
       pointAtQueue(dispatch, demos);
-      const queued = new Set(demos.flatMap((demo) => demo.streaks || []));
-      const isWanted = (streak) => queued.has(streak) && !isSkipped(streak) && (streak.selected === true || !dispatch.byTick);
-      const wanted = dispatch.streaks.map(isWanted);
-      const dropped = wanted.filter((stays) => !stays).length;
-      if (dropped === 0) return null;
-      // The batch's report names its highlights by number, so the lists stay in step.
-      const left = (_, i) => wanted[i];
-      ['streaks', 'streak_uids'].forEach((key) => { payload[key] = payload[key].filter(left); });
-      ['streaks', 'demoPaths'].forEach((key) => { dispatch[key] = dispatch[key].filter(left); });
-      logFrontendEvent(STRINGS.CAPTURE.droppedBeforeStartLog(dropped, payload.streaks.length));
-      if (payload.streaks.length > 0) return null;
-      return dispatch.byTick ? STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING : STRINGS.CAPTURE.CLIP_TAKEN_BACK;
+      const queued = new Set((demos || []).flatMap((demo) => demo.streaks || []));
+      return dispatch.streaks.map((streak) => queued.has(streak) && !isSkipped(streak) && (streak.selected === true || !dispatch.byTick));
+    },
+    /** Takes the highlights that aren't `wanted` out of `payload` and its batch's own list,
+     *  in step, as the batch's report names them by number. The ids are the rows' now, which
+     *  a start of Studio after the batch looks for. */
+    keepOnly(payload, wanted) {
+      const dispatch = this.of(payload.session_id);
+      const isKept = (_, i) => wanted[i];
+      ['streaks', 'demoPaths'].forEach((key) => { dispatch[key] = dispatch[key].filter(isKept); });
+      payload.streaks = payload.streaks.filter(isKept);
+      payload.streak_uids = dispatch.streaks.map((streak, i) => streakUid(dispatch.demoPaths[i], streak));
     },
     /** `payload` as it leaves for the backend, its batch keeping the Kill Range each
-     *  highlight has now: its `streaks` are the rows' own, which can change from here on. */
+     *  highlight goes with: its `streaks` are the rows' own, which can change from here on.
+     *  One split or repaired since goes as it was, whatever range its new row has. */
     sent(payload) {
       const dispatch = this.of(payload.session_id);
-      if (dispatch) dispatch.killRanges = dispatch.streaks.map(killRangeOf);
+      if (dispatch) {
+        const streaks = payload.streaks ?? dispatch.streaks;
+        dispatch.killRanges = followSwaps({ streaks, killRanges: streaks.map(killRangeOf) }).killRanges;
+      }
       return payload;
     },
     /** The batch `sessionId`, or null when this window didn't send it. Its highlights are

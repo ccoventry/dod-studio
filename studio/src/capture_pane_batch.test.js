@@ -67,10 +67,12 @@ const highlight = (more = {}) => ({
 let demos = [];
 let takeIndex = {};
 let projectPath = 'C:\\projects\\a.dodstudio';
+let projectCount = 1;
+const demosCheck = { during: async () => {} };
 const DEMO = 'C:\\demos\\two_maps.dem';
 initCaptureUI(
-  () => ({ targetDrives: ['D:\\takes'], currentScannedDemos: demos, projectPath }),
-  () => {}, () => {}, () => takeIndex, () => {}, async () => true,
+  () => ({ targetDrives: ['D:\\takes'], currentScannedDemos: demos, projectPath, projectCount }),
+  () => {}, () => {}, () => takeIndex, () => {}, async () => { await demosCheck.during(); return true; },
 );
 const { [ '#start-capture-btn' ]: start, [ '#cancel-batch-btn' ]: cancel } = page;
 const sentPayload = () => ipc.calls.findLast(([name]) => name === 'start_capture_batch')[1].payload;
@@ -99,6 +101,7 @@ beforeEach(async () => {
   takeIndex = {};
   projectPath = 'C:\\projects\\a.dodstudio';
   steam.signIn = async () => {};
+  demosCheck.during = async () => {};
   ipc.answers = {
     calculate_export_pool_space: () => 500e9, diagnose_capture_output_paths: () => [], check_engine_processes: () => false,
   };
@@ -151,6 +154,14 @@ describe('a demo whose row was swapped while its batch ran', () => {
     expect(sentPayload().streak_uids).toEqual([streakUid(PIECE, demos[0].streaks[0])]);
   });
 
+  it('split while Start checks that the demos are there: the questions are about the piece', async () => {
+    demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true, source_demo: DEMO })] }];
+    demosCheck.during = () => splitDemo();
+    confirmCutOffDemos.mockClear();
+    await start.click();
+    expect(confirmCutOffDemos.mock.calls[0][0]).toEqual([PIECE]);
+  });
+
   it('split while the question on cut-off demos is open: the take marks the highlight on the piece', async () => {
     demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true, source_demo: DEMO })] }];
     confirmCutOffDemos.mockImplementationOnce(async () => { await splitDemo(); return { go: true, repaired: new Map() }; });
@@ -165,9 +176,21 @@ describe('a demo whose row was swapped while its batch ran', () => {
     steam.signIn = splitDemo;
     await start.click();
     expect(sentPayload().streaks.map((s) => s.source_demo)).toEqual([DEMO]);
+    // A start of Studio after the batch finds the row by its id.
+    expect(sentPayload().streak_uids).toEqual([streakUid(PIECE, demos[0].streaks[0])]);
     await send('capture_status', { running: true, stage: 'capturing', index: 0, total: 1, status: 'Capturing' });
     await endBatch();
     expectPieceCaptured();
+  });
+
+  it('split while Steam signs in and then given another Kill Range: the row says the range that was captured', async () => {
+    demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true, source_demo: DEMO })] }];
+    steam.signIn = async () => { await splitDemo(); demos[0].streaks[0].start_index = 1; };
+    await start.click();
+    expect(sentPayload().streaks[0].start_index).toBe(0);
+    await send('capture_status', { running: true, stage: 'capturing', index: 0, total: 1, status: 'Capturing' });
+    await endBatch();
+    expect(demos[0].streaks[0].capturedRange).toEqual({ start: 0, end: 1 });
   });
 
   it('split still scanning when the batch ends: the piece comes out Captured and unticked', async () => {
@@ -278,8 +301,9 @@ describe('a demo whose row was swapped while its batch ran', () => {
 
 describe('what is taken back while Steam signs in', () => {
   const OTHER = 'C:\\demos\\other.dem';
+  const demoAt = (path) => ({ path, name: path, map_name: 'dod_anzio', streaks: [highlight({ selected: true, source_demo: path })] });
   const two = () => {
-    demos = [DEMO, OTHER].map((path) => ({ path, name: path, map_name: 'dod_anzio', streaks: [highlight({ selected: true })] }));
+    demos = [DEMO, OTHER].map(demoAt);
     return demos.map((demo) => demo.streaks[0]);
   };
 
@@ -313,7 +337,7 @@ describe('what is taken back while Steam signs in', () => {
   it('is left out under another project name too, and of the question on map versions', async () => {
     const streaks = two();
     const THIRD = 'C:\\demos\\third.dem';
-    demos.push({ path: THIRD, name: THIRD, map_name: 'dod_anzio', streaks: [highlight({ selected: true })] });
+    demos.push(demoAt(THIRD));
     steam.signIn = async () => { projectPath = 'C:\\projects\\renamed.dodstudio'; streaks[0].selected = false; };
     await start.click();
     expect(sentPayload().streak_uids).toEqual(demos.slice(1).map((demo) => streakUid(demo.path, demo.streaks[0])));
@@ -367,18 +391,73 @@ describe('what is taken back while Steam signs in', () => {
     expect(page['#batch-status'].textContent).toContain('marked Skip or taken out');
   });
 
-  it('the last ticked demo, taken out while Start checks the demos: says nothing is ticked', async () => {
-    two();
-    demos.splice(1, 1);
-    ipc.answers.capture_hook_dll_missing = async () => { demos.splice(0, 1); return null; };
+  it('the last ticked demo, taken out while Start checks the demos or asks about them: says nothing is ticked', async () => {
+    const takeOut = async () => { demos = demos.slice(1); };
+    for (const when of ['check', 'question']) {
+      two();
+      demos.pop();
+      demosCheck.during = when === 'check' ? takeOut : async () => {};
+      if (when === 'question') confirmCutOffDemos.mockImplementationOnce(async () => { await takeOut(); return { go: true, repaired: new Map() }; });
+      await start.click();
+      expect(ipc.calls.some(([name]) => name === 'start_capture_batch')).toBe(false);
+      expect(page['#batch-status'].textContent).toContain('No highlights selected');
+    }
+  });
+
+  it('with the cut-off question open: no batch of nothing is sent, and a demo ticked since is not taken unasked', async () => {
+    const [first, second] = two();
+    const THIRD = 'C:\\demos\\third.dem';
+    demos.push(demoAt(THIRD));
+    demos[2].streaks[0].selected = false;
+    confirmCutOffDemos.mockImplementationOnce(async () => {
+      demos[2].streaks[0].selected = true;
+      demos = demos.slice(1);
+      return { go: true, repaired: new Map() };
+    });
     await start.click();
-    expect(ipc.calls.some(([name]) => name === 'start_capture_batch')).toBe(false);
-    expect(page['#batch-status'].textContent).toContain('No highlights selected');
+    expect(sentPayload().streaks).toEqual([second]);
+    await send('capture_status', { running: false, cancelled: true });
+    ipc.calls = [];
+    steam.signIn = vi.fn();
+    for (const [press, said] of [[() => start.click(), 'No highlights selected'], [() => captureOne(first), 'marked Skip or taken out']]) {
+      const streaks = two();
+      if (said.startsWith('marked')) streaks[0] = first;
+      demos[0].streaks = [streaks[0]];
+      confirmCutOffDemos.mockImplementationOnce(async () => {
+        [...streaks, first].forEach((s) => { s.selected = false; s.curation = 'Skip'; });
+        return { go: true, repaired: new Map() };
+      });
+      delete first.curation;
+      await press();
+      expect(ipc.calls.some(([name]) => name === 'start_capture_batch')).toBe(false);
+      expect(page['#batch-status'].textContent).toContain(said);
+      expect(steam.signIn).not.toHaveBeenCalled();
+    }
+  });
+
+  it('while the question on map versions is open is left out too, and a line in the log counts it', async () => {
+    const streaks = two();
+    ipc.answers.plan_map_builds = () => { streaks[0].selected = false; return []; };
+    await start.click();
+    expect(sentPayload().streaks).toEqual([streaks[1]]);
+    expect(ipc.calls.filter(([name, args]) => name === 'log_frontend_event' && JSON.stringify(args).includes('1 highlight unticked'))).toHaveLength(1);
+  });
+
+  it('on a demo scanned again meanwhile is known by its new highlight', async () => {
+    const [first, second] = two();
+    steam.signIn = async () => { demos = [demoAt(DEMO), demos[1]]; };
+    await start.click();
+    expect(sentPayload().streaks).toEqual([first, second]);
+    await send('capture_status', { running: false, cancelled: true });
+    two();
+    steam.signIn = async () => { demos = [demoAt(DEMO), demos[1]]; demos[0].streaks[0].selected = false; };
+    await start.click();
+    expect(sentPayload().streaks).toHaveLength(1);
   });
 
   it('is not another project opened meanwhile, by one never saved either', async () => {
-    const another = () => { demos = [{ path: OTHER, name: OTHER, map_name: 'dod_anzio', streaks: [highlight({ selected: true })] }]; projectPath = 'C:\\projects\\b.dodstudio'; };
-    for (const when of ['checks', 'steam']) {
+    for (const [when, path] of [['checks', 'C:\\projects\\b.dodstudio'], ['steam', 'C:\\projects\\b.dodstudio'], ['steam', null]]) {
+      const another = () => { demos = [demoAt(OTHER)]; projectPath = path; projectCount += 1; };
       projectPath = null;
       const streaks = two();
       if (when === 'checks') ipc.answers.capture_hook_dll_missing = async () => { another(); return null; };
@@ -396,7 +475,7 @@ describe('what is taken back while Steam signs in', () => {
     expect(sentPayload().streaks).toEqual([first]);
     await send('capture_status', { running: false, cancelled: true });
     const streaks = two();
-    steam.signIn = async () => { demos = []; projectPath = 'C:\\projects\\b.dodstudio'; };
+    steam.signIn = async () => { demos = []; projectPath = 'C:\\projects\\b.dodstudio'; projectCount += 1; };
     await start.click();
     expect(sentPayload().streaks).toEqual(streaks);
   });

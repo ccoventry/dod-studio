@@ -453,6 +453,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     targetDrives: folderPools.targetDrives(),
     currentScannedDemos: queue.getDemos(),
     projectPath: projectSession.currentPath(),
+    projectCount: projectSession.openedCount(),
   }), persistAppSettings, onHighlightStatusChange, () => takeIndex, folderPools.updateExportPoolIndicator, localCopies.batchReady(captureDemosReady));
   createObsCaptureTest({ getState: () => ({ targetDrives: folderPools.targetDrives() }), persist: () => persistAppSettings() });
   createWatchInGame({ getState: () => ({ targetDrives: folderPools.targetDrives() }), offerLocalCopies: localCopies.offerFor });
