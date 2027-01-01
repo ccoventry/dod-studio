@@ -389,17 +389,17 @@ mod tests {
 
     #[test]
     fn off_for_the_session_knows_no_carrier() {
-        let mut object = [0usize; CARRIER_OFFSET / size_of::<usize>() + 2];
-        let at = object.as_mut_ptr().cast::<u8>();
+        // The carrier's place is a whole number of pointers in, so it is
+        // aligned on a 64-bit build too.
+        let mut object = [0usize; CARRIER_OFFSET / size_of::<u32>() + 1];
+        let slot = &raw mut object[CARRIER_OFFSET / size_of::<u32>()];
         let code = Code {
-            object: at as usize,
+            object: slot as usize - CARRIER_OFFSET,
             think: 0,
         };
         // Safety: a place inside the test's own object, here and below.
-        let set = |to: usize| unsafe { at.add(CARRIER_OFFSET).cast::<usize>().write_unaligned(to) };
-        set(0);
         assert_eq!(unsafe { carrier_if(true, || Some(code)) }, None);
-        set(0x1234);
+        unsafe { slot.write(0x1234) };
         assert_eq!(unsafe { carrier_if(true, || Some(code)) }, Some(0x1234));
         assert_eq!(unsafe { carrier_if(true, || None) }, None);
         let looked = || panic!("off, yet it looked for the client");

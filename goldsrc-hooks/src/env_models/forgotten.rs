@@ -24,7 +24,8 @@
 //! the jump.
 //!
 //! No cvar: a demo played straight through looks and sounds as in the game
-//! alone (#1822). `GOLDSRC_HOOKS_ENV_MODELS=0` turns it off with the rest of
+//! alone (#1822), but for a see-through map model in a POV demo that brings
+//! `InitHUD` twice, if a map has one. `GOLDSRC_HOOKS_ENV_MODELS=0` turns it off with the rest of
 //! `env_models`.
 
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
