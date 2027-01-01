@@ -129,6 +129,22 @@ describe('carrying work across a rescan', () => {
     const result = matchRescanHighlights({ ...demo([one, two]), file_key: KEY }, { ...demo([to]), file_key: '200-new' });
     expect(result.carried).toEqual([expect.objectContaining({ from: two, to })]);
     expect(result.uncarried).toEqual([{ from: one, reason: UNCARRIED_REASON.OTHER_MOMENT }]);
+
+    // Nor do two turned down one after the other.
+    const early = hl([[500, 5, 'K98']], { notes: 'at 500', source_key: KEY });
+    const three = matchRescanHighlights({ ...demo([early, one, two]), file_key: KEY }, { ...demo([to]), file_key: '200-new' });
+    expect(three.carried.map((c) => c.from)).toEqual([two]);
+    expect(three.uncarried.map((u) => [u.from, u.reason])).toEqual([[early, UNCARRIED_REASON.OTHER_MOMENT], [one, UNCARRIED_REASON.OTHER_MOMENT]]);
+  });
+
+  it('work made on another recording isn\'t put on the first file when it comes back', () => {
+    const livesOfA = [[[5000, 50, 'K98'], [5400, 54, 'BAR']], [[9000, 90, 'Colt'], [9700, 97, 'K98']], [[15000, 150, 'Garand']]];
+    const asideOfA = livesOfA.map((kills) => hl(kills, { notes: 'on A', source_key: '100-a' }));
+    const onB = hl([[15060, 150.6, 'Garand']], { notes: 'on B', source_key: '200-b' });
+    const back = { ...demo(livesOfA.map((kills) => hl(kills))), file_key: '100-a' };
+    const result = matchRescanHighlights({ ...demo([onB]), file_key: '200-b', setAside: asideOfA }, back);
+    expect(result.carried.map((c) => c.from)).toEqual(asideOfA);
+    expect(result.setAside).toEqual([onB]);
   });
 
   it('a highlight a batch was sent with isn\'t followed into another recording', () => {

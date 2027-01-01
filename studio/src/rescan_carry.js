@@ -109,29 +109,47 @@ function findIn(all, fresh, worked, taken) {
   return result;
 }
 
-/** Whether `fresh` is the same recording moved as a whole (its start cut off):
- *  two or more lives of two or more kills that fit it, on a clock that runs, say
- *  so, as matchByKills takes only matches moved by one offset. `all` is every
- *  highlight of the old scan: the lives with no work on them say it too. */
-function isMovedAsAWhole(all, fresh) {
+/** Whether `fresh` is the recording `previous` listed, moved as a whole (its start
+ *  cut off): two or more lives of two or more kills that fit it, on a clock that
+ *  runs, say so, as matchByKills takes only matches moved by one offset. The
+ *  lives with no work on them say it too, but not the ones set aside, which can
+ *  be another recording's. */
+function isMovedAsAWhole(previous, fresh) {
   if (!hasKillClock(fresh)) return false;
+  const own = { streaks: previous?.streaks || [] };
   const lives = { carried: [], uncarried: [] };
-  matchByKills(all, [fresh], all.streaks.filter((s) => (s.kills || []).length > 1), null, lives);
+  matchByKills(own, [fresh], own.streaks.filter((s) => (s.kills || []).length > 1), null, lives);
   return lives.carried.length > 1;
+}
+
+/** withinRecording for the demo's own work. Whether the file moved as a whole is
+ *  only looked at, once, when a match is turned down: it takes every highlight. */
+function ownWithin(previous, fresh) {
+  let isMoved = null;
+  return (matches) => {
+    const kept = withinRecording(matches, fresh?.file_key);
+    if (kept.carried.length === matches.carried.length) return kept;
+    isMoved ??= isMovedAsAWhole(previous, fresh);
+    return isMoved ? matches : kept;
+  };
 }
 
 /** findIn for the demo's own work, each highlight taken once, with only what
  *  `isWithin` lets through. Work that found its place taken by a match turned
- *  down looks again. */
+ *  down looks again, until a look turns none down. */
 function findOwn(all, fresh, own, isWithin) {
-  const found = isWithin(findIn(all, fresh, own, new Set()));
-  const taken = new Set(found.carried.map((c) => c.to));
-  const late = found.uncarried.filter((u) => u.reason === UNCARRIED_REASON.TAKEN).map((u) => u.from);
-  const again = isWithin(findIn(all, fresh, late, taken));
-  return {
-    carried: [...found.carried, ...again.carried],
-    uncarried: [...found.uncarried.filter((u) => !late.includes(u.from)), ...again.uncarried],
-  };
+  const result = { carried: [], uncarried: [] };
+  const taken = new Set();
+  for (let looking = own; looking.length > 0;) {
+    const matches = findIn(all, fresh, looking, new Set(taken));
+    const found = isWithin(matches);
+    found.carried.forEach((c) => taken.add(c.to));
+    result.carried.push(...found.carried);
+    const isLate = ({ reason }) => found.carried.length < matches.carried.length && reason === UNCARRIED_REASON.TAKEN;
+    result.uncarried.push(...found.uncarried.filter((u) => !isLate(u)));
+    looking = found.uncarried.filter(isLate).map((u) => u.from);
+  }
+  return result;
 }
 
 /**
@@ -145,8 +163,7 @@ function findOwn(all, fresh, own, isWithin) {
 export function matchRescanHighlights(previous, fresh) {
   const own = (previous?.streaks || []).filter(hasWork);
   const all = { streaks: allHighlights(previous) };
-  const isMoved = isMovedAsAWhole(all, fresh);
-  const isWithin = (matches) => (isMoved ? matches : withinRecording(matches, fresh?.file_key));
+  const isWithin = ownWithin(previous, fresh);
   const found = findOwn(all, fresh, own, isWithin);
   const uncarried = found.uncarried.map((u) => ({ reason: UNCARRIED_REASON.OTHER_MOMENT, ...u }));
   const result = { carried: found.carried, uncarried, holder: fresh };
