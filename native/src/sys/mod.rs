@@ -66,6 +66,8 @@ pub mod launcher;
 pub mod minimize;
 /// The DLLs a running process has loaded: which hook DLL a game has (#725).
 pub mod modules;
+/// Puts back the mouse acceleration a killed game changed (#2517).
+pub mod mouse_acceleration;
 pub mod packet_limit;
 pub mod pe;
 pub mod process;

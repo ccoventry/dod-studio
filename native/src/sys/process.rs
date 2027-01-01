@@ -305,6 +305,8 @@ pub(crate) fn launches_of(names: &[&str]) -> Vec<crate::patch::launch_settings::
 /// straight after does not meet the engine's one-instance check. True once it
 /// is gone, false if it is still there after `timeout`. A pid that is no
 /// longer a game is left alone: Windows may have given it to another process.
+/// Once no game is left, frees the mouse the game confined, unless another
+/// program confines it, and puts back the acceleration it set.
 pub fn close_game(pid: u32, timeout: Duration) -> bool {
     let is_game = |sys: &System| {
         sys.process(Pid::from_u32(pid))
@@ -314,6 +316,7 @@ pub fn close_game(pid: u32, timeout: Duration) -> bool {
     if !is_game(&sys) {
         return true;
     }
+    let others_mouse = crate::sys::cursor_clip::held_by_another(pid);
     kill_pid(pid);
     let since = Instant::now();
     loop {
@@ -321,7 +324,8 @@ pub fn close_game(pid: u32, timeout: Duration) -> bool {
         if !is_game(&sys) {
             // The mouse it confined stays confined otherwise (#1095).
             if !is_game_in(&sys) {
-                crate::sys::cursor_clip::release();
+                crate::sys::cursor_clip::release(others_mouse);
+                crate::sys::mouse_acceleration::put_back();
             }
             return true;
         }

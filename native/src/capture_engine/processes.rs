@@ -3,6 +3,7 @@
 //! so the loop's passes can be tested without a game, and without a test
 //! ever ending one (#1213).
 
+use crate::sys::cursor_clip::Area;
 use crate::sys::launcher::Launcher;
 use sysinfo::System;
 
@@ -20,8 +21,14 @@ pub(super) trait Processes {
     fn launcher_status(&self, launcher: &mut Launcher) -> std::io::Result<Option<String>>;
     /// Asks Windows to end process `pid` (`taskkill /F /PID`).
     fn kill_pid(&mut self, pid: u32);
-    /// Frees the mouse a closed game confined (#1095); true when it was.
-    fn release_cursor(&mut self) -> bool;
+    /// Where another program than game `pid`, still running, confines the
+    /// mouse.
+    fn mouse_held_by_another(&self, pid: u32) -> Option<Area>;
+    /// Frees the mouse a closed game confined (#1095), and not one `others`
+    /// says another program holds; true when it was.
+    fn release_cursor(&mut self, others: Option<Area>) -> bool;
+    /// Puts back the mouse acceleration a closed game changed, and logs it.
+    fn put_mouse_acceleration_back(&mut self);
 }
 
 /// The machine's real process list, and real kills.
@@ -58,8 +65,16 @@ impl Processes for Live {
         crate::sys::process::kill_pid(pid);
     }
 
-    fn release_cursor(&mut self) -> bool {
-        crate::sys::cursor_clip::release()
+    fn mouse_held_by_another(&self, pid: u32) -> Option<Area> {
+        crate::sys::cursor_clip::held_by_another(pid)
+    }
+
+    fn release_cursor(&mut self, others: Option<Area>) -> bool {
+        crate::sys::cursor_clip::release(others)
+    }
+
+    fn put_mouse_acceleration_back(&mut self) {
+        crate::sys::mouse_acceleration::put_back();
     }
 }
 

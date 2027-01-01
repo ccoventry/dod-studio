@@ -1,6 +1,7 @@
 //! Another process's top-level windows: listing them, which process owns
 //! one, and a process's visible window. One set of user32 declarations for
-//! `sys::minimize`, `sys::dialogs` and `sys::bring_forward`.
+//! `sys::minimize`, `sys::dialogs`, `sys::bring_forward` and
+//! `sys::cursor_clip`.
 
 pub type Hwnd = isize;
 pub(super) type Lparam = isize;

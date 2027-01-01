@@ -10,6 +10,7 @@ use crate::capture_engine::processes::GameProcess;
 use crate::capture_engine::stall::FIRST_MARKER_DEADLINE;
 use crate::obs::log_tail::parse_marker;
 use crate::patch::runtime_batch::ClipLengths;
+use crate::sys::cursor_clip::Area;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -21,6 +22,12 @@ struct Machine {
     refreshes: u32,
     killed: Vec<u32>,
     cursor_released: u32,
+    /// Where another program confines the mouse, while a game asked about is
+    /// still running.
+    others_mouse: Option<Area>,
+    /// What each release was told to leave alone.
+    left_to_others: Vec<Option<Area>>,
+    acceleration_put_back: u32,
 }
 
 /// A process list the test sets, shared with the test through `Rc`.
@@ -48,9 +55,22 @@ impl Processes for FakeProcesses {
         m.killed.push(pid);
         m.games.retain(|g| g.pid != pid);
     }
-    fn release_cursor(&mut self) -> bool {
-        self.0.borrow_mut().cursor_released += 1;
+    fn mouse_held_by_another(&self, pid: u32) -> Option<Area> {
+        let m = self.0.borrow();
+        m.games
+            .iter()
+            .any(|g| g.pid == pid)
+            .then_some(m.others_mouse)
+            .flatten()
+    }
+    fn release_cursor(&mut self, others: Option<Area>) -> bool {
+        let mut m = self.0.borrow_mut();
+        m.cursor_released += 1;
+        m.left_to_others.push(others);
         false
+    }
+    fn put_mouse_acceleration_back(&mut self) {
+        self.0.borrow_mut().acceleration_put_back += 1;
     }
 }
 
@@ -1225,8 +1245,46 @@ fn a_cancel_ends_the_batch_and_only_its_own_game() {
     assert_eq!(procs.m().killed, [OURS.pid]);
     assert_eq!(procs.m().games, [THEIRS, LATER]);
     assert_eq!(procs.m().cursor_released, 0, "games are still open");
+    assert_eq!(procs.m().acceleration_put_back, 0, "games are still open");
     assert_eq!(watch.failure_reason, None);
     assert!(!watch.game_closed);
+}
+
+/// The killed game can neither free the mouse nor put its acceleration back.
+#[test]
+fn a_cancel_that_ends_the_only_game_frees_the_mouse_and_its_acceleration() {
+    let rig = Rig::new("watch_pass_cancel_mouse");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = rig.watch(false, &procs);
+    rig.cancel.store(true, Ordering::Relaxed);
+    assert!(watch.pass().is_break());
+    assert_eq!(procs.m().left_to_others, [None]);
+    assert_eq!(procs.m().acceleration_put_back, 1);
+}
+
+/// Another program's game in front keeps the mouse, which is asked while the
+/// batch's own game is still there to tell the two apart. The acceleration is
+/// put back all the same: the ended game may have set it, and nothing else
+/// would before the next sign-in.
+#[test]
+fn a_cancel_leaves_the_mouse_to_another_program_that_has_it() {
+    let rig = Rig::new("watch_pass_cancel_others_mouse");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let theirs = Area {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+    procs.0.borrow_mut().others_mouse = Some(theirs);
+    let mut watch = rig.watch(false, &procs);
+    rig.cancel.store(true, Ordering::Relaxed);
+    assert!(watch.pass().is_break());
+    assert_eq!(procs.m().killed, [OURS.pid]);
+    assert_eq!(procs.m().left_to_others, [Some(theirs)]);
+    assert_eq!(procs.m().acceleration_put_back, 1);
 }
 
 /// #1685: the engine reads the stop reason once, when it first sees the

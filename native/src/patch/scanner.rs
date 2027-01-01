@@ -402,6 +402,105 @@ pub fn check_sources_unchanged(streaks: &[CaptureStreak]) -> Result<(), String> 
     Ok(())
 }
 
+/// A demo a patched batch reads that one of its own copies would be written
+/// over.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SourceWouldBeOverwritten(pub std::path::PathBuf);
+
+impl std::fmt::Display for SourceWouldBeOverwritten {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&crate::messages::source_demo_would_be_overwritten(
+            self.0.display(),
+        ))
+    }
+}
+
+impl std::error::Error for SourceWouldBeOverwritten {}
+
+/// Refuses a patched batch that would write one of its copies over a demo it
+/// reads: a kept `dodstudio_chain_01.dem` that was scanned and queued has the
+/// name the batch gives its first copy, and would be emptied before it was
+/// read. Every job is checked against every copy, as they are written side by
+/// side. Only for a batch that patches: one the hook runs writes no copies.
+pub fn check_sources_not_overwritten(
+    jobs: &[crate::patch::types::PatchJob],
+) -> Result<(), SourceWouldBeOverwritten> {
+    use crate::shared::paths::same_file_key;
+    let copies: std::collections::HashSet<std::path::PathBuf> = jobs
+        .iter()
+        .map(|job| same_file_key(&job.output_demo))
+        .collect();
+    let overwritten = jobs
+        .iter()
+        .map(|job| std::path::Path::new(&job.source_demo))
+        .find(|source| copies.contains(&same_file_key(source)));
+    match overwritten {
+        Some(source) => Err(SourceWouldBeOverwritten(source.to_path_buf())),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod overwrite_check_tests {
+    use super::*;
+    use crate::patch::types::PatchJob;
+    use crate::test_support::Scratch;
+
+    fn job(source: &std::path::Path, copy: std::path::PathBuf) -> PatchJob {
+        PatchJob {
+            source_demo: source.to_string_lossy().into_owned(),
+            output_demo: copy,
+            streaks: Vec::new(),
+            target_player: None,
+            init_commands: Vec::new(),
+            scheduled_commands: Vec::new(),
+            director_events: Vec::new(),
+            block_routes: Vec::new(),
+            blocks: Vec::new(),
+        }
+    }
+
+    /// The second job's copy is the first job's demo, named another way.
+    #[test]
+    fn a_demo_that_one_of_the_batchs_copies_would_replace_is_refused_by_its_path() {
+        let dir = Scratch::new("overwritten_source");
+        let kept = dir.join("dodstudio_chain_02.dem");
+        std::fs::write(&kept, b"HLDEMO").unwrap();
+        std::fs::write(dir.join("match.dem"), b"HLDEMO").unwrap();
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        let named = dir.join("sub").join("..").join("dodstudio_chain_02.dem");
+        let jobs = [
+            job(&named, dir.join("dodstudio_chain_01.dem")),
+            job(&dir.join("match.dem"), kept.clone()),
+        ];
+        let refused = check_sources_not_overwritten(&jobs).unwrap_err();
+        assert_eq!(refused, SourceWouldBeOverwritten(named));
+        assert_eq!(std::fs::read(&kept).unwrap(), b"HLDEMO");
+    }
+
+    /// An earlier batch's kept copies are written over, as ever, and a kept
+    /// one whose name this batch doesn't reach can be captured from.
+    #[test]
+    fn a_batch_that_reads_none_of_the_files_it_writes_goes_ahead() {
+        let dir = Scratch::new("sources_kept");
+        for name in [
+            "dodstudio_chain_01.dem",
+            "dodstudio_chain_07.dem",
+            "match.dem",
+        ] {
+            std::fs::write(dir.join(name), b"HLDEMO").unwrap();
+        }
+        let jobs = [
+            job(&dir.join("match.dem"), dir.join("dodstudio_chain_01.dem")),
+            job(
+                &dir.join("dodstudio_chain_07.dem"),
+                dir.join("dodstudio_chain_02.dem"),
+            ),
+        ];
+        assert_eq!(check_sources_not_overwritten(&jobs), Ok(()));
+    }
+}
+
 #[cfg(test)]
 mod source_check_tests {
     use super::*;
