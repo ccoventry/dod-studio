@@ -16,7 +16,7 @@ export const RENDER_STRINGS = {
     CODEC_PRORES_422: 'ProRes 422 (2/3 the size of HQ)',
     CODEC_PRORES_LT: 'ProRes 422 LT (about 2/5 the size of HQ)',
     CODEC_PRORES_4444: 'ProRes 4444 (about 1.3x the size of HQ)',
-    // The line under the Codec picker for each ProRes choice (codec_hint.js).
+    // The line under the Codec picker for each choice that has one (codec_hint.js).
     CODEC_HINT_PRORES: 'Looks the same as the capture; the largest of the three 422 choices, for when file size is no concern.',
     CODEC_HINT_PRORES_422: 'Recommended for most videos: looks the same as HQ in our tests, about 2/3 the size. Short of disk space? ProRes LT is about 3/5 the size of 422 and fine for game footage.',
     CODEC_HINT_PRORES_LT: 'About 2/5 the size of HQ. Fine for game footage; a little more detail is lost in fast motion and fine textures.',
@@ -25,6 +25,8 @@ export const RENDER_STRINGS = {
     CODEC_HINT_PRORES_4444: 'Full colour detail, about 1.3x the size of HQ. Only worth it for heavy colour grading or small coloured text drawn into the picture. No transparency: the separate HUD stream always has its own.',
     CODEC_HINT_H264_NVENC: 'Needs an NVIDIA graphics card. Faster to render than ProRes and a fraction of the size, at a quality close to the capture. Busy clips make bigger files.',
     CODEC_HINT_HEVC_NVENC: 'Needs an NVIDIA graphics card. The same quality as H.264 (NVENC) in files about 15% smaller, a little slower to render. VEGAS 21 opens it.',
+    CODEC_HINT_DNXHR: "About the quality and size of ProRes 422. VEGAS 21 can't open it: pick ProRes 422 to edit there.",
+    CODEC_HINT_HUFFYUV: "No loss but half the colour detail, like ProRes 422, in files about twice the size. VEGAS 21 can't open it: pick ProRes 422 to edit there.",
     CODEC_DNXHR: 'DNxHR HQ',
     // #438: each take's render history.
     TABLE_HEADER_HISTORY: 'History',
@@ -177,8 +179,8 @@ export const RENDER_STRINGS = {
     COLOURS_HINT: 'BT.709 shows the game\'s own colours in VEGAS. The older versions\' colours show reds and greens a little off there, but match clips you already have. A change counts from the next render, so render a project\'s earlier clips again if they should match new ones. Uncompressed RGB and Custom don\'t use this.',
     RESUMABLE_LABEL: 'Resumable renders (split long renders into pieces)',
     RESUMABLE_HINT: 'A stopped render picks up where it left off. While rendering it needs up to about twice the clip\'s size free, and the pieces are joined at the end. With "Only when space is needed" on, finished takes may be deleted to make that room. When off, renders run in one piece, and a stopped render\'s saved pieces are deleted the next time that take renders.',
-    EXPORT_DIR_PLACEHOLDER: 'Add export drive/folder...',
-    EXPORT_DIR_ROW_PLACEHOLDER: 'Export drive/folder path...',
+    EXPORT_DIR_PLACEHOLDER: 'Add export folder...',
+    EXPORT_DIR_ROW_PLACEHOLDER: 'Export folder path...',
     ADD_FOLDER_BUTTON: 'Add Folder',
     BROWSE_BUTTON: 'Browse',
     TOTAL_EXPORT_POOL_FREE_LABEL: 'Total Export Pool Free:',
@@ -345,7 +347,7 @@ export const RENDER_STRINGS = {
     TAKE_CHECK_CAUSE_CAPTURE: 'Capturing again helps',
     TAKE_CHECK_CAUSE_DEMO: 'The demo itself, capturing again won\'t help',
     takeCheckBlack: (secs, at) => `Black picture for ${secs} s from ${at} s.`,
-    takeCheckFrozen: (secs, at) => `The picture doesn't move for ${secs} s from ${at} s: the demo may have no camera data there.`,
+    takeCheckFrozen: (secs, at, { gameFroze = false } = {}) => `The picture doesn't move for ${secs} s from ${at} s: ${gameFroze ? 'the game froze while it was being captured' : 'the demo may have no camera data there'}.`,
     takeCheckHolds: (count, secs, at) => `The picture holds still briefly ${count} ${count === 1 ? 'time' : 'times'} (longest ${secs} s at ${at} s): the demo itself lags there, or nothing moved.`,
     TAKE_CHECK_NO_SOUND: 'No sound was recorded.',
     TAKE_CHECK_SILENT: 'The sound is silent all the way through.',

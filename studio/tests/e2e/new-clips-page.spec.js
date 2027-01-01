@@ -590,7 +590,9 @@ test('an open clip changes what Highlight Details does, and shows every take', a
   await expect(named.locator('.clip-kills')).toContainText('Kills 2–5 of 5');
   // Tab goes on from there, though the change draws the details again.
   await expect(named.locator('.kr-end-input')).toBeFocused();
-  await named.locator('.kr-end-input').fill('4');
+  // The number is selected, as a Tab leaves it: what is typed takes its place.
+  await page.keyboard.type('4');
+  await expect(named.locator('.kr-end-input')).toHaveValue('4');
   await named.locator('.kr-end-input').press('Shift+Tab');
   await expect(named.locator('.clip-kills')).toContainText('Kills 2–4 of 5');
   await expect(named.locator('.kr-start-input')).toBeFocused();

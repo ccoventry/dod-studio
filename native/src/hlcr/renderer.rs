@@ -423,6 +423,16 @@ pub async fn run_render_job(
     let mut job = RenderJob::new(job_id, clip, config, tx, cancel_rx);
     let fps_used = job.fps_used;
 
+    match ffmpeg_run::ffmpeg_is_there(&job, Path::is_file).await {
+        Ok(true) => {}
+        Ok(false) => {
+            job.refuse(crate::messages::render::ffmpeg_not_found_at(
+                &job.config.ffmpeg_path,
+            ));
+            return;
+        }
+        Err(given_up) => return job.give_up(given_up),
+    }
     if let Err(reason) = check_inputs(&job) {
         job.refuse(reason);
         return;
@@ -440,12 +450,7 @@ pub async fn run_render_job(
     }
     job.picture_filter = match picture_filter::for_job(&job).await {
         Ok(filter) => filter,
-        Err(chroma_siting::GivenUp) => {
-            if !is_exiting() {
-                job.finish_cancelled();
-            }
-            return;
-        }
+        Err(given_up) => return job.give_up(given_up),
     };
     // A deleted take's segments go whatever this render is (#1451), the
     // setting off included: turning it off to save space gets the space back.
@@ -692,6 +697,14 @@ impl RenderJob {
         ));
     }
 
+    /// Ends a job that stopped waiting for FFmpeg: cancelled, or without a
+    /// word when Studio is closing.
+    fn give_up(&self, _: ffmpeg_run::GivenUp) {
+        if !is_exiting() {
+            self.finish_cancelled();
+        }
+    }
+
     fn finish_cancelled(&self) {
         self.send(RenderUpdate::Status(
             self.job_id.clone(),
@@ -730,24 +743,16 @@ impl RenderJob {
 }
 
 /// Why the job can't start, checked in this order before anything is
-/// reserved or written: FFmpeg, the take folder, its wav, a HUD take's wav,
-/// any audio at all, and whether Skip is allowed for the take.
+/// reserved or written: the take folder, its wav, a HUD take's wav, any audio
+/// at all, and whether Skip is allowed for the take. The FFmpeg is looked for
+/// before this ([`ffmpeg_run::ffmpeg_is_there`]).
 fn check_inputs(job: &RenderJob) -> Result<(), String> {
     let clip = &job.clip;
-    let ffmpeg_path = PathBuf::from(&job.config.ffmpeg_path);
-    let is_global = job.config.ffmpeg_path == "ffmpeg";
     // `None` is an OBS take: its audio is already muxed into `video_file`,
     // so there is nothing to join against a wav; or a take with no sound,
     // which renders with a silent track (#2300).
     let wav_file: Option<PathBuf> = clip.wav_file.as_ref().map(|w| job.take_folder.join(w));
 
-    // Skip mode never spawns FFmpeg, so a misconfigured FFmpeg path must not
-    // block a plain file copy.
-    if !job.is_source_copy && !is_global && (!ffmpeg_path.exists() || !ffmpeg_path.is_file()) {
-        return Err(crate::messages::render::ffmpeg_not_found_at(
-            ffmpeg_path.display(),
-        ));
-    }
     if !job.take_folder.exists() || !job.take_folder.is_dir() {
         return Err(crate::messages::render::take_folder_not_found(
             job.take_folder.display(),
@@ -1061,7 +1066,7 @@ async fn copy_source_video(job: &RenderJob, output_folder: &Path, naming: &Outpu
 /// Opaque wake-lock guard for a render batch's duration. Wrapped so
 /// `studio/src-tauri` never needs `keepawake` as a direct
 /// dependency — `native` already depends on it (see
-/// `capture_engine.rs::CaptureCleanupGuard`'s own wake lock, the
+/// `capture_engine`'s `CaptureCleanupGuard`'s own wake lock, the
 /// capture-side equivalent of this).
 pub struct RenderWakeLock(#[expect(dead_code, reason = "held, never read")] keepawake::KeepAwake);
 

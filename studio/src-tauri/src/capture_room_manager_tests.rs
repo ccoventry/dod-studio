@@ -206,6 +206,7 @@ fn a_rendered_take_cleanup_keeps_stops_counting() {
         status: "Finished".into(),
         output_path: String::new(),
         output_size_bytes: Some(1),
+        video_stops_short: false,
     }];
     let facts = |since_finished| TakeFacts {
         raw_bytes: 10,
@@ -219,6 +220,33 @@ fn a_rendered_take_cleanup_keeps_stops_counting() {
     };
     assert!(pending_take(&facts(Some(Duration::from_secs(1)))).render_coming);
     assert!(!pending_take(&facts(Some(native::hlcr::capture_room::FINISHED_GRACE))).render_coming);
+}
+
+/// A video cut off by an unreadable frame says nothing of what a whole take
+/// renders to (#2273), nor does its HUD pair's beside it.
+#[test]
+fn a_take_whose_video_stops_short_teaches_no_clip_size() {
+    let render = |status: &str, bytes: u64, video_stops_short: bool| TakeRender {
+        status: status.into(),
+        output_path: String::new(),
+        output_size_bytes: Some(bytes),
+        video_stops_short,
+    };
+    let whole = render("Finished", 5, false);
+    assert_eq!(whole_video_bytes(std::slice::from_ref(&whole)), Some(5));
+    assert_eq!(
+        whole_video_bytes(&[whole.clone(), render("Finished", 2, false)]),
+        Some(7)
+    );
+    assert_eq!(
+        whole_video_bytes(&[whole.clone(), render("Finished", 2, true)]),
+        None
+    );
+    assert_eq!(
+        whole_video_bytes(&[whole, render("Rendering", 2, false)]),
+        None
+    );
+    assert_eq!(whole_video_bytes(&[]), None);
 }
 
 /// #1497: each block is checked against the bytes the planner routed it by,

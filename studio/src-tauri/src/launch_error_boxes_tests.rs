@@ -500,6 +500,7 @@ fn dialog(window: isize, pid: u32, line: &str) -> ErrorDialog {
     ErrorDialog {
         window,
         pid,
+        from_launcher: pid == LAUNCHER,
         title: "Error".to_string(),
         lines: vec![line.to_string()],
     }

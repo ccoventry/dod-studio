@@ -1,7 +1,7 @@
 //! What DoD Studio changes in the user's own OBS, and putting it back.
 //!
-//! Recording needs OBS on DoD Studio's profile and scene, with the desktop
-//! sound and the microphones muted (`provision`, `own_sound`). All three are the user's
+//! Recording needs OBS on DoD Studio's profile and scene, with every sound but
+//! the game's muted (`provision`, `own_sound`). All three are the user's
 //! live setup: left that way, their next stream has no sound and the wrong
 //! picture. So whoever sets OBS up holds a [`Loan`] while OBS is in use, Test
 //! Connection for a moment and a batch until it ends. What is changed is
@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use super::client::{ObsClient, ObsError};
+use super::own_sound;
 use super::provision::{PROFILE_NAME, SCENE_NAME, share_sound_settings};
 use crate::log_markdown;
 use crate::messages::obs_setup;
@@ -70,6 +71,9 @@ pub struct Loan {
     password: String,
     /// What OBS gets back. The file holds it too, for the next loan.
     owed: Owed,
+    /// What an earlier loan left owed has been looked at
+    /// ([`Self::check_leftovers`]): the rest is this loan's own doing.
+    checked: bool,
     /// The lock that keeps OBS to this loan. `None` when the file can't be
     /// made, which only costs that.
     lock: Option<File>,
@@ -90,6 +94,7 @@ impl Loan {
             address: address.to_string(),
             password: password.to_string(),
             owed: read_owed(address),
+            checked: false,
             lock,
         })
     }
@@ -137,13 +142,19 @@ impl Loan {
     /// To be asked before OBS is set up or given a leftover back: the scene
     /// collection it is on, with the mutes the user has taken back dropped.
     /// On an error it isn't known whose the mutes are now, so what an earlier
-    /// loan left owed all waits, in the file.
+    /// loan left owed all waits, in the file. A loan that sets OBS up again
+    /// has no leftovers any more, only its own changes: an OBS that came back
+    /// on the user's scene may still have the mutes.
     pub(super) fn check_leftovers(&mut self, client: &mut ObsClient) -> Result<String, ObsError> {
+        if self.checked {
+            return Ok(client.scene_collections()?.1);
+        }
         let checked = client.scene_collections().and_then(|(_, collection)| {
             self.drop_mutes_taken_back(client, &collection)?;
             Ok(collection)
         });
-        if checked.is_err() {
+        self.checked = checked.is_ok();
+        if !self.checked {
             self.owed = Owed::default();
         }
         checked
@@ -285,10 +296,11 @@ fn give_back_parts(
             here.scene = None;
         }
         while let Some(input) = here.muted.first().cloned() {
-            if client.input_muted(&input).or_else(refused_as(false))?
-                && settled(client.set_input_mute(&input, false))?
-            {
-                given.push(obs_setup::given_sound(&input));
+            match own_sound::unmute(client, &input) {
+                Ok(true) => given.push(obs_setup::given_sound(&input)),
+                Ok(false) => {}
+                Err(e) if e.is_transport() || e.is_not_ready() => return Err(e),
+                Err(e) => log_markdown(&obs_setup::sound_not_given_back(&input, e)),
             }
             here.muted.remove(&input);
         }
@@ -313,17 +325,13 @@ fn give_back_parts(
 /// Whether OBS did it. A refusal is an answer, logged; only a lost
 /// connection, or an OBS that isn't ready (it is closing), is an error.
 fn settled(done: Result<(), ObsError>) -> Result<bool, ObsError> {
-    done.map(|()| true).or_else(refused_as(false))
-}
-
-/// `answer` in place of a request OBS refused, which is logged.
-fn refused_as<T>(answer: T) -> impl FnOnce(ObsError) -> Result<T, ObsError> {
-    move |e| {
-        if e.is_transport() || e.is_not_ready() {
-            return Err(e);
+    match done {
+        Err(e) if e.is_transport() || e.is_not_ready() => Err(e),
+        Err(e) => {
+            log_markdown(&obs_setup::part_refused(e));
+            Ok(false)
         }
-        log_markdown(&obs_setup::part_refused(e));
-        Ok(answer)
+        Ok(()) => Ok(true),
     }
 }
 

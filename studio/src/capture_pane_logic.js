@@ -1,3 +1,4 @@
+import { killRangeOf } from './captured_range.js';
 import { allHighlights } from './set_aside.js';
 import { STRINGS } from './strings.js';
 import { streakUid } from './take_index.js';
@@ -24,6 +25,13 @@ export function createDispatches() {
     add(dispatch) {
       noteSent(dispatch.streaks || []);
       sent = [dispatch, ...sent].slice(0, DISPATCHES_KEPT);
+    },
+    /** `payload` as it leaves for the backend, its batch keeping the Kill Range each
+     *  highlight has now: its `streaks` are the rows' own, which can change from here on. */
+    sent(payload) {
+      const dispatch = this.of(payload.session_id);
+      if (dispatch) dispatch.killRanges = dispatch.streaks.map(killRangeOf);
+      return payload;
     },
     /** The batch `sessionId`, or null when this window didn't send it. Its highlights are
      *  the ones in the queue now: a split or a repair can end while it runs (#1735). */
@@ -57,7 +65,7 @@ export function pointAtQueue(dispatch, demos) {
     // An id is the first and last kill, so a newer scan can have more in between
     // (rescan_carry.js's findIn): a Kill Range then says nothing of the same kills.
     const same = (to.kills || []).length === (from.kills || []).length;
-    takesPlace({ from, to, piece: { path: pathOf.get(to) }, ...rangeOf(same ? from : to) });
+    takesPlace({ from, to, piece: { path: pathOf.get(to) }, ...rangeOf(same ? from : to), narrowed: !same });
   });
   followSwaps(dispatch);
   dispatch.demoPaths = dispatch.demoPaths.map((path, i) => pathOf.get(dispatch.streaks[i]) ?? path);

@@ -11,13 +11,13 @@
 use super::autosave::{write_autosave_to, write_running_autosave_to};
 use super::{
     HistoryEntry, RenderJobRuntime, RenderManager, attempt_stream, history_for,
-    last_finished_output, newest_video, requeue,
+    last_finished_output, newest_video, requeue, unix_now_ms,
 };
 use crate::take_leaving::ScanWindow;
 use lock_recover::lock_or_recover;
 use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::scanner::ClipData;
-use native::hlcr::take_meta::RenderOutcome;
+use native::hlcr::take_meta::{RenderAttempt, RenderOutcome};
 use native::hlcr::take_recorded::{may_be_its_render, recorded_unix_ms};
 use native::log_markdown;
 use native::shared::paths::take_key;
@@ -43,6 +43,9 @@ pub(super) struct ScannedTake {
     /// (`take_recorded::recorded_unix_ms`). Read only for a take whose folder
     /// is listed already, to tell whether its row's render is its own.
     pub recorded_unix_ms: Option<u64>,
+    /// When the scan read `history`, ms since 1970: a render started since is
+    /// not in it, nor may one started just before be.
+    pub history_read_unix_ms: u64,
 }
 
 /// The rate a take was captured at: its own file's, else the batch's when the
@@ -79,6 +82,7 @@ pub(super) fn read_scanned(
         .map(|mut clip| {
             clip.clip_name = take_key(Path::new(&clip.take_folder))
                 .and_then(|key| clip_names.get(&key).cloned());
+            let history_read_unix_ms = unix_now_ms();
             let history = history_for(&clip.take_folder, &mut cloud);
             // A stream rendered before, with the file still there, comes in
             // as Finished (#70): Start renders what has no render yet, and
@@ -98,6 +102,7 @@ pub(super) fn read_scanned(
                 finished_output,
                 take_fps,
                 recorded_unix_ms,
+                history_read_unix_ms,
             }
         })
         .collect();
@@ -275,15 +280,26 @@ fn finished_another_take(job: &RenderJobRuntime, take: &ScannedTake) -> bool {
     )
 }
 
+/// How long after a render starts its start can still be missing from the
+/// take's history file: the take is read first, seconds on a slow drive.
+const START_WRITTEN_WITHIN_MS: u64 = 60_000;
+
 /// The scan's reading of a take's history, `scanned`, with the renders that
 /// ended after it was read as the row's own history, `own`, tells them: the
 /// scan reads each take's file before the merge, and would show such a render
 /// as interrupted, without how it ended or where its video stops (#2273). Only
 /// the end is taken over; whether it is this take's render stays as the files
-/// told the scan. A render that also started after the read is not in
-/// `scanned` and is not added: that looks the same as a history that went with
-/// a replaced take (#2365), and the next scan reads it.
-fn with_ends_known(mut scanned: Vec<HistoryEntry>, own: &[HistoryEntry]) -> Vec<HistoryEntry> {
+/// told the scan. A render newer than any the scan read of its stream is added
+/// as the row has it when it started since the read, at `read_unix_ms`, or a
+/// moment before it ([`START_WRITTEN_WITHIN_MS`]) and can be of the take there
+/// now, recorded at `recorded_unix_ms`. Any other one went with the history of
+/// a take that was replaced (#2365).
+fn with_ends_known(
+    mut scanned: Vec<HistoryEntry>,
+    read_unix_ms: u64,
+    recorded_unix_ms: Option<u64>,
+    own: &[HistoryEntry],
+) -> Vec<HistoryEntry> {
     for read in &mut scanned {
         if read.attempt.outcome != RenderOutcome::Started {
             continue;
@@ -303,6 +319,24 @@ fn with_ends_known(mut scanned: Vec<HistoryEntry>, own: &[HistoryEntry]) -> Vec<
             read.output_exists = ended.output_exists;
         }
     }
+    let is_of_the_take = |attempt: &RenderAttempt| {
+        read_unix_ms.saturating_sub(attempt.started_unix_ms) <= START_WRITTEN_WITHIN_MS
+            && recorded_unix_ms.is_some()
+            && may_be_its_render(attempt, recorded_unix_ms)
+    };
+    let not_read: Vec<HistoryEntry> = own
+        .iter()
+        .filter(|o| {
+            o.attempt.outcome != RenderOutcome::Started
+                && (o.attempt.started_unix_ms >= read_unix_ms || is_of_the_take(&o.attempt))
+                && scanned.iter().all(|read| {
+                    read.attempt.stream != o.attempt.stream
+                        || read.attempt.started_unix_ms < o.attempt.started_unix_ms
+                })
+        })
+        .cloned()
+        .collect();
+    scanned.extend(not_read);
     scanned
 }
 
@@ -425,7 +459,12 @@ pub(super) fn merge_scan(
             if let Some(take) = found {
                 // Of the take as it is now, like the clip below (#2365): a row
                 // queued again may stand for one that was replaced since.
-                job.history = with_ends_known(take.history, &job.history);
+                job.history = with_ends_known(
+                    take.history,
+                    take.history_read_unix_ms,
+                    take.recorded_unix_ms,
+                    &job.history,
+                );
                 let clip_name = job.clip.clip_name.take().or(take.clip.clip_name.clone());
                 job.clip = ClipData {
                     clip_name,
@@ -441,7 +480,12 @@ pub(super) fn merge_scan(
             merged.push(job);
         } else if let Some(take) = found {
             let replaced = job.status == "Finished" && finished_another_take(&job, &take);
-            job.history = with_ends_known(take.history, &job.history);
+            job.history = with_ends_known(
+                take.history,
+                take.history_read_unix_ms,
+                take.recorded_unix_ms,
+                &job.history,
+            );
             if replaced {
                 requeue(&mut job);
                 job.output_path = String::new();
@@ -661,6 +705,7 @@ mod tests {
             finished_output: None,
             take_fps: None,
             recorded_unix_ms: None,
+            history_read_unix_ms: u64::MAX,
         }
     }
 
@@ -889,6 +934,47 @@ mod tests {
         // Queued again meanwhile: how the last render ended is still told.
         let queued = scan_of("Queued", read());
         assert_eq!(queued.history[1].attempt.outcome, RenderOutcome::Finished);
+    }
+
+    /// A render that also started after the scan read the take's file isn't in
+    /// what it read at all: the row keeps its video and lists it (#2273), and so
+    /// for one started just before, not in the file yet when it was read. One
+    /// that can't be of the take there now isn't added (#2365).
+    #[test]
+    fn a_render_within_the_scan_keeps_its_video_and_its_place_in_the_history() {
+        let scan_read_at = |history_read_unix_ms: u64, recorded_unix_ms: Option<u64>| {
+            let mut ended = row("3", "T:/a", "Finished");
+            ended.output_path = "V:/a_2.mov".to_string();
+            ended.output_size_bytes = Some(7);
+            ended.history = vec![
+                finished_render(1_000, "V:/a.mov", true),
+                finished_render(5_000, "V:/a_2.mov", true),
+            ];
+            let mut take = scanned("T:/a", 300);
+            take.history = vec![finished_render(1_000, "V:/a.mov", true)];
+            take.finished_output = Some(("V:/a.mov".to_string(), Some(4)));
+            take.history_read_unix_ms = history_read_unix_ms;
+            take.recorded_unix_ms = recorded_unix_ms;
+            let (rows, _) = merge(vec![ended], vec![take], &[]);
+            let started: Vec<u64> = rows[0]
+                .history
+                .iter()
+                .map(|h| h.attempt.started_unix_ms)
+                .collect();
+            (rows[0].output_path.clone(), started)
+        };
+        let kept = ("V:/a_2.mov".to_string(), vec![1_000, 5_000]);
+        let left_out = ("V:/a.mov".to_string(), vec![1_000]);
+        assert_eq!(scan_read_at(4_000, None), kept);
+        assert_eq!(scan_read_at(5_010, Some(500)), kept);
+        assert_eq!(scan_read_at(6_000, Some(5_500)), left_out);
+        assert_eq!(scan_read_at(6_000, None), left_out, "nothing tells");
+        // Its start was long written by then: the take that had it is gone,
+        // replaced by one recorded before it.
+        let much_later = 5_000 + START_WRITTEN_WITHIN_MS + 1;
+        assert_eq!(scan_read_at(much_later, Some(500)), left_out);
+        // Read before either: the one it did read is not listed twice.
+        assert_eq!(scan_read_at(500, Some(500)), kept);
     }
 
     /// #2365: a take rendered in this session, deleted outside Studio and

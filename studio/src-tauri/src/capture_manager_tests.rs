@@ -737,6 +737,7 @@ fn on_disk(manifest: &CaptureManifest) -> Vec<VerifiedBlock> {
             wrong_size: None,
             obs_salvaged: false,
             obs_not_recorded: false,
+            obs_state_unreadable: false,
             freeze_secs: Vec::new(),
         })
         .collect()

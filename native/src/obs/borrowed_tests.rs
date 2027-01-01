@@ -3,17 +3,30 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 
+use super::super::ObsSession;
 use super::super::client::ObsPreflight;
 use super::super::fake_obs::{FakeObs, Reply, serve_all};
+use super::super::provision::{self, GAME_AUDIO_SOURCE, GAME_CAPTURE_SOURCE};
 use super::super::take_folders::TakeFolders;
-use super::super::{ObsSession, provision};
 use super::*;
 use crate::patch::ObsConfig;
+use crate::test_support::Scratch;
 
 const MINE: &str = "Mine";
 const LIVE: &str = "Live";
 const DESKTOP: &str = "Desktop Audio";
 const MIC: &str = "Mic/Aux";
+const PICTURE: &str = "Logo";
+
+/// An input as OBS lists it among a scene's items.
+fn source(name: &str) -> serde_json::Value {
+    json!({ "sourceName": name, "sourceType": "OBS_SOURCE_TYPE_INPUT", "isGroup": null })
+}
+
+/// A scene or a group in another scene.
+fn scene_in_scene(name: &str, is_group: bool) -> serde_json::Value {
+    json!({ "sourceName": name, "sourceType": "OBS_SOURCE_TYPE_SCENE", "isGroup": is_group })
+}
 
 /// The user's OBS as a fake keeps it between requests.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,12 +39,18 @@ struct State {
     scene: String,
     /// OBS's own sound inputs, by their place in Settings > Audio.
     own_sound: BTreeMap<&'static str, &'static str>,
+    /// What is in each scene or group, as OBS lists it.
+    items: BTreeMap<&'static str, Vec<serde_json::Value>>,
     muted: BTreeSet<String>,
     /// The inputs OBS won't mute, with its status code.
     stays_heard: BTreeMap<&'static str, u16>,
     /// OBS is gone right after it mutes an input, before it answers.
     gone_after_mute: bool,
     recording: bool,
+    /// The user is streaming.
+    streaming: bool,
+    /// The connection drops, once, as this request comes.
+    drops_at: Option<&'static str>,
     /// The user closes OBS as this request comes: it and every later one get
     /// "not ready" while `closing`, until OBS is gone.
     closes_at: Option<&'static str>,
@@ -70,10 +89,16 @@ impl UsersObs {
             scenes: vec![LIVE.into(), "Break".into()],
             scene: LIVE.into(),
             own_sound: BTreeMap::from([("desktop1", DESKTOP), ("mic1", MIC)]),
+            items: BTreeMap::from([(
+                SCENE_NAME,
+                vec![source(GAME_CAPTURE_SOURCE), source(GAME_AUDIO_SOURCE)],
+            )]),
             muted: BTreeSet::new(),
             stays_heard: BTreeMap::new(),
             gone_after_mute: false,
             recording: false,
+            streaming: false,
+            drops_at: None,
             closes_at: None,
             closing: false,
             refuses: Vec::new(),
@@ -122,11 +147,19 @@ impl UsersObs {
     }
 
     fn start_batch(&self) -> Result<ObsSession, ObsError> {
-        self.start_batch_and_check().map(|(session, _)| session)
+        self.start_batch_into(vec![PathBuf::from("unused")])
     }
 
-    fn start_batch_and_check(&self) -> Result<(ObsSession, ObsPreflight), ObsError> {
-        let folders = TakeFolders::by_demo(vec![vec![PathBuf::from("unused")]]);
+    fn start_batch_into(&self, clips: Vec<PathBuf>) -> Result<ObsSession, ObsError> {
+        self.start_batch_and_check(clips)
+            .map(|(session, _)| session)
+    }
+
+    fn start_batch_and_check(
+        &self,
+        clips: Vec<PathBuf>,
+    ) -> Result<(ObsSession, ObsPreflight), ObsError> {
+        let folders = TakeFolders::by_demo(vec![clips]);
         let cancel = Arc::new(AtomicBool::new(false));
         ObsSession::start(&self.config(), folders, 1280, 720, 120, cancel)
     }
@@ -134,17 +167,32 @@ impl UsersObs {
     /// A batch's session, OBS set up for it.
     fn batch(&self) -> ObsSession {
         let session = self.start_batch().expect("the batch starts");
-        let now = self.now();
-        assert_eq!((&*now.profile, &*now.scene), (PROFILE_NAME, SCENE_NAME));
-        for own in now.own_sound.values() {
-            assert!(now.muted.contains(*own), "{own} is muted");
-        }
+        self.assert_set_up();
         session
     }
 
     /// OBS that closed is opened again.
     fn reopen(&self) {
         self.change(|o| (o.closes_at, o.closing) = (None, false));
+    }
+
+    /// OBS closed and came back on the user's own setup, `muted` as it was
+    /// last saved, with Studio's connection dropping at its next `request`.
+    fn restart_on_own_setup(&self, request: &'static str, muted: &[&str]) {
+        self.change(|o| {
+            (o.profile, o.scene) = (MINE.into(), LIVE.into());
+            o.muted = muted.iter().map(|input| input.to_string()).collect();
+            o.recording = false;
+            o.drops_at = Some(request);
+        });
+    }
+
+    fn assert_set_up(&self) {
+        let now = self.now();
+        assert_eq!((&*now.profile, &*now.scene), (PROFILE_NAME, SCENE_NAME));
+        for own in now.own_sound.values() {
+            assert!(now.muted.contains(*own), "{own} is muted");
+        }
     }
 
     fn assert_own_setup(&self) {
@@ -165,6 +213,9 @@ fn answer(obs: &mut State, kind: &str, data: &serde_json::Value) -> Option<Reply
     if !obs.open {
         return None;
     }
+    if obs.drops_at.take_if(|at| *at == kind).is_some() {
+        return None;
+    }
     obs.closing |= obs.closes_at == Some(kind);
     if obs.closing {
         return Some(Reply::not_ready());
@@ -174,7 +225,9 @@ fn answer(obs: &mut State, kind: &str, data: &serde_json::Value) -> Option<Reply
     }
     let text = |key: &str| data[key].as_str().unwrap_or_default().to_string();
     let input = text("inputName");
-    let is_users_input = obs.own_sound.values().any(|own| *own == input);
+    let mut in_scenes = obs.items.values().flatten();
+    let is_input = obs.own_sound.values().any(|own| *own == input)
+        || in_scenes.any(|item| item["sourceName"] == *input && item["isGroup"].is_null());
     Some(match kind {
         "GetVersion" => Reply::ok(json!({
             "obsVersion": "30.0.0",
@@ -238,13 +291,26 @@ fn answer(obs: &mut State, kind: &str, data: &serde_json::Value) -> Option<Reply
             let places = ["desktop1", "desktop2", "mic1", "mic2", "mic3", "mic4"];
             Reply::ok(places.map(name).into_iter().collect())
         }
-        "GetInputMute" if is_users_input => {
+        "GetSceneItemList" | "GetGroupSceneItemList" => {
+            let scene = text("sceneName");
+            let mut in_scenes = obs.items.values().flatten();
+            let is_group = in_scenes.any(|i| i["sourceName"] == *scene && i["isGroup"] == true);
+            if is_group == (kind == "GetGroupSceneItemList") {
+                Reply::ok(json!({ "sceneItems": obs.items.get(&*scene) }))
+            } else {
+                Reply::refused(602, "The specified source is of the other kind.")
+            }
+        }
+        "GetInputMute" | "SetInputMute" if input == PICTURE => {
+            Reply::refused(604, "The specified input does not support audio.")
+        }
+        "GetInputMute" if is_input => {
             Reply::ok(json!({ "inputMuted": obs.muted.contains(&input) }))
         }
         "SetInputMute" if obs.stays_heard.contains_key(&*input) => {
             Reply::refused(obs.stays_heard[&*input], "no")
         }
-        "SetInputMute" if is_users_input => {
+        "SetInputMute" if is_input => {
             if data["inputMuted"] == true {
                 obs.muted.insert(input);
                 if obs.gone_after_mute {
@@ -258,6 +324,16 @@ fn answer(obs: &mut State, kind: &str, data: &serde_json::Value) -> Option<Reply
         }
         "GetInputMute" | "SetInputMute" => Reply::err("no such input"),
         "GetRecordStatus" => Reply::ok(json!({ "outputActive": obs.recording })),
+        "GetStreamStatus" => Reply::ok(json!({ "outputActive": obs.streaming })),
+        "StartRecord" => {
+            obs.recording = true;
+            Reply::ok(json!({})).then_record_state("OBS_WEBSOCKET_OUTPUT_STARTED")
+        }
+        "StopRecord" => {
+            obs.recording = false;
+            Reply::ok(json!({ "outputPath": "no file" }))
+                .then_record_state("OBS_WEBSOCKET_OUTPUT_STOPPED")
+        }
         _ => Reply::ok(json!({})),
     })
 }
@@ -327,9 +403,55 @@ fn every_sound_input_of_obs_is_muted_whatever_its_name() {
     assert_eq!(read_owed(&obs.fake.url), Owed::default());
 }
 
+/// A source the user put into DoD Studio's scene is heard in the clips, in a
+/// group or another scene there too. It is muted like OBS's own sound, stays
+/// where it is, and is heard again afterwards.
+#[test]
+fn a_sound_put_into_dod_studios_scene_is_muted_for_the_batch() {
+    let obs = UsersObs::new();
+    obs.change(|o| {
+        let ours = o.items.get_mut(SCENE_NAME).unwrap();
+        ours.extend([source("Music"), source(PICTURE), source("Quiet")]);
+        ours.extend([scene_in_scene("Pack", true), scene_in_scene("Cam", false)]);
+        o.items.insert("Pack", vec![source("Browser")]);
+        // The same source again, and a scene that is looked into already.
+        let cam = vec![
+            source("Webcam"),
+            source("Music"),
+            scene_in_scene("Pack", true),
+        ];
+        o.items.insert("Cam", cam);
+        o.items.insert(LIVE, vec![source("Alerts")]);
+        o.muted = BTreeSet::from(["Quiet".into()]);
+    });
+    let before = obs.now();
+    let mut session = obs.batch();
+    let muted = [DESKTOP, MIC, "Music", "Quiet", "Browser", "Webcam"];
+    assert_eq!(obs.now().muted, muted.map(String::from).into());
+    assert_eq!(obs.now().items, before.items);
+    session.finish();
+    assert_eq!(obs.now().muted, before.muted);
+    assert_eq!(read_owed(&obs.fake.url), Owed::default());
+    assert_eq!(sound_warning(&obs), None, "the picture is no sound");
+}
+
+/// The game's sound is DoD Studio's own source: muted, every clip would be
+/// silent, so it is unmuted for good.
+#[test]
+fn a_muted_game_audio_is_unmuted_and_stays_so() {
+    let obs = UsersObs::new();
+    obs.change(|o| o.muted = BTreeSet::from([GAME_AUDIO_SOURCE.into()]));
+    let mut session = obs.batch();
+    assert!(!obs.now().muted.contains(GAME_AUDIO_SOURCE));
+    session.finish();
+    obs.assert_own_setup();
+}
+
 /// The user's warning at a batch's start and at Test Connection, or neither.
 fn sound_warning(obs: &UsersObs) -> Option<String> {
-    let (session, found) = obs.start_batch_and_check().expect("the batch starts");
+    let (session, found) = obs
+        .start_batch_and_check(vec![PathBuf::from("unused")])
+        .expect("the batch starts");
     drop(session);
     let mut client = ObsClient::connect(&obs.fake.url, "").unwrap();
     let address = (&*obs.fake.url, "");
@@ -397,6 +519,30 @@ fn an_obs_that_will_not_list_its_sound_is_warned_about() {
     obs.change(|o| o.refuses = vec!["GetSpecialInputs"]);
     let warning = sound_warning(&obs).expect("a warning");
     assert_eq!(warning, obs_setup::OWN_SOUND_UNKNOWN);
+
+    // What is in DoD Studio's scene is known all the same.
+    obs.change(|o| {
+        let ours = o.items.get_mut(SCENE_NAME).unwrap();
+        ours.extend([source("Music"), source("Radio")]);
+        o.stays_heard = BTreeMap::from([("Radio", 500)]);
+    });
+    let session = obs.start_batch().expect("the batch starts");
+    assert_eq!(obs.now().muted, BTreeSet::from(["Music".to_string()]));
+    drop(session);
+    let warning = sound_warning(&obs).expect("a warning");
+    assert!(warning.starts_with(obs_setup::OWN_SOUND_UNKNOWN));
+    assert!(warning.contains("couldn't mute \"Radio\""), "{warning}");
+}
+
+/// It costs the sounds in that scene, not the batch, and the user is told.
+#[test]
+fn an_obs_that_will_not_list_a_scene_still_mutes_its_own_sound() {
+    let obs = UsersObs::new();
+    obs.change(|o| o.refuses = vec!["GetSceneItemList"]);
+    let warning = sound_warning(&obs);
+    assert_eq!(warning, Some(obs_setup::scene_sound_unknown(SCENE_NAME)));
+    obs.batch().finish();
+    obs.assert_own_setup();
 }
 
 #[test]
@@ -413,7 +559,12 @@ fn no_sound_of_its_own_or_all_of_it_muted_is_no_warning() {
 /// owed what was changed, and no input more is asked.
 #[test]
 fn an_obs_that_closes_while_its_sound_is_muted_ends_the_start() {
-    for (closes_at, asked) in [("GetSpecialInputs", 0), ("GetInputMute", 1)] {
+    // The game's sound is asked about first.
+    for (closes_at, asked) in [
+        ("GetSpecialInputs", 1),
+        ("GetSceneItemList", 1),
+        ("SetInputMute", 2),
+    ] {
         let obs = UsersObs::new();
         obs.change(|o| o.closes_at = Some(closes_at));
         assert!(obs.start_batch().is_err());
@@ -456,6 +607,32 @@ fn what_the_user_changed_during_a_batch_stays() {
     assert_eq!(obs.fake.sent("SetCurrentProgramScene"), 0);
     assert_eq!(obs.fake.sent("SetInputMute"), 1, "only the desktop sound");
     assert_eq!(read_owed(&obs.fake.url), Owed::default());
+}
+
+/// OBS no longer knows it by the name it was muted under, so the log says
+/// which one to look for. The rest is put back.
+#[test]
+fn a_source_renamed_during_a_batch_is_named_in_the_log() {
+    let obs = UsersObs::new();
+    obs.change(|o| {
+        o.own_sound.insert("mic1", "Old Mic Name");
+    });
+    let mut session = obs.batch();
+    let log = || std::fs::read_to_string(crate::activity_log_path()).unwrap();
+    // An earlier run's log may have the same line.
+    let before = log().len();
+    obs.change(|o| {
+        o.own_sound.insert("mic1", "New Mic Name");
+        o.muted.remove("Old Mic Name");
+        o.muted.insert("New Mic Name".into());
+    });
+    session.finish();
+    assert_eq!(obs.now().muted, BTreeSet::from(["New Mic Name".into()]));
+    assert_eq!(read_owed(&obs.fake.url), Owed::default());
+    let log = log();
+    let mut added = log.get(before..).unwrap_or(&log).lines();
+    let line = added.find(|line| line.contains("`Old Mic Name` again"));
+    assert!(line.expect("a line for it").contains("If you renamed it"));
 }
 
 /// Between two batches the user moves to another profile and scene: the
@@ -563,6 +740,115 @@ fn a_lost_connection_does_not_stop_the_giving_back() {
     obs.change(|o| o.open = true);
     session.finish();
     obs.assert_own_setup();
+}
+
+fn mark(session: &mut ObsSession, line: &str) {
+    let line = format!("[dod-studio] {line}");
+    session.on_marker(&super::super::log_tail::parse_marker(&line).unwrap());
+}
+
+/// OBS crashed, or was closed and opened again, in the middle of a batch. It
+/// comes back on what it last saved: the next clip must not record that.
+#[test]
+fn an_obs_back_on_the_users_setup_is_set_up_again_before_it_records_on() {
+    let both = [DESKTOP, MIC];
+    // The connection is found dropped at a clip's start, or at its end. The
+    // mutes may be saved while the scene isn't.
+    for (request, muted) in [("GetRecordStatus", &[][..]), ("StopRecord", &both)] {
+        let root = Scratch::new(format_args!("obs_set_up_again_{request}"));
+        let obs = UsersObs::new();
+        let clips = ["b0", "b1"].map(|clip| root.join(clip)).to_vec();
+        let mut session = obs.start_batch_into(clips).expect("the batch starts");
+        if request == "StopRecord" {
+            mark(&mut session, "AUDIO_SYNC - Tick 900");
+            obs.restart_on_own_setup(request, muted);
+            mark(&mut session, "STOP_RECORD - Tick 1000");
+            assert_eq!(session.take_salvaged(), [root.join("b0")]);
+        } else {
+            obs.restart_on_own_setup(request, muted);
+        }
+        let started = obs.fake.sent("StartRecord");
+        mark(&mut session, "AUDIO_SYNC - Tick 1900");
+        assert!(!session.is_dead(), "{request}: {:?}", session.skipped);
+        assert_eq!(obs.fake.sent("StartRecord"), started + 1, "{request}");
+        obs.assert_set_up();
+        session.finish();
+        obs.assert_own_setup();
+    }
+}
+
+/// A sound that OBS won't mute costs no clip then either, and the log doesn't
+/// call it muted.
+#[test]
+fn a_sound_obs_will_not_mute_does_not_end_a_batch_that_reconnected() {
+    let root = Scratch::new("obs_set_up_again_heard");
+    let obs = UsersObs::new();
+    let mut session = obs.start_batch_into(vec![root.join("b0")]).expect("starts");
+    obs.restart_on_own_setup("GetRecordStatus", &[]);
+    obs.change(|o| o.stays_heard = BTreeMap::from([(MIC, 500)]));
+    mark(&mut session, "AUDIO_SYNC - Tick 900");
+    assert!(!session.is_dead(), "{:?}", session.skipped);
+    assert_eq!(obs.fake.sent("StartRecord"), 1);
+    assert_eq!(obs.now().muted, BTreeSet::from([DESKTOP.to_string()]));
+    session.finish();
+    obs.assert_own_setup();
+    let warning = obs_setup::own_sound_heard(&[MIC.to_string()]);
+    let line = obs_setup::set_up_again(Some(&warning));
+    assert!(
+        line.contains(MIC) && !line.contains("own sound muted"),
+        "{line}"
+    );
+}
+
+/// Once OBS is known to be set up, later clips don't ask again.
+#[test]
+fn obs_is_set_up_again_once_per_dropped_connection() {
+    let root = Scratch::new("obs_set_up_again_once");
+    let obs = UsersObs::new();
+    let clips = ["b0", "b1"].map(|clip| root.join(clip)).to_vec();
+    let mut session = obs.start_batch_into(clips).expect("the batch starts");
+    assert_eq!(
+        session.reconnect_within,
+        super::super::reconnect::RECONNECT_WITHIN
+    );
+    let set_up = || obs.fake.sent("SetVideoSettings");
+    assert_eq!(set_up(), 1);
+    obs.change(|o| o.drops_at = Some("GetRecordStatus"));
+    mark(&mut session, "AUDIO_SYNC - Tick 900");
+    assert_eq!(set_up(), 2);
+    mark(&mut session, "STOP_RECORD - Tick 1000");
+    mark(&mut session, "AUDIO_SYNC - Tick 1900");
+    assert_eq!(set_up(), 2);
+}
+
+/// Set up by nobody, OBS would record the wrong scene for the rest of the
+/// batch: it ends, and says why.
+#[test]
+fn an_obs_that_cant_be_set_up_again_ends_the_batch() {
+    let streams: fn(&mut State) = |o| o.streaming = true;
+    let refuses: fn(&mut State) = |o| o.refuses = vec!["SetCurrentProgramScene"];
+    let cases = [
+        (streams, "OBS is streaming"),
+        (refuses, "OBS refused SetCurrentProgramScene"),
+    ];
+    for (now, why) in cases {
+        let root = Scratch::new("obs_not_set_up_again");
+        let obs = UsersObs::new();
+        let clip = root.join("b0");
+        let mut session = obs.start_batch_into(vec![clip.clone()]).expect("starts");
+        obs.restart_on_own_setup("GetRecordStatus", &[]);
+        obs.change(now);
+        mark(&mut session, "AUDIO_SYNC - Tick 900");
+        assert!(session.is_dead());
+        let refused = session.refused().expect("a reason of its own");
+        assert!(refused.contains("dropped and came back"), "{refused}");
+        assert!(refused.contains(why), "{refused}");
+        assert_eq!(obs.fake.sent("StartRecord"), 0);
+        assert_eq!(session.take_unrecorded(), [clip]);
+        obs.change(|o| (o.streaming, o.refuses) = (false, Vec::new()));
+        session.finish();
+        obs.assert_own_setup();
+    }
 }
 
 /// A Test Connection pressed between two clips, or in a second Studio, must

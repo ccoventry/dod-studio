@@ -198,7 +198,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // `demo_seek_tests.rs`). Lowered to 1100 by #2113, which moved the calls
     // into DemoPlayer.dll's interface (the x86 `player` module) to
     // `demo_seek/player.rs`. Then to its size (1028) plus 3% by the room rule (#2172).
-    ("goldsrc-hooks/src/demo_seek.rs", 1059),
+    // Raised to 1065 by #2526: its module lines, the calls that start, stop and
+    // land the bodies' notes (the work is in demo_seek/bodies.rs), and the
+    // player's `time_scale`, which the kill feed's restamping shares.
+    ("goldsrc-hooks/src/demo_seek.rs", 1065),
     // The demo parsers (`dod`). Added by #2247 at its size (2001) plus 3%:
     // the user-message parsers, all after its `mod tests;` at the top, which
     // hid them from the count. One job, the demo's message formats.
@@ -227,7 +230,9 @@ const CEILINGS: &[(&str, usize)] = &[
     ("native/src/decals/decal_probe.rs", 1957),
     // Raised to 1318, its size (1280) plus 3%, for two more requests: the
     // scene collections and an input's mute, which `obs/borrowed.rs` puts back.
-    ("native/src/obs/client.rs", 1318),
+    // Raised to 1325 for one more `ObsError`: an OBS that came back after a
+    // dropped connection and couldn't be set up again (`provision.rs`).
+    ("native/src/obs/client.rs", 1325),
     // Raised to 1201 by #2300: a take with no sound passes the input checks
     // and gets its activity-log line (the silent track is in ffmpeg_args.rs).
     // Raised to 1212 by #2067: the job carries its take's kill times and logs

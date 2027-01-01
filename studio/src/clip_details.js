@@ -9,6 +9,7 @@ import { button, el } from './shell_nodes.js';
 import { fieldsHtml, reviewSelectHtml, stateHtml } from './highlight_card.js';
 import { fillKillRange, wireClipName, wireKillRange, wireNote, wireStatus } from './highlight_fields.js';
 import { afterMove } from './press_wait.js';
+import { isTypedOn, settleNumberCaret } from './redraw_focus.js';
 import { clipStatus } from './clips_page_logic.js';
 import { highlightTagsHtml } from './highlight_tags.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
@@ -25,7 +26,7 @@ const everyPlayer = () => true;
 /** What the details were drawn from. A note or a name being typed is not in it: its box
  *  shows it already, and a redraw would take the caret. */
 const drawnFrom = ({ streak, keys }, takeIndex) => JSON.stringify([
-  streak.status, streak.statusByHand, streak.curation, streak.start_index, streak.end_index, keys,
+  streak.status, streak.statusByHand, streak.curation, streak.start_index, streak.end_index, streak.capturedRange, keys,
   keys.map((key) => rendersOf(takeIndex, key).length),
 ]);
 
@@ -136,7 +137,7 @@ export function createClipDetails({ same, getTakeIndex, getProjectTeams, history
   /** Keeps the focus on the box it was in, and its caret, when the details are drawn again. */
   function redraw(clip, from) {
     const box = shown.node?.contains(document.activeElement) ? document.activeElement : null;
-    const refocus = box && { name: box.classList[0], value: box.value, caret: caretOf(box), typed: box.value !== box.defaultValue };
+    const refocus = box && { name: box.classList[0], value: box.value, caret: caretOf(box), typed: isTypedOn(box) };
     shown = { streak: clip.streak, from, ...build(clip), refocus };
   }
 
@@ -159,17 +160,7 @@ export function createClipDetails({ same, getTakeIndex, getProjectTeams, history
     const box = find(name) || find(NEXT_BOX[name]) || row;
     box.focus({ preventScroll: true });
     if (caret && box.value === value) box.setSelectionRange(...caret);
-    // As a Tab into a Kill Range box leaves it: what is typed next takes the number's place.
-    if (box.type !== 'number') return;
-    if (!typed) {
-      box.select();
-      return;
-    }
-    // After Enter or an arrow key, typing goes on behind the number: setting the value
-    // moves the caret to its end.
-    const number = box.value;
-    box.value = '';
-    box.value = number;
+    if (box.type === 'number') settleNumberCaret(box, typed);
   }
 
   return { of, settleFocus };

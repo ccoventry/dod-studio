@@ -49,6 +49,8 @@ export function runningGameDetails(check) {
  *
  * `request`: launch settings not saved yet (see checkRunningGame).
  * `button`: disabled while the game closes.
+ * It is what asked, so the question gives it the focus back, which it lost
+ * when the caller greyed it out for its checks.
  * `switching`: asked by Configuration's install list (#931), which closes
  * the game to switch installs rather than to start it again.
  */
@@ -61,6 +63,7 @@ export async function closeGameWithOtherSettings(request = null, { button = null
     confirmLabel: switching ? S.CLOSE_AND_SWITCH : S.CLOSE_AND_RESTART,
     cancelLabel: S.CANCEL,
     details: runningGameDetails(check),
+    returnTo: () => button,
   });
   if (!ok) return false;
 

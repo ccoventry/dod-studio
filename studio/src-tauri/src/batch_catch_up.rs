@@ -9,7 +9,8 @@
 // highlights. The manifest is then rewritten as "unwatched", so a batch is
 // caught up on once. So is each clip of one: with some on a drive that isn't
 // there (`catch_up_drives`), the manifest stays planned with those alone, and
-// the start that finds the drive checks them.
+// the start that finds the drive checks them, or the look for it when the user
+// asks to have them forgotten (`catch_up_forget`).
 //
 // A batch another Studio window is still running is planned too, and is left
 // to that window (`batch_owner`).
@@ -323,6 +324,21 @@ pub async fn catch_up_unwatched_batches(app: tauri::AppHandle) -> Result<CatchUp
     .await
 }
 
+/// Looks again for the clips of the batches `session_ids` that wait for a
+/// drive, which may be back since the start that said so: those are caught up
+/// on now. A batch settled since, or in another window's hands, is left out.
+#[tauri::command]
+pub async fn check_waiting_clips(
+    app: tauri::AppHandle,
+    session_ids: Vec<String>,
+) -> Result<Vec<CaughtUpBatch>, String> {
+    crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+        let dir = crate::manifest_file::manifests_dir();
+        Ok(catch_up_in(&dir, Some(&session_ids), &console_log_of(&app)))
+    }))
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,6 +520,36 @@ mod tests {
             assert_eq!(batch.unchecked, 1);
             assert_eq!(batch.missing_folders, [projects.display().to_string()]);
         }
+    }
+
+    /// The user asks to forget the clips of two batches, and one's drive is
+    /// back by then.
+    #[cfg(windows)]
+    #[test]
+    fn a_look_again_checks_what_is_back_and_leaves_the_rest_waiting() {
+        let manifests = Scratch::new("catch_up_look_again");
+        let takes = Scratch::new("catch_up_look_again_takes");
+        let back = takes.path().join("b0");
+        take_in(&back);
+        let away = missing_drive().join("caps/s/b0");
+        let kept = Waiting {
+            others_checked: true,
+            recording_at_close: None,
+        };
+        for (id, take) in [("session_a", &back), ("session_b", &away)] {
+            let m = manifest(id, vec![block(take, 0, vec![0])], &["u0"]);
+            crate::manifest_file::write_waiting_in(&manifests, &m, &kept, &[]);
+        }
+        let asked = ["session_a", "session_b"].map(String::from);
+        let found = catch_up_in(&manifests, Some(&asked), &no_log());
+        let of = |id: &str| found.iter().find(|b| b.session_id == id).unwrap();
+        assert_eq!(captured(of("session_a")), [("s/chain_01_b0", true)]);
+        assert_eq!(of("session_a").unchecked, 0);
+        assert!(of("session_b").blocks.is_empty());
+        assert_eq!(of("session_b").unchecked, 1);
+        let left = crate::manifest_file::read_planned_in(&manifests);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].session_id, "session_b");
     }
 
     /// The game closed while the clip on the unplugged drive recorded, and

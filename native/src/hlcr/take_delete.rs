@@ -321,7 +321,7 @@ pub fn recycle_take(deletion: &TakeDeletion) -> Result<(), String> {
         if tries >= IN_USE_TRIES {
             return Err(crate::messages::take_delete::could_not_recycle(
                 deletion.take_folder.display(),
-                errors.join("; "),
+                why_not_recycled(&failed, errors.join("; ")),
             ));
         }
         tries += 1;
@@ -460,6 +460,34 @@ fn check_none_held(contents: &[PathBuf]) -> Result<(), Refused> {
         retry_while_in_use(|| open_to_delete(path)).map_err(|e| (path.clone(), e))?;
     }
     Ok(())
+}
+
+/// Why `paths` are still there after the Recycle Bin's last try: the first
+/// file in them that can't be removed now ([`first_kept`]), with the reason,
+/// as a permanent delete names it. Windows' own words (`shell_error`) name no
+/// file, so they only stand when none is found.
+fn why_not_recycled(paths: &[PathBuf], shell_error: String) -> String {
+    match paths.iter().find_map(first_kept) {
+        Some((path, e)) => crate::messages::take_delete::kept_by_a_file(path.display(), e),
+        None => shell_error,
+    }
+}
+
+/// The first file at or under `path` that can't be removed now, or `path`
+/// when it can't be listed. `None` for a path that has gone meanwhile.
+fn first_kept(path: &PathBuf) -> Option<Refused> {
+    let contents = match contents_in_delete_order(std::slice::from_ref(path)) {
+        Ok(contents) => contents,
+        Err((_, e)) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(refused) => return Some(refused),
+    };
+    contents.into_iter().find_map(|path| {
+        #[cfg(test)]
+        if let Err(e) = held_for_test(&path) {
+            return Some((path, e));
+        }
+        open_to_delete(&path).err().map(|e| (path, e))
+    })
 }
 
 /// Removes `contents` for good, in order. Fails with the path that couldn't
@@ -804,6 +832,56 @@ mod tests {
         assert_eq!(take_meta::recorded_fps(&take), Some(120));
         drop(held);
         assert_eq!(take_record::read(&block).map(|m| m.capture_fps), Some(120));
+    }
+
+    /// The Recycle Bin's error for a file in use names none, so the message
+    /// says which it is; its own words stand when no file is held.
+    #[test]
+    fn a_take_the_recycle_bin_refuses_names_the_file_that_is_held() {
+        let (_capture, take) = capture_with_take("recycle_names_held");
+        let paths = [take.parent().unwrap().to_path_buf()];
+        let windows_words = || "Some operations were aborted".to_string();
+        assert_eq!(why_not_recycled(&paths, windows_words()), windows_words());
+        let frame = take.join("all").join("00001.bmp");
+        HELD.with(|held| *held.borrow_mut() = Some(frame.clone()));
+        let why = why_not_recycled(&paths, windows_words());
+        // One path gone since the last try doesn't hide the held one.
+        let some_gone = [take.join("gone.wav"), take.join("all")];
+        let why_with_one_gone = why_not_recycled(&some_gone, windows_words());
+        HELD.with(|held| *held.borrow_mut() = None);
+        assert_eq!(why, format!("{}: held open for a test", frame.display()));
+        assert_eq!(why_with_one_gone, why);
+        assert_eq!(
+            why_not_recycled(&some_gone[..1], windows_words()),
+            windows_words()
+        );
+        // A path that can't be listed is named with its reason: no file name
+        // holds a NUL, so this one is refused on every system.
+        let unlistable = PathBuf::from("a\0b");
+        let why = why_not_recycled(std::slice::from_ref(&unlistable), windows_words());
+        let named = format!("{}: ", unlistable.display());
+        assert!(why.starts_with(&named), "{why:?}");
+    }
+
+    /// The same through Windows. Only the held frame is handed over, so
+    /// nothing of the test can end up in the bin.
+    #[cfg(windows)]
+    #[test]
+    fn a_recycle_stopped_by_a_locked_frame_names_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _records = records("recycle_locked");
+        let (capture, take) = capture_with_take("recycle_locked");
+        let mut plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        let frame = take.join("all").join("00001.bmp");
+        plan.recycle = vec![frame.clone()];
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&frame)
+            .unwrap();
+        let why = recycle_take(&plan).unwrap_err();
+        drop(held);
+        assert!(why.contains(&frame.display().to_string()), "{why}");
     }
 
     /// #2013: a frame another program has open for a moment (a virus scan,

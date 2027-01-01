@@ -84,6 +84,11 @@ pub fn batch_recovered<'a>(statuses: impl Iterator<Item = &'a str>) -> String {
     )
 }
 
+/// A Recover that brought no row back, and why.
+pub fn batch_not_recovered(why: impl Display) -> String {
+    format!("[render] recover_render_batch: nothing recovered: {why}")
+}
+
 pub fn history_end_not_recorded(take_folder: impl Display, error: impl Display) -> String {
     format!("[render-history] couldn't record how a render of {take_folder} ended: {error}")
 }

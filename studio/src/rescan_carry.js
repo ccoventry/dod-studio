@@ -46,6 +46,7 @@ function findIn(all, fresh, worked, taken) {
         from, to, piece: fresh, exact: true, narrowed: false,
         start_index: from.start_index ?? 0,
         end_index: from.end_index ?? last,
+        captured: from.capturedRange,
       });
     } else {
       rest.push(from);

@@ -1563,7 +1563,7 @@ export async function demoRenameList(folder) {
   return invoke("demo_rename_list", { folder })
     .catch((err) => {
       console.error("IPC Execution Error (demo_rename_list):", err);
-      showToast(STRINGS.IPC.demoRenameFailed(err), 'error');
+      showToast(STRINGS.IPC.demoRenameListFailed(err), 'error');
       throw err;
     });
 }
@@ -1876,6 +1876,26 @@ export async function catchUpUnwatchedBatches() {
   return invoke("catch_up_unwatched_batches")
     .catch((err) => {
       console.error("IPC Execution Error (catch_up_unwatched_batches):", err);
+      throw err;
+    });
+}
+
+/** Looks again for the clips of the batches `sessionIds` that wait for a
+ *  drive. Resolves to those batches, as catchUpUnwatchedBatches() does. */
+export async function checkWaitingClips(sessionIds) {
+  return invoke("check_waiting_clips", { sessionIds })
+    .catch((err) => {
+      console.error("IPC Execution Error (check_waiting_clips):", err);
+      throw err;
+    });
+}
+
+/** Gives up the clips of the batch `sessionId` that wait for a drive
+ *  (catch_up_forget.js). Resolves to how many did. */
+export async function forgetWaitingClips(sessionId) {
+  return invoke("forget_waiting_clips", { sessionId })
+    .catch((err) => {
+      console.error("IPC Execution Error (forget_waiting_clips):", err);
       throw err;
     });
 }

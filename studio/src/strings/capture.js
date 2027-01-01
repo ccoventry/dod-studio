@@ -10,6 +10,14 @@ const NO_MAP_NAMES_MAX = 5;
 /** Why clips of a batch from before Studio closed were not looked for, and when they will be. */
 const clipsOutOfReach = (n, folders) => `${plural(folders.length, 'the folder', 'the folders')} ${folders.join(', ')} can't be reached. `
   + `Studio checks ${plural(n, 'it', 'them')} the next time it starts with the drive connected.`;
+/** "drive E: comes back", by the letters `folders` start with; no letter is named when one has none (a network folder). */
+const drivesComeBack = (folders) => {
+  const letters = [...new Set(folders.map((folder) => /^[a-z]:/i.exec(folder)?.[0].toUpperCase()))];
+  if (!letters.length || !letters.every(Boolean)) return 'the drive comes back';
+  const [last, ...others] = [...letters].reverse();
+  return plural(letters.length, `drive ${last} comes back`, `drives ${others.reverse().join(', ')} and ${last} come back`);
+};
+const clipsOfBatches = (n, batches) => `${counted(n, 'clip', 'clips')} of ${plural(batches, 'a capture batch', `${batches} capture batches`)}`;
 
 export const CAPTURE_STRINGS = {
   CAPTURE: {
@@ -158,10 +166,25 @@ export const CAPTURE_STRINGS = {
     wrongSize: (n) => ` ${n} not marked Captured: the game captured another picture size than Width and Height ask for.`,
     // Its OBS takes salvaged after OBS's stop failed (#2066), not marked Captured.
     obsSalvaged: (n) => ` ${n} not marked Captured: OBS's stop failed at the clip's end, so the take may be cut off.`,
+    // Its OBS takes whose dodstudio_obs_take.json can't be read, not marked Captured.
+    obsStateUnreadable: (n) => ` ${n} not marked Captured: ${plural(n, 'its OBS note', 'their OBS notes')} can't be read, so ${plural(n, 'the take', 'the takes')} may be cut off.`,
     // Its clips left for a later start, as their drive or the project's isn't there.
-    noneChecked: (n, folders) => `A capture batch ran while DoD Studio was closed, but its ${plural(n, 'clip', `${n} clips`)} could not be checked: ${clipsOutOfReach(n, folders)}`,
-    someNotChecked: (n, folders) => ` ${n} more could not be checked: ${clipsOutOfReach(n, folders)}`,
+    // One message for all of them, whatever their batches; each batch's own says only that some wait.
+    notChecked: (n, batches, folders) => `${clipsOfBatches(n, batches)} that ran while DoD Studio was closed could not be checked: ${clipsOutOfReach(n, folders)}`,
+    someNotChecked: (n) => ` ${n} more could not be checked.`,
     OTHERS_CHECKED: ' Its other clips were checked at an earlier start.',
+    // Giving up those clips, from that message (catch_up_forget.js).
+    LOOKING_AGAIN: 'Looking whether the drive is connected now…',
+    // Then each batch's own message says what was found.
+    driveBack: (n) => `The drive is connected again, so DoD Studio checked ${plural(n, 'the clip', `${n} clips`)} instead of forgetting ${plural(n, 'it', 'them')}.`,
+    forgetButton: (n) => `Forget ${plural(n, 'this clip', 'these clips')}`,
+    forgetTitle: (n) => `Forget ${counted(n, 'clip', 'clips')}?`,
+    forgetMessage: (n, batches, folders) => `${clipsOfBatches(n, batches)} ${plural(n, 'waits', 'wait')} for ${plural(folders.length, 'the folder', 'the folders')} ${folders.join(', ')}. `
+      + `DoD Studio stops waiting for ${plural(n, 'it', 'them')}, and stops saying so at each start. No video is deleted.\n\n`
+      + `This can't be undone: if ${drivesComeBack(folders)}, DoD Studio does not check ${plural(n, 'this clip', 'these clips')} and does not mark ${plural(n, 'its', 'their')} highlights Captured. You would look at ${plural(n, 'it', 'them')} and set the highlights' Status yourself.`,
+    forgotten: (n) => `Forgot ${counted(n, 'clip', 'clips')}: DoD Studio won't look for ${plural(n, 'it', 'them')} again. No video was deleted.`,
+    FORGET_NONE_LEFT: 'Nothing to forget: DoD Studio no longer waits for these clips, or another window of it is checking them now.',
+    notForgotten: (n, err) => `${counted(n, 'clip was', 'clips were')} not forgotten: ${err}`,
     NOTHING_TO_MARK: 'Nothing was marked: none of its highlights are in the open queue, or they are already marked.',
     nothingToMarkIn: (name) => `Nothing was marked: none of its highlights are in the project ${name}, or they are already marked.`,
     NOTHING_CAPTURED_LOG: 'Batch catch-up: no clip of the batch was captured, so nothing was marked.',
@@ -195,10 +218,9 @@ export const CAPTURE_STRINGS = {
     CAPTURE_BUTTON: 'Capture them now',
     CAPTURE_ONE_BUTTON: 'Capture it now',
     NOT_NOW_BUTTON: 'Not now',
+    ASKS_AGAIN: 'A capture batch is running: DoD Studio asks again once it has ended.',
     NONE_FOUND: 'Could not find those highlights in the project, so no batch was started.',
     ALL_SKIPPED: 'What is left to capture is marked Skip, so no batch was started.',
-    // Not offered, as another batch runs or is about to.
-    otherBatchRunning: (left, project) => `The batch that ran while DoD Studio was closed left ${counted(left, 'clip', 'clips')}${project ? ` of the project ${project}` : ''} uncaptured. Another capture batch is running, so capture ${plural(left, 'it', 'them')} once that one has ended.`,
   },
   // ── Highlights unticked once a batch has captured them (batch_untick.js) ──
   BATCH_UNTICK: {
@@ -262,6 +284,8 @@ export const CAPTURE_STRINGS = {
       late: 'OBS started late (missing the opening, not captured)',
       // An OBS take salvaged after OBS's stop failed (#2066).
       obs_salvaged: "OBS's stop failed at the clip's end: may be cut off (partial take, not captured)",
+      // An OBS take whose dodstudio_obs_take.json can't be read.
+      obs_state_unreadable: "Its OBS note can't be read, so it may be cut off (partial take, not captured)",
       // A direct-to-video take with sound and no video (#2082).
       no_video: "No video: HLAE's FFmpeg never started, check HLAE's ffmpeg.ini path (not captured)",
     },

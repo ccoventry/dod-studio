@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
 use super::client_cmd::watch_client_commands;
 use super::frame::tramp_hud_frame;
-use super::sdk::{ClEngineFuncsPartial, ClEntityS, EngineStudioApiPartial, RefParamsPartial};
+use super::sdk::{
+    ClEngineFuncsPartial, ClEntityS, EngineStudioApiPartial, RefParamsPartial, TempEntS,
+};
 use super::{ENGFUNCS, ENGINE_STUDIO};
 
 /// Number of function-pointer slots the secured `F` export writes into the
@@ -45,6 +47,9 @@ const SLOT_HUD_SHUTDOWN: usize = 26;
 const SLOT_HUD_PROCESS_PLAYER_STATE: usize = 28;
 const SLOT_HUD_FRAME: usize = 33;
 const SLOT_HUD_KEY_EVENT: usize = 34;
+/// `F` writes `HUD_TempEntUpdate` here; `tools/verify_body_offsets.py` checks
+/// it.
+const SLOT_HUD_TEMP_ENT_UPDATE: usize = 35;
 /// Re-checked 2026-09-29 against both installs' `client.dll` (byte-identical):
 /// `F` writes `HUD_DirectorMessage` (`+0x2a6a0`) here.
 const SLOT_HUD_DIRECTOR_MESSAGE: usize = 38;
@@ -61,6 +66,7 @@ const _: () = assert!(
         && SLOT_HUD_FRAME < CLDLL_FUNC_SLOTS
         && SLOT_HUD_REDRAW < CLDLL_FUNC_SLOTS
         && SLOT_HUD_KEY_EVENT < CLDLL_FUNC_SLOTS
+        && SLOT_HUD_TEMP_ENT_UPDATE < CLDLL_FUNC_SLOTS
         && SLOT_HUD_DIRECTOR_MESSAGE < CLDLL_FUNC_SLOTS
         && SLOT_GET_STUDIO_MODEL_INTERFACE < CLDLL_FUNC_SLOTS,
     "a cldll_func_t slot index is outside the table F actually writes"
@@ -91,6 +97,17 @@ type HudShutdownFn = unsafe extern "C" fn();
 type HudDirectorMessageFn = unsafe extern "C" fn(i32, *mut c_void);
 /// `HUD_ProcessPlayerState(entity_state_t *dst, const entity_state_t *src)`.
 type HudProcessPlayerStateFn = unsafe extern "C" fn(*mut c_void, *const c_void);
+/// `HUD_TempEntUpdate(frametime, client_time, cl_gravity, ppTempEntFree,
+/// ppTempEntActive, Callback_AddVisibleEntity, Callback_TempEntPlaySound)`.
+type HudTempEntUpdateFn = unsafe extern "C" fn(
+    f64,
+    f64,
+    f64,
+    *mut *mut TempEntS,
+    *mut *mut TempEntS,
+    *mut c_void,
+    *mut c_void,
+);
 /// The secured single-callback export: fills the caller-provided buffer with
 /// `CLDLL_FUNC_SLOTS` function pointers. `__cdecl`, one pointer argument --
 /// confirmed from `hw.dll`'s call site (`push edx; call eax; add esp, 4`).
@@ -111,6 +128,8 @@ pub(super) static REAL_HUD_KEY_EVENT: AtomicPtr<c_void> = AtomicPtr::new(std::pt
 pub(super) static REAL_HUD_DIRECTOR_MESSAGE: AtomicPtr<c_void> =
     AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_HUD_PROCESS_PLAYER_STATE: AtomicPtr<c_void> =
+    AtomicPtr::new(std::ptr::null_mut());
+pub(super) static REAL_HUD_TEMP_ENT_UPDATE: AtomicPtr<c_void> =
     AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_GET_STUDIO_MODEL_INTERFACE: AtomicPtr<c_void> =
     AtomicPtr::new(std::ptr::null_mut());
@@ -493,6 +512,41 @@ pub(super) unsafe extern "C" fn tramp_hud_process_player_state(
     }
 }
 
+/// Runs `client.dll`'s own `HUD_TempEntUpdate`, which moves and ends every
+/// temporary effect, after a seek has set the clocks of the dead bodies among
+/// them (`demo_seek::bodies`, #1601).
+pub(super) unsafe extern "C" fn tramp_hud_temp_ent_update(
+    frametime: f64,
+    client_time: f64,
+    gravity: f64,
+    free: *mut *mut TempEntS,
+    active: *mut *mut TempEntS,
+    add_visible: *mut c_void,
+    play_sound: *mut c_void,
+) {
+    let real = REAL_HUD_TEMP_ENT_UPDATE.load(Ordering::Acquire);
+    if real.is_null() {
+        return;
+    }
+    if !free.is_null() && !active.is_null() {
+        // Safety: the engine's own two list heads, alive for the call.
+        unsafe { crate::demo_seek::bodies::before_update(client_time, free, active) };
+    }
+    let real: HudTempEntUpdateFn = unsafe { std::mem::transmute(real) };
+    // Safety: the client's own export, with the engine's own arguments.
+    unsafe {
+        real(
+            frametime,
+            client_time,
+            gravity,
+            free,
+            active,
+            add_visible,
+            play_sound,
+        )
+    };
+}
+
 /// Swaps one slot of the `cldll_func_t` table `F` just filled for our own
 /// trampoline, stashing the real pointer so the trampoline can chain to it.
 ///
@@ -629,6 +683,13 @@ pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
         // A null slot (left alone above) turns the fix off as well.
         crate::forcehltv_camera::check_slot(
             REAL_HUD_PROCESS_PLAYER_STATE.load(Ordering::Acquire) as *const u8
+        );
+        swap_slot(
+            table,
+            SLOT_HUD_TEMP_ENT_UPDATE,
+            &REAL_HUD_TEMP_ENT_UPDATE,
+            tramp_hud_temp_ent_update as *mut c_void,
+            "HUD_TempEntUpdate",
         );
         swap_slot(
             table,
