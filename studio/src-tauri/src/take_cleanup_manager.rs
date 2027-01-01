@@ -17,9 +17,9 @@
 //!   in the last minute planned after the rest, and tried first when the plan
 //!   still needs it, so failing again costs none of the others (#1988).
 //!   A capture or render batch's start checks its room only once, so there a
-//!   pass in which a take its plan didn't put last failed to delete is
-//!   followed by one more, straight away, which plans it last
-//!   ([`make_room_at_batch_start`]); a capture batch already running asks
+//!   pass in which a take its plan didn't put last failed to delete, or one
+//!   it chose stays after all, is followed by one more, straight away, which
+//!   plans the one last and the other not at all ([`make_room_at_batch_start`]); a capture batch already running asks
 //!   again by itself at its next look.
 //!
 //! Which takes may go is `native::hlcr::take_cleanup`'s (a verified render of
@@ -597,6 +597,10 @@ pub(crate) enum MadeRoom {
         /// last ([`planned_last_next`]), so the next plan puts them last; one
         /// that was had been tried first, and the next plan is the same for it.
         newly_failed: usize,
+        /// How many of the chosen takes stay after all, which isn't a failed
+        /// delete: not finished any more, or queued again meanwhile. The next
+        /// plan leaves them out, by the same rules.
+        kept: usize,
     },
     /// No deletion makes room for all of the need, but the drives already have
     /// it for the need's smaller fallback.
@@ -695,10 +699,19 @@ fn deletion_order(chosen: &[TakeDeletion], failed_lately: &HashSet<String>) -> V
     order
 }
 
+/// The takes [`delete_chosen`] tried and left on the disk.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct LeftThere {
+    /// Could not be deleted.
+    failed: Vec<PathBuf>,
+    /// How many stay after all ([`MadeRoom::Deleted`]'s `kept`).
+    kept: usize,
+}
+
 /// Deletes the takes [`make_room`] chose, in [`deletion_order`], each on
 /// [`DELETING`] (room coming back) and leaving (`take_leaving`: a scan leaves
 /// it out, #2022) from before its rows go until its delete returns; returns
-/// the ones that could not be deleted. A take in `failed_lately` that fails
+/// the ones left there. A take in `failed_lately` that fails
 /// again skips the rest of the plan on its drive, which can't make the room
 /// without it; takes on other drives still go. `go_on(n)` is asked before the
 /// `n`th take tried: false stops there. `still_finished` is asked right before
@@ -713,8 +726,8 @@ fn delete_chosen(
     mut still_finished: impl FnMut(&Path) -> bool,
     mut take_out: impl FnMut(&Path) -> Result<(), String>,
     mut delete: impl FnMut(&Path) -> bool,
-) -> Vec<PathBuf> {
-    let mut failed = Vec::new();
+) -> LeftThere {
+    let mut left = LeftThere::default();
     let mut stuck_drives: HashSet<String> = HashSet::new();
     for (n, i) in deletion_order(chosen, failed_lately)
         .into_iter()
@@ -725,21 +738,26 @@ fn delete_chosen(
         }
         let folder = &chosen[i].take_folder;
         let drive = volume_of(folder);
-        if stuck_drives.contains(&drive) || !still_finished(folder) {
+        if stuck_drives.contains(&drive) {
+            continue;
+        }
+        if !still_finished(folder) {
+            left.kept += 1;
             continue;
         }
         let _deleting = Deleting::start(folder);
         let Ok((_leaving, ())) = leave_then([folder.as_path()], || take_out(folder)) else {
+            left.kept += 1;
             continue;
         };
         if !delete(folder) {
             if failed_lately.contains(&folder_key(&folder.to_string_lossy())) {
                 stuck_drives.insert(drive);
             }
-            failed.push(folder.clone());
+            left.failed.push(folder.clone());
         }
     }
-    failed
+    left
 }
 
 /// Before a job: with "Only when space is needed", deletes the oldest finished
@@ -854,7 +872,7 @@ pub(crate) fn make_room(
 
     let total = chosen.len();
     let mut cloud = CloudCheck::new();
-    let failed = delete_chosen(
+    let LeftThere { failed, kept } = delete_chosen(
         &chosen,
         &aside.failed_lately,
         |i| {
@@ -918,38 +936,42 @@ pub(crate) fn make_room(
     MadeRoom::Deleted {
         failed,
         newly_failed,
+        kept,
     }
 }
 
-/// How many takes a [`make_room`] pass failed to delete that its plan didn't
-/// put last ([`planned_last_next`]): what calls for one more pass at a batch's
-/// start. Its next plan puts them last (#1988), so the takes behind them may
-/// make the room they didn't. A take this pass planned last was tried first,
-/// and with only such failures (or none) a second pass would plan the same
-/// (#1988 review 2, finding 9).
-fn newly_failed_deletes(made: &MadeRoom) -> usize {
+/// What calls for one more [`make_room`] pass at a batch's start: how many
+/// takes the pass failed to delete that its plan didn't put last
+/// ([`planned_last_next`]), and how many it chose that stay after all. The next
+/// plan puts the first last (#1988) and leaves the others out, so the takes
+/// behind them may make the room they didn't. A take this pass planned last was
+/// tried first, and with only such failures (or none) a second pass would plan
+/// the same (#1988 review 2, finding 9).
+fn planned_otherwise_next(made: &MadeRoom) -> (usize, usize) {
     match made {
-        MadeRoom::Deleted { newly_failed, .. } => *newly_failed,
-        MadeRoom::Nothing | MadeRoom::OnlyFallbackFits | MadeRoom::Short(_) => 0,
+        MadeRoom::Deleted {
+            newly_failed, kept, ..
+        } => (*newly_failed, *kept),
+        MadeRoom::Nothing | MadeRoom::OnlyFallbackFits | MadeRoom::Short(_) => (0, 0),
     }
 }
 
-/// Runs `pass` (a [`make_room`]) once, and once more when a take in that
-/// pass that its plan didn't put last failed to delete and `cancelled` says the
-/// start goes on, handing `say_again` how many did. Never a third time: a
-/// second pass that still falls short is the start's to refuse. Returns the
-/// last pass's outcome.
-fn once_more_after_a_failed_delete(
+/// Runs `pass` (a [`make_room`]) once, and once more when its next plan would
+/// be another one ([`planned_otherwise_next`]) and `cancelled` says the start
+/// goes on, handing `say_again` how many takes failed and how many stay. Never
+/// a third time: a second pass that still falls short is the start's to refuse.
+/// Returns the last pass's outcome.
+fn once_more_after_a_take_stayed(
     mut pass: impl FnMut() -> MadeRoom,
     cancelled: impl FnOnce() -> bool,
-    say_again: impl FnOnce(usize),
+    say_again: impl FnOnce(usize, usize),
 ) -> MadeRoom {
     let first = pass();
-    let newly_failed = newly_failed_deletes(&first);
-    if newly_failed == 0 || cancelled() {
+    let (newly_failed, kept) = planned_otherwise_next(&first);
+    if (newly_failed == 0 && kept == 0) || cancelled() {
         return first;
     }
-    say_again(newly_failed);
+    say_again(newly_failed, kept);
     pass()
 }
 
@@ -960,8 +982,9 @@ fn once_more_after_a_failed_delete(
 /// capture drive", or fail a render batch's first jobs with "no export folder
 /// with room", though the takes behind it make the room, and only starting
 /// again found it (#1988 review). Here such a pass is followed at once by one
-/// more, which plans that take last. An ordinary shortage, or a take that had
-/// already failed lately and was tried first, is not asked again. `cancel`
+/// more, which plans that take last; so is one in which a chosen take stays
+/// after all, which the next leaves out. An ordinary shortage, or a take that
+/// had already failed lately and was tried first, is not asked again. `cancel`
 /// stops it between takes and between the passes. Blocking.
 pub(crate) fn make_room_at_batch_start(
     app: &AppHandle,
@@ -970,7 +993,7 @@ pub(crate) fn make_room_at_batch_start(
     cancel: &AtomicBool,
     on_step: impl Fn(&str, usize, usize),
 ) -> MadeRoom {
-    once_more_after_a_failed_delete(
+    once_more_after_a_take_stayed(
         || {
             make_room(
                 app,
@@ -982,10 +1005,11 @@ pub(crate) fn make_room_at_batch_start(
             )
         },
         || cancel.load(Ordering::Relaxed),
-        |newly_failed| {
+        |newly_failed, kept| {
             log_markdown(&crate::messages::take_cleanup::take_cleanup_room_again(
                 Why::Room(room_for).job(),
                 newly_failed,
+                kept,
             ));
         },
     )
@@ -1095,7 +1119,7 @@ mod tests {
         assert_eq!(deletion_order(&takes, &failed_lately), vec![3, 0, 1, 2, 4]);
 
         let mut tried = Vec::new();
-        let failed = delete_chosen(
+        let LeftThere { failed, kept } = delete_chosen(
             &takes,
             &failed_lately,
             |_| true,
@@ -1106,7 +1130,7 @@ mod tests {
                 !folder.ends_with("stuck")
             },
         );
-        assert_eq!(failed, vec![takes[3].take_folder.clone()]);
+        assert_eq!((failed, kept), (vec![takes[3].take_folder.clone()], 0));
         assert_eq!(
             tried,
             vec![takes[3].take_folder.clone(), takes[4].take_folder.clone()],
@@ -1121,7 +1145,7 @@ mod tests {
         let takes = chosen(&["a", "b", "stuck"]);
         let failed_lately = keys(&[&takes[2]]);
         let mut tried = Vec::new();
-        let failed = delete_chosen(
+        let LeftThere { failed, kept } = delete_chosen(
             &takes,
             &failed_lately,
             |_| true,
@@ -1132,7 +1156,7 @@ mod tests {
                 true
             },
         );
-        assert!(failed.is_empty());
+        assert_eq!((failed, kept), (vec![], 0));
         let order: Vec<PathBuf> = [2, 0, 1]
             .iter()
             .map(|&i| takes[i].take_folder.clone())
@@ -1182,7 +1206,7 @@ mod tests {
         let takes = chosen(&["gone", "queued", "locked"]);
         let mut tried = Vec::new();
         let scan = crate::take_leaving::scan_window();
-        let failed = delete_chosen(
+        let LeftThere { failed, kept } = delete_chosen(
             &takes,
             &HashSet::new(),
             |_| true,
@@ -1203,7 +1227,7 @@ mod tests {
                 !folder.ends_with("locked")
             },
         );
-        assert_eq!(failed, vec![takes[2].take_folder.clone()]);
+        assert_eq!((failed, kept), (vec![takes[2].take_folder.clone()], 1));
         assert_eq!(
             tried,
             vec![takes[0].take_folder.clone(), takes[2].take_folder.clone()]
@@ -1225,7 +1249,7 @@ mod tests {
     fn a_cancel_stops_before_the_next_take() {
         let takes = chosen(&["a", "b", "c"]);
         let mut tried = 0;
-        let failed = delete_chosen(
+        let LeftThere { failed, kept } = delete_chosen(
             &takes,
             &HashSet::new(),
             |i| i < 1,
@@ -1236,7 +1260,7 @@ mod tests {
                 false
             },
         );
-        assert_eq!((failed.len(), tried), (1, 1));
+        assert_eq!((failed.len(), kept, tried), (1, 0, 1));
     }
 
     /// The plan can be minutes old when a take's turn comes: its video was
@@ -1246,7 +1270,7 @@ mod tests {
     fn a_take_that_is_not_finished_any_more_stays() {
         let takes = chosen(&["a", "video gone", "c"]);
         let (mut taken_out, mut tried) = (Vec::new(), Vec::new());
-        let failed = delete_chosen(
+        let LeftThere { failed, kept } = delete_chosen(
             &takes,
             &HashSet::new(),
             |_| true,
@@ -1263,23 +1287,27 @@ mod tests {
         let others = [&takes[0], &takes[2]].map(|take| take.take_folder.clone());
         assert_eq!(taken_out, others);
         assert_eq!(tried, others);
-        assert!(failed.is_empty());
+        assert_eq!((failed, kept), (vec![], 1));
     }
 
-    /// Runs [`once_more_after_a_failed_delete`] over `passes` in turn, not
+    /// Runs [`once_more_after_a_take_stayed`] over `passes` in turn, not
     /// cancelled unless `cancelled`: the outcome, how many passes ran and
-    /// what the second pass's log line was handed.
-    fn start_passes(passes: Vec<MadeRoom>, cancelled: bool) -> (MadeRoom, usize, Option<usize>) {
+    /// what the second pass's log line was handed: how many takes failed, how
+    /// many stay.
+    fn start_passes(
+        passes: Vec<MadeRoom>,
+        cancelled: bool,
+    ) -> (MadeRoom, usize, Option<(usize, usize)>) {
         let mut passes = std::collections::VecDeque::from(passes);
         let mut ran = 0;
         let mut said = None;
-        let made = once_more_after_a_failed_delete(
+        let made = once_more_after_a_take_stayed(
             || {
                 ran += 1;
                 passes.pop_front().expect("no more passes than planned")
             },
             || cancelled,
-            |failed| said = Some(failed),
+            |failed, kept| said = Some((failed, kept)),
         );
         (made, ran, said)
     }
@@ -1290,6 +1318,7 @@ mod tests {
         MadeRoom::Deleted {
             failed: vec![PathBuf::from("dod_test_start_1988").join("take0000")],
             newly_failed: usize::from(newly),
+            kept: 0,
         }
     }
 
@@ -1298,6 +1327,7 @@ mod tests {
         MadeRoom::Deleted {
             failed: vec![],
             newly_failed: 0,
+            kept: 0,
         }
     }
 
@@ -1316,20 +1346,45 @@ mod tests {
     fn a_start_whose_delete_failed_asks_once_more_and_goes_on_with_its_room() {
         assert_eq!(
             start_passes(vec![failed_on_held(true), made_room()], false),
-            (made_room(), 2, Some(1))
+            (made_room(), 2, Some((1, 0)))
         );
         assert_eq!(
             start_passes(vec![failed_on_held(true), MadeRoom::Nothing], false),
-            (MadeRoom::Nothing, 2, Some(1))
+            (MadeRoom::Nothing, 2, Some((1, 0)))
         );
         // The line counts only the takes the second plan puts last.
         let one_new_of_two = MadeRoom::Deleted {
             failed: vec![PathBuf::from("a"), PathBuf::from("b")],
             newly_failed: 1,
+            kept: 0,
         };
         assert_eq!(
             start_passes(vec![one_new_of_two, made_room()], false),
-            (made_room(), 2, Some(1))
+            (made_room(), 2, Some((1, 0)))
+        );
+    }
+
+    /// A chosen take that stays (its video deleted meanwhile) leaves the start
+    /// as short of room as a failed delete does, and the next plan is without
+    /// it. Still never a third pass.
+    #[test]
+    fn a_start_whose_chosen_take_stays_asks_once_more() {
+        let one_stays = || MadeRoom::Deleted {
+            failed: vec![],
+            newly_failed: 0,
+            kept: 1,
+        };
+        assert_eq!(
+            start_passes(vec![one_stays(), made_room()], false),
+            (made_room(), 2, Some((0, 1)))
+        );
+        assert_eq!(
+            start_passes(vec![one_stays(), one_stays()], false),
+            (one_stays(), 2, Some((0, 1)))
+        );
+        assert_eq!(
+            start_passes(vec![one_stays()], true),
+            (one_stays(), 1, None)
         );
     }
 
@@ -1365,11 +1420,11 @@ mod tests {
     fn a_start_asked_again_that_still_falls_short_is_asked_no_more() {
         assert_eq!(
             start_passes(vec![failed_on_held(true), short()], false),
-            (short(), 2, Some(1))
+            (short(), 2, Some((1, 0)))
         );
         assert_eq!(
             start_passes(vec![failed_on_held(true), failed_on_held(true)], false),
-            (failed_on_held(true), 2, Some(1))
+            (failed_on_held(true), 2, Some((1, 0)))
         );
     }
 

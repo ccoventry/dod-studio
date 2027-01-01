@@ -1421,6 +1421,7 @@ fn failed_on(take: &str) -> MadeRoom {
     MadeRoom::Deleted {
         failed: vec![PathBuf::from(take)],
         newly_failed: 1,
+        kept: 0,
     }
 }
 
@@ -1662,6 +1663,7 @@ fn a_delete_that_works_at_a_later_ask_lets_the_batch_go() {
             MadeRoom::Deleted {
                 failed: vec![],
                 newly_failed: 0,
+                kept: 0,
             }
         }
     });
@@ -1741,6 +1743,7 @@ fn a_hold_waits_for_its_render_once_a_failure_has_lapsed() {
             _ => MadeRoom::Deleted {
                 failed: vec![],
                 newly_failed: 0,
+                kept: 0,
             },
         },
         71,
@@ -1776,6 +1779,7 @@ fn a_delete_that_keeps_failing_turns_the_hold_to_another_drive() {
             _ => MadeRoom::Deleted {
                 failed: vec![],
                 newly_failed: 0,
+                kept: 0,
             },
         });
     assert_eq!(stopped, None);
