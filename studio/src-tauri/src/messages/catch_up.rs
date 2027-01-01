@@ -116,6 +116,10 @@ pub fn recording_started_late(ms: impl Display) -> String {
     )
 }
 
+/// Why a take whose OBS state file can't be read isn't counted.
+pub const OBS_STATE_UNREADABLE: &str =
+    "has an OBS state file that can't be read, so whether it is the whole clip can't be told";
+
 /// Why a take that was still recording isn't counted; `how` says what became
 /// of it.
 pub fn nobody_stopped_the_recording(how: impl Display) -> String {
@@ -210,6 +214,10 @@ mod tests {
         assert_eq!(
             recording_started_late(120),
             "OBS started recording 120 ms after the clip's first frame, so the take is missing its opening"
+        );
+        assert_eq!(
+            cut_short_because("k", OBS_STATE_UNREADABLE, "D:/t"),
+            "[batch-catch-up] k has an OBS state file that can't be read, so whether it is the whole clip can't be told: not counted as captured. The take is left at D:/t"
         );
         assert_eq!(
             nobody_stopped_the_recording("was still recording"),

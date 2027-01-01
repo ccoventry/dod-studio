@@ -347,7 +347,7 @@ export const RENDER_STRINGS = {
     TAKE_CHECK_CAUSE_CAPTURE: 'Capturing again helps',
     TAKE_CHECK_CAUSE_DEMO: 'The demo itself, capturing again won\'t help',
     takeCheckBlack: (secs, at) => `Black picture for ${secs} s from ${at} s.`,
-    takeCheckFrozen: (secs, at) => `The picture doesn't move for ${secs} s from ${at} s: the demo may have no camera data there.`,
+    takeCheckFrozen: (secs, at, { gameFroze = false } = {}) => `The picture doesn't move for ${secs} s from ${at} s: ${gameFroze ? 'the game froze while it was being captured' : 'the demo may have no camera data there'}.`,
     takeCheckHolds: (count, secs, at) => `The picture holds still briefly ${count} ${count === 1 ? 'time' : 'times'} (longest ${secs} s at ${at} s): the demo itself lags there, or nothing moved.`,
     TAKE_CHECK_NO_SOUND: 'No sound was recorded.',
     TAKE_CHECK_SILENT: 'The sound is silent all the way through.',

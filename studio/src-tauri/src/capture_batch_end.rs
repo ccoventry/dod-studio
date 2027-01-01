@@ -138,7 +138,9 @@ impl<'a> BatchEnd<'a> {
         (self.outcome != "complete").then_some(self.cut_by)
     }
 
-    pub(crate) fn with_clips(self, clips: ClipEvidence) -> BatchEnd<'a> {
+    /// With what was heard about the clips, all of it now that the batch ends.
+    pub(crate) fn with_clips(self, mut clips: ClipEvidence) -> BatchEnd<'a> {
+        clips.end_freeze();
         BatchEnd { clips, ..self }
     }
 

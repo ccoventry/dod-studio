@@ -105,6 +105,118 @@ fn a_freeze_still_going_at_the_end_runs_to_the_end() {
     assert!(found.iter().all(|f| f.check != Check::Holds));
 }
 
+/// #2388: OBS records a frozen game as a still picture. Only a stretch about
+/// as long as the freeze is put down to it.
+#[test]
+fn a_still_picture_in_a_take_with_a_game_freeze_is_the_captures() {
+    let still_for = |secs| Finding {
+        at_secs: Some(4.0),
+        secs: Some(secs),
+        ..Finding::new(Check::Frozen, Cause::Demo, true)
+    };
+    let cause = |secs, frozen_ms| {
+        let mut found = [still_for(secs)];
+        blame_game_freeze(&mut found, frozen_ms);
+        found[0].cause
+    };
+    assert_eq!(cause(21.0, None), Cause::Demo);
+    assert_eq!(cause(21.0, Some(20_600)), Cause::Capture);
+    assert_eq!(cause(60.0, Some(20_600)), Cause::Demo, "still far longer");
+    assert_eq!(
+        cause(3.0, Some(20_600)),
+        Cause::Demo,
+        "no freeze is so short"
+    );
+    // Freezes of 25 s and 40 s in one clip: only the longest is kept.
+    assert_eq!(cause(25.0, Some(40_000)), Cause::Capture);
+    assert_eq!(cause(40.0, Some(40_000)), Cause::Capture);
+    // The watchdog set to 5 s.
+    assert_eq!(cause(5.0, Some(5_600)), Cause::Capture);
+    // The demo's own brief holds stay the demo's.
+    let mut holds = [Finding::new(Check::Holds, Cause::Demo, false)];
+    blame_game_freeze(&mut holds, Some(20_600));
+    assert_eq!(holds[0].cause, Cause::Demo);
+}
+
+/// The checks read the freeze from the state the batch's end left beside the
+/// take.
+#[test]
+fn a_takes_findings_are_made_with_its_saved_game_freeze() {
+    let dir = Scratch::new("take_checks_game_freeze");
+    let report = Report {
+        frozen: vec![Run {
+            start: 4.0,
+            secs: 21.0,
+        }],
+        ..Report::default()
+    };
+    let cause = || {
+        let (found, frozen_ms) = findings_for(dir.path(), &report);
+        let still = found.iter().find(|f| f.check == Check::Frozen);
+        (still.unwrap().cause, frozen_ms)
+    };
+    assert_eq!(cause(), (Cause::Demo, None));
+    crate::obs::take_state::note_frozen(dir.path(), Duration::from_secs(20));
+    assert_eq!(cause(), (Cause::Capture, Some(20_000)));
+}
+
+/// A keyframe a little into the freeze cuts its still picture in two; both
+/// parts are the one freeze's, and a still picture elsewhere is not.
+#[test]
+fn a_freeze_cut_in_two_by_a_keyframe_is_one_still_picture() {
+    let dir = Scratch::new("take_checks_split_freeze");
+    let run = |start, secs| Run { start, secs };
+    let report = Report {
+        frozen: vec![run(2.0, 2.5), run(6.1, 2.2), run(8.3, 22.8), run(40.0, 3.0)],
+        ..Report::default()
+    };
+    let stills = || -> Vec<(f64, f64, Cause)> {
+        let (found, _) = findings_for(dir.path(), &report);
+        let still = found.iter().filter(|f| f.check == Check::Frozen);
+        still
+            .map(|f| (f.at_secs.unwrap(), f.secs.unwrap().round(), f.cause))
+            .collect()
+    };
+    assert_eq!(stills().len(), 4, "no freeze is known: each as it was read");
+    crate::obs::take_state::note_frozen(dir.path(), Duration::from_millis(24_799));
+    assert_eq!(
+        stills(),
+        [
+            (2.0, 3.0, Cause::Demo),
+            (6.1, 25.0, Cause::Capture),
+            (40.0, 3.0, Cause::Demo)
+        ]
+    );
+}
+
+/// Slow drift reads as short runs that touch. They stay as they are, in a take
+/// with a freeze too, and a black stretch isn't made part of a still one.
+#[test]
+fn only_a_freezes_two_halves_are_put_together() {
+    let run = |start, secs| Run { start, secs };
+    let joined_at = |frozen_ms, frozen: Vec<Run>, black: Vec<Run>| {
+        let mut report = Report {
+            frozen,
+            black,
+            ..Report::default()
+        };
+        join_split_freeze(&mut report, frozen_ms);
+        report.frozen
+    };
+    let joined = |frozen, black| joined_at(24_799, frozen, black);
+    let drift: Vec<Run> = (0..12).map(|n| run(f64::from(n) * 1.97, 1.97)).collect();
+    assert_eq!(joined(drift.clone(), vec![]), drift);
+    assert_eq!(
+        joined_at(5_600, drift.clone(), vec![]),
+        drift,
+        "a short freeze"
+    );
+    let long = vec![run(0.0, 20.0), run(20.0, 40.0)];
+    assert_eq!(joined(long.clone(), vec![]), long, "far longer together");
+    let dark = vec![run(0.0, 3.0), run(3.0, 22.8)];
+    assert_eq!(joined(dark.clone(), vec![run(0.0, 3.0)]), dark);
+}
+
 #[test]
 fn sound_missing_silent_or_clipping_is_a_warning() {
     let none = findings(&parse_report("", Some(5.0)));
@@ -417,6 +529,7 @@ fn results_made_for_another_plan_are_not_reused() {
         duration_secs: Some(1.0),
         frames: Some(30),
         plan: None,
+        frozen_ms: None,
         peak_db: None,
         rms_db: None,
         findings: Vec::new(),
@@ -428,6 +541,12 @@ fn results_made_for_another_plan_are_not_reused() {
         serde_json::to_string(&checks).unwrap(),
     )
     .unwrap();
+    assert_eq!(read_cached(take, "all"), Some(checks.clone()));
+    // Nor are ones made before the batch said that the game froze.
+    let state_file = take.join(crate::obs::take_state::FILE);
+    crate::obs::take_state::note_frozen(take, Duration::from_secs(20));
+    assert_eq!(read_cached(take, "all"), None);
+    std::fs::remove_file(state_file).unwrap();
     assert_eq!(read_cached(take, "all"), Some(checks));
     let meta = take_meta::SessionMeta {
         plan: Some(plan(1.0, &[])),
@@ -537,6 +656,7 @@ fn an_old_obs_takes_results_cached_before_the_lead_in_are_made_again() {
         duration_secs: Some(11.025),
         frames: Some(1323),
         plan: Some(plan_as_written()),
+        frozen_ms: None,
         peak_db: None,
         rms_db: None,
         findings: plan_findings(Some(&plan_as_written()), Some(120.0), Some(1323), None),
