@@ -1370,7 +1370,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       const onRepair = (done, total) => { precheck.step('repair', done, total); if (cancelBtn) cancelBtn.disabled = false; };
       const cut = await confirmCutOffDemos(pickedPaths, { demos: picked, onRepair });
       if (cancelBtn) cancelBtn.disabled = true;
-      if (cut.cancelled || cut.split?.length) return precheck.stop(cutOffStopLine(cut, false));
+      const cutStop = cutOffStopLine(cut, false);
+      if (cutStop) return precheck.stop(cutStop);
       if (!cut.go) return;
       if (cut.tried && getState) {
         state = getState();
