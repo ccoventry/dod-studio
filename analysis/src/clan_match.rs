@@ -169,9 +169,8 @@ mod tests {
         let mut at = |state: &mut AnalyzerState, secs: u64, message: Option<RoundState>| {
             state.current_time.viewdemo_offset = Duration::from_secs(secs);
             // Time passing is what ends a wait.
-            let tick = dem::types::EngineMessage::SvcTime(dem::types::SvcTime {
-                time: secs as f32,
-            });
+            let tick =
+                dem::types::EngineMessage::SvcTime(dem::types::SvcTime { time: secs as f32 });
             use_clan_match_detection_updates(
                 Duration::from_secs(30),
                 state,
