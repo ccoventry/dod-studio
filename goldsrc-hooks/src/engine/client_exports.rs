@@ -238,9 +238,9 @@ pub(super) unsafe extern "C" fn tramp_get_studio_model_interface(
         return 0;
     }
     let real: GetStudioModelInterfaceFn = unsafe { std::mem::transmute(real) };
-    // Before the client copies the engine's studio API: x-ray's
+    // Before the client copies the engine's studio API: our
     // `StudioDrawPoints` has to be in the copy.
-    unsafe { crate::spec_xray::install(pstudio) };
+    unsafe { crate::studio_draw::install(pstudio) };
     let result = unsafe { real(version, ppinterface, pstudio) };
     if result != 0 && !ppinterface.is_null() {
         // Safety: the client just filled it with its renderer interface,

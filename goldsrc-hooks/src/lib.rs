@@ -542,6 +542,7 @@ mod stair_smoothing;
 mod steam_id;
 mod strafe_twitch;
 mod streaks;
+mod studio_draw;
 mod studio_panel;
 mod studio_pipe;
 mod teammate_info;

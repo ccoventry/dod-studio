@@ -184,7 +184,8 @@ The silhouette is drawn with:
   `p_pschreck_l.mdl` have a masked texture. So for each silhouette draw
   those two flags are cleared in the model's texture table and put back
   right after it (`spec_xray/textures.rs`); the model is the one the client
-  last handed `StudioSetHeader` (studio API slot 35, wrapped like slot 25).
+  last handed `StudioSetHeader` (studio API slot 35, wrapped like slot 25, both
+  in `studio_draw.rs`).
   A masked mesh then fills its whole polygons, which on a weapon is a few
   pixels more silhouette. A model whose textures sit in a separate `T.mdl`
   has none in its header and is left as it is; no stock one with a `T.mdl`
