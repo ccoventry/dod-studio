@@ -1227,7 +1227,7 @@ fn block_headroom(folder: &Path) -> u64 {
 fn windows_drive_note(folder: &Path) -> String {
     let headroom = native::sys::disk::MIN_DRIVE_HEADROOM_BYTES;
     if block_headroom(folder) > headroom {
-        native::messages::windows_drive::kept_free_note(
+        native::messages::windows_drive::kept_free_in_reason(
             native::sys::windows_drive::keep_free_bytes(),
         )
     } else {

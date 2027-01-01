@@ -10,7 +10,7 @@ import { withCommas } from './number_text.js';
  *  any other count (0, 2, 1.5) gets `many`. Pass the number itself, not its
  *  formatted text: `toLocaleString()` can give separators ("1,204") or digits
  *  that aren't ASCII, which don't read back as a number. Format it for the
- *  text separately: `${n.toLocaleString()} ${plural(n, 'file', 'files')}`.
+ *  text separately: `${withCommas(n)} ${plural(n, 'file', 'files')}`.
  *  Both forms are passed in, so irregular words ("copy", "copies") need
  *  nothing more. */
 export function plural(n, one, many) {

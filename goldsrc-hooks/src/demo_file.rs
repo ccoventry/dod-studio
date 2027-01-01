@@ -113,7 +113,8 @@ fn is_demo<R: Read + Seek>(reader: &mut R) -> bool {
         && magic.starts_with(b"HLDEMO")
 }
 
-/// Where one section of a demo's frames (LOADING, then playback) starts.
+/// Where one section of a demo's frames (LOADING, then playback) starts. A
+/// `NextSection` frame ends one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
     /// At this offset in the file.
@@ -123,9 +124,11 @@ pub(crate) enum Section {
 }
 
 /// Where the demo's frames are, section by section: its directory's word, or
-/// for a demo cut off before its directory, LOADING right after the header
-/// and playback right after that, as `viewdemo` reads one
-/// (`crate::demo_directory_reset`). `None` when the file isn't a demo.
+/// for a demo cut off before its directory, LOADING right after the header and
+/// the rest right behind one another, as many as `viewdemo` reads in one
+/// (`crate::demo_directory_reset`): some demos have two `NextSection` frames
+/// in a row between LOADING and playback (#2273). `None` when the file isn't a
+/// demo.
 pub(crate) fn sections<R: Read + Seek>(reader: &mut R) -> Option<Vec<Section>> {
     if let Some(directory) = read_directory(reader) {
         return Some(
@@ -134,7 +137,11 @@ pub(crate) fn sections<R: Read + Seek>(reader: &mut R) -> Option<Vec<Section>> {
                 .collect(),
         );
     }
-    is_demo(reader).then(|| vec![Section::At(HEADER_BYTES), Section::Next])
+    is_demo(reader).then(|| {
+        let mut sections = vec![Section::Next; MAX_ENTRIES as usize];
+        sections[0] = Section::At(HEADER_BYTES);
+        sections
+    })
 }
 
 /// The first LOADING entry's bytes.

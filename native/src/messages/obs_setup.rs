@@ -46,6 +46,27 @@ pub fn scene_switched(scene: &str) -> String {
     format!("🎬 **OBS** — switched to scene `{scene}` (restored afterwards).")
 }
 
+/// OBS is ready to record on after a dropped connection. `sound_heard`: the
+/// warning about OBS's own sound, when not all of it could be muted.
+pub fn set_up_again(sound_heard: Option<&str>) -> String {
+    let (muted, warning) = match sound_heard {
+        None => (", with your own sound muted,", String::new()),
+        Some(warning) => ("", format!(" ⚠️ {warning}")),
+    };
+    format!(
+        "🎬 **OBS** — checked after the dropped connection: on DoD Studio's profile and \
+         scene{muted} for the clips that follow.{warning}"
+    )
+}
+
+/// `ObsError::NotSetUpAgain`.
+pub fn not_set_up_again(why: impl Display) -> String {
+    format!(
+        "the connection to OBS dropped and came back, but DoD Studio couldn't make sure that OBS \
+         records the game again ({why})"
+    )
+}
+
 /// OBS's own desktop sounds and microphones, and what the user put into DoD
 /// Studio's scene, muted while it is used.
 pub fn own_sound_muted(inputs: impl Display) -> String {
@@ -149,6 +170,20 @@ pub fn waits_for_collection(collection: &str) -> String {
     format!(
         "The scene and sound of your OBS scene collection \"{collection}\" go back the next time \
          DoD Studio uses OBS with that collection open."
+    )
+}
+
+pub fn trying_to_reconnect(within_seconds: u64) -> String {
+    format!(
+        "🔌 **OBS** — the connection dropped and OBS doesn't answer yet; trying again for up to \
+         {within_seconds} s."
+    )
+}
+
+pub fn reconnected(after: std::time::Duration) -> String {
+    format!(
+        "🔌 **OBS** — the connection dropped and was re-established after {:.1} s.",
+        after.as_secs_f64()
     )
 }
 

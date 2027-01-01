@@ -1886,6 +1886,16 @@ button.danger-btn:hover:not(:disabled) {
   gap: 8px;
 }
 
+/* One that stays until it is answered or closed (toast.js's `sticky`) stands over the
+   bottom bar, as high as that is just then, so Start Capture Batch isn't under it. */
+#pinned-action-bar {
+  anchor-name: --bottom-bar;
+}
+
+#toast-container:has(.toast-close) {
+  bottom: max(50px, anchor(--bottom-bar top, 0px) + 8px);
+}
+
 /* Toasts are drawn over every dialog's scrim. While Render Batch Interrupted
    waits for its answer, their buttons can't be pressed, so none starts work
    behind it (render_recovery_prompt.js). */
@@ -3799,6 +3809,12 @@ input[type="checkbox"].hd-box-pattern {
   cursor: help;
 }
 
+.highlight-changed-since {
+  color: var(--text-subtle);
+  font-size: 0.85em;
+  cursor: help;
+}
+
 .highlight-merged-badge {
   padding: 1px 4px;
   border: 1px solid var(--warn-deep);
@@ -4130,7 +4146,8 @@ input[type="checkbox"].hd-box-pattern {
   color: var(--ok-lighter);
 }
 
-#rename-table td.rename-note {
+#rename-table td.rename-note,
+#rename-table td .rename-note {
   color: var(--text-muted);
   font-style: italic;
 }

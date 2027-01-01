@@ -110,9 +110,10 @@ export function doneToasts(payload, formatSize) {
  * deps:
  *   confirm() -> Promise<boolean>   the permanent-deletion confirm
  *   render({ choice, whenNeeded, whenNeededEnabled, hint })  paints the controls
+ *   onPicked()                      a choice was made, ahead of onChange(); not one whose confirm was cancelled
  *   onChange()                      persist the settings
  */
-export function createTakeCleanupSetting({ confirm, render, onChange }) {
+export function createTakeCleanupSetting({ confirm, render, onPicked, onChange }) {
   let choice = AFTER_FINISH.KEEP;
   let whenNeeded = false;
 
@@ -144,6 +145,7 @@ export function createTakeCleanupSetting({ confirm, render, onChange }) {
       }
       choice = value;
       paint();
+      onPicked?.();
       onChange?.();
     },
     setWhenNeeded(value) {
@@ -267,12 +269,13 @@ export function initTakeCleanup({ onSettingsChange } = {}) {
       confirmLabel: STRINGS.TAKE_CLEANUP.CONFIRM_BUTTON,
     }),
     render: renderSetting,
+    onPicked: () => { keptChoice = null; },
     onChange: onSettingsChange,
   });
   setting.set(loaded.choice, loaded.whenNeeded);
 
   document.querySelector('#config-take-after-finish')
-    ?.addEventListener('change', (e) => { keptChoice = null; setting.choose(e.target.value); });
+    ?.addEventListener('change', (e) => setting.choose(e.target.value));
   document.querySelector('#config-take-delete-when-needed')
     ?.addEventListener('change', (e) => setting.setWhenNeeded(e.target.checked));
 

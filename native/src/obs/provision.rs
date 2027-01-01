@@ -33,7 +33,9 @@ use std::sync::atomic::AtomicBool;
 use serde_json::json;
 
 use super::borrowed::{Loan, in_use};
-use super::client::{ObsClient, ObsError, ObsPreflight, SETTLE_WAIT_WORTH_LOGGING};
+use super::client::{
+    ObsClient, ObsError, ObsPreflight, RECORD_SETTLE_TIMEOUT, SETTLE_WAIT_WORTH_LOGGING,
+};
 use super::encoder::{self, AdvancedEncoder, ObsRecordingQuality};
 use crate::log_markdown;
 
@@ -125,6 +127,26 @@ pub(super) fn set_up(
     }
 }
 
+/// [`set_up`] once more for the batch that has the `loan`, after its
+/// connection dropped. OBS may have closed and come back on what it last
+/// saved: another profile or scene, or the user's sound heard again. Nothing
+/// says whether it did, so all of it is made sure of, before the next
+/// recording. Fails, with OBS left as it is, while something records or
+/// streams: the user's own, since the batch's last clip gets as long to
+/// finish as before any start.
+///
+/// Gives `own_sound::mute`'s warning, as the first set-up does.
+pub(super) fn set_up_again(
+    client: &mut ObsClient,
+    loan: &mut Loan,
+    (width, height, fps): (i32, i32, i32),
+    quality: ObsRecordingQuality,
+    cancel: &AtomicBool,
+) -> Result<Option<String>, ObsError> {
+    client.refuse_if_busy_within(cancel, RECORD_SETTLE_TIMEOUT)?;
+    ensure_dod_studio_setup(client, loan, width, height, fps, quality)
+}
+
 /// Ensures the dod-studio-owned profile, scene, sources, video settings and
 /// mute state all exist and are correct — creating anything missing,
 /// repairing anything drifted — then switches into the profile and scene.
@@ -137,9 +159,9 @@ pub(super) fn set_up(
 /// resolution, avoiding the double-scale `ObsClient::preflight` otherwise
 /// warns about.
 ///
-/// Callers must call [`refuse_if_busy`] first — this function
-/// assumes that's already been checked and switches live state
-/// unconditionally.
+/// Callers must make sure first that OBS isn't busy
+/// ([`ObsClient::refuse_if_busy`]) — this function assumes that's already
+/// been checked and switches live state unconditionally.
 fn ensure_dod_studio_setup(
     client: &mut ObsClient,
     loan: &mut Loan,

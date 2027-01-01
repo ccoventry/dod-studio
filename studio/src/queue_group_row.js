@@ -51,6 +51,7 @@ function nameCell(view, { expanded, attention, onToggle, onUngroup }) {
   toggle.className = 'demo-group-toggle';
   toggle.textContent = expanded ? '▾' : '▸';
   toggle.title = expanded ? W.HIDE_PARTS : W.SHOW_PARTS;
+  toggle.setAttribute('aria-label', toggle.title);
   toggle.setAttribute('aria-expanded', String(expanded));
   toggle.style.cssText = 'background:transparent;border:none;color:inherit;cursor:pointer;padding:0 2px;';
   toggle.addEventListener('click', (e) => {
