@@ -1,12 +1,14 @@
-//! Running one FFmpeg render: spawning it, turning its `-progress` lines
-//! into updates, stopping it on Cancel, and reporting how it ended. FFmpeg
-//! is polled, never waited on blindly: the cancel flag is checked every
-//! 200 ms while it reads frames and while it exits, and one that stands still
-//! is ended and run once more (`ffmpeg_stall`).
+//! Running one FFmpeg render: looking whether it is there, spawning it,
+//! turning its `-progress` lines into updates, stopping it on Cancel, and
+//! reporting how it ended. FFmpeg is polled, never waited on blindly: the
+//! cancel flag is checked every 200 ms while it reads frames and while it
+//! exits, and one that stands still is ended and run once more
+//! (`ffmpeg_stall`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::task::JoinHandle;
@@ -317,6 +319,51 @@ fn ffmpeg_command(job: &RenderJob, args: &[String], cwd: &Path) -> Command {
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
     cmd
+}
+
+/// How often a job that waits for an answer looks at its cancel flag.
+const CANCEL_POLL: Duration = Duration::from_millis(200);
+
+/// The question to FFmpeg, or the look for it, was given up: the job was
+/// cancelled, or Studio is closing. Not "no filter", which would read as other
+/// settings and clear the segments a stopped render left to resume.
+pub(super) struct GivenUp;
+
+/// Returns once `cancel` is set.
+pub(super) async fn cancelled(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::Relaxed) {
+        tokio::time::sleep(CANCEL_POLL).await;
+    }
+}
+
+/// Whether the job has the FFmpeg it needs, looked for before `check_inputs`.
+/// The look (`is_file`) is off the async worker, and Cancel doesn't wait for
+/// it: a drive that doesn't answer can hold it for 20 seconds, and other
+/// renders with it.
+pub(super) async fn ffmpeg_is_there(
+    job: &RenderJob,
+    is_file: fn(&Path) -> bool,
+) -> Result<bool, GivenUp> {
+    if job.cancel.load(Ordering::Relaxed) {
+        return Err(GivenUp);
+    }
+    // Skip mode never spawns FFmpeg, so a misconfigured FFmpeg path must not
+    // block a plain file copy.
+    if job.is_source_copy || job.config.ffmpeg_path == "ffmpeg" {
+        return Ok(true);
+    }
+    let ffmpeg_path = PathBuf::from(&job.config.ffmpeg_path);
+    let look = tokio::task::spawn_blocking(move || is_file(&ffmpeg_path));
+    let looked = tokio::select! {
+        looked = look => looked,
+        () = cancelled(&job.cancel) => return Err(GivenUp),
+    };
+    // Cancelled since the flag was last read: not "FFmpeg not found".
+    if job.cancel.load(Ordering::Relaxed) || is_exiting() {
+        return Err(GivenUp);
+    }
+    // A look that panicked leaves it to the spawn to say what is wrong.
+    Ok(looked.unwrap_or(true))
 }
 
 /// What the user is told when FFmpeg won't start: where to set it up when
