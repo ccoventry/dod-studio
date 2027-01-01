@@ -76,6 +76,12 @@ impl TakeFolders {
         }
     }
 
+    /// Whether `marker` is the hook's word that it gave up on one of these
+    /// demos: it stopped playing, or never started.
+    pub(super) fn says_demo_skipped(&self, marker: &Marker) -> bool {
+        skipped_demo(&marker.label).is_some_and(|(_, of)| of as usize == self.demo_starts.len())
+    }
+
     /// The place of a demo's clip, both 1-based as the markers count them.
     fn place_of(&self, demo: u32, clip: u32) -> Option<usize> {
         let demo_start = self

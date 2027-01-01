@@ -24,7 +24,7 @@
 
 use crate::capture_manager::{CaptureManifest, CutBy, Records, VerifiedBlock};
 use crate::clip_verdicts::{mark_cut_short, mark_one_cut_short, recording_block};
-use native::capture_engine::clip_verdict::demo_ordinals;
+use native::capture_engine::clip_verdict::{ClipFailure, demo_ordinals};
 use native::log_markdown;
 use native::obs::take_state::{self, PartialTake};
 use native::obs::{Marker, MarkerKind};
@@ -276,7 +276,8 @@ pub(crate) fn apply_obs_not_recorded(
     marked
 }
 
-/// Marks each OBS take Studio never stopped, or that OBS started late, from
+/// Marks each OBS take Studio never stopped, that OBS started late or whose
+/// demo stopped mid-clip, from
 /// the state the session kept beside it (`obs::take_state`), and each whose
 /// state can't be read. Returns how many it marked.
 pub(crate) fn apply_obs_take_states(
@@ -305,6 +306,11 @@ pub(crate) fn apply_obs_take_states(
             continue;
         };
         if !state.recording && state.started_late_ms.is_none() {
+            if state.cut_by_demo_end {
+                // A watched batch says the same of it, from the game's summary.
+                crate::clip_verdicts::mark_clip_failed(v, ClipFailure::NoStop);
+                marked += 1;
+            }
             continue;
         }
         v.captured = false;
@@ -334,6 +340,7 @@ pub(crate) fn apply_obs_take_states(
 mod tests {
     use super::*;
     use crate::test_support::Scratch;
+    use native::capture_engine::clip_verdict::ClipVerdict;
     use native::obs::take_state::ObsTakeState;
     use native::patch::CaptureBlock;
 
@@ -570,6 +577,7 @@ mod tests {
                 salvaged: false,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                cut_by_demo_end: false,
                 lead_ms: None,
                 lead_prompt: false,
                 ran_on_ms: None,
@@ -584,6 +592,7 @@ mod tests {
                 salvaged: false,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                cut_by_demo_end: false,
                 lead_ms: None,
                 lead_prompt: false,
                 ran_on_ms: None,
@@ -598,6 +607,29 @@ mod tests {
         assert_eq!(blocks[1].cut_by, Some(CutBy::StudioClosed));
         // No state file: a whole take.
         assert!(blocks[2].captured);
+    }
+
+    /// Its demo stopped mid-clip and the batch went on, so Studio did stop the
+    /// recording: only the state says that the clip never reached its end.
+    #[test]
+    fn an_obs_take_whose_demo_stopped_mid_clip_is_not_captured() {
+        let takes = Scratch::new("catch_up_obs_demo_stopped");
+        let m = manifest(vec![block(&takes.path().join("b0"), "chain_01", 0, 900)]);
+        std::fs::create_dir_all(&m.blocks[0].take_folder).unwrap();
+        take_state::save(
+            &m.blocks[0].take_folder,
+            ObsTakeState {
+                cut_by_demo_end: true,
+                ..ObsTakeState::default()
+            },
+        );
+        let mut blocks = verified(&m);
+        assert_eq!(apply_obs_take_states(&m, &mut blocks), 1);
+        assert!(!blocks[0].captured && !blocks[0].renderable);
+        assert_eq!(
+            blocks[0].clip_verdict,
+            Some(ClipVerdict::Failed(ClipFailure::NoStop))
+        );
     }
 
     /// A crash or a full drive cut the state file off: what the session saw

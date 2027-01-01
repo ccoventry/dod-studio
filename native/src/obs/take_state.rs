@@ -32,6 +32,8 @@
 //!   an error) while OBS recorded this clip (#2115). The session's last stop
 //!   succeeds, so only the batch knows; its take check writes this once it
 //!   has found the clip (`clip_verdicts::mark_cut_short`).
+//! - **cut by its demo's end**: the demo stopped while OBS recorded this clip,
+//!   and the batch went on with the next one. The clip never reached its end.
 //!
 //! A whole take that started in time, a lead-in ahead, leaves no file. An older Studio that
 //! finds one counts it as part of the take, as it counted the take before.
@@ -89,6 +91,10 @@ pub struct ObsTakeState {
     /// where the batch did, not at the clip's end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut_by_batch_end: bool,
+    /// The demo stopped while OBS recorded this clip and the batch went on
+    /// without its end: the take stops where the session heard of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_by_demo_end: bool,
     /// The most the video runs on past the clip's end, in ms, when its stop
     /// came late (`stop_retry::StoppedClip::ran_on`). Longer than planned
     /// for that reason, it is no worse a take (`hlcr::take_checks`).
@@ -205,6 +211,9 @@ pub enum PartialTake {
     StartedLate { ms: u64 },
     /// The batch ended while this clip recorded (#2115): it stops early.
     CutByBatchEnd,
+    /// The demo stopped while this clip recorded, and the batch went on with
+    /// the next one: the clip's end is missing.
+    CutByDemoEnd,
     /// OBS's stop failed at the clip's end (#2066): may be cut off.
     Salvaged,
     /// Studio never saw this recording stop (it closed mid-clip or while the
@@ -226,13 +235,15 @@ pub enum PartialTake {
 impl ObsTakeState {
     /// Why this take is partial, or `None` for a whole one. One reason per
     /// take, in the order Last Batch names them: a late start, then the
-    /// batch's end cutting the clip, then a failed stop (#2066's order), and a
+    /// batch's or the demo's end cutting the clip, then a failed stop (#2066's order), and a
     /// stop Studio never saw last.
     pub fn partial(&self) -> Option<PartialTake> {
         if let Some(ms) = self.started_late_ms {
             Some(PartialTake::StartedLate { ms })
         } else if self.cut_by_batch_end {
             Some(PartialTake::CutByBatchEnd)
+        } else if self.cut_by_demo_end {
+            Some(PartialTake::CutByDemoEnd)
         } else if self.salvaged {
             Some(PartialTake::Salvaged)
         } else if self.recording {
@@ -405,6 +416,7 @@ mod tests {
                 salvaged: false,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                cut_by_demo_end: false,
                 lead_ms: None,
                 lead_prompt: false,
                 ran_on_ms: None,
@@ -419,6 +431,7 @@ mod tests {
             salvaged: false,
             not_recorded: false,
             cut_by_batch_end: false,
+            cut_by_demo_end: false,
             lead_ms: None,
             lead_prompt: false,
             ran_on_ms: None,
@@ -468,6 +481,7 @@ mod tests {
             salvaged,
             not_recorded: false,
             cut_by_batch_end: false,
+            cut_by_demo_end: false,
             lead_ms: None,
             lead_prompt: false,
             ran_on_ms: None,
@@ -729,6 +743,7 @@ mod tests {
                 salvaged: false,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                cut_by_demo_end: false,
                 lead_ms: None,
                 lead_prompt: false,
                 ran_on_ms: None,
@@ -745,6 +760,7 @@ mod tests {
                 salvaged: true,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                cut_by_demo_end: false,
                 lead_ms: None,
                 lead_prompt: false,
                 ran_on_ms: None,
@@ -765,6 +781,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(PartialTake::CutByBatchEnd).unwrap(),
             serde_json::json!({ "why": "cut_by_batch_end" })
+        );
+        assert_eq!(
+            serde_json::to_value(PartialTake::CutByDemoEnd).unwrap(),
+            serde_json::json!({ "why": "cut_by_demo_end" })
         );
         assert_eq!(
             serde_json::to_value(PartialTake::NotStopped).unwrap(),

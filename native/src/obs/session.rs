@@ -67,6 +67,16 @@ pub struct RecordedBlock {
     pub salvaged: bool,
 }
 
+/// What ended a block's recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BlockEnd {
+    /// The clip's own stop, or the batch's end.
+    Stop,
+    /// The demo stopped before the clip's `STOP_RECORD`: what OBS recorded
+    /// isn't the whole clip.
+    DemoStopped,
+}
+
 /// A clip OBS started recording after the clip's first frame (#1109): its take
 /// is missing the clip's opening, by `late`.
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +123,8 @@ pub struct ObsSession {
     /// `SetRecordDirectory`, add a line to `skipped`, and the run would end
     /// looking successful with an empty take for every block.
     dead: bool,
+    /// The clip whose stop found OBS gone may still be recording there.
+    left_recording: bool,
     /// Why OBS refused to record, when it did (`client::START_REFUSED`), or
     /// couldn't be set up again. Ends the batch like `dead`, with this as the
     /// reason: every later block would be refused the same way, each with
@@ -214,6 +226,7 @@ impl ObsSession {
                 reconnect_within: RECONNECT_WITHIN,
                 cancel,
                 dead: false,
+                left_recording: false,
                 refused: None,
                 take_folders,
                 active: None,
@@ -269,8 +282,14 @@ impl ObsSession {
         self.take_folders.on_marker(marker);
         match marker.kind {
             k if k == TRIGGER_MARKER => self.begin_block(),
-            k if k == STOP_MARKER => self.end_block(),
-            MarkerKind::BatchComplete => self.end_block(),
+            k if k == STOP_MARKER => self.end_block(BlockEnd::Stop),
+            MarkerKind::BatchComplete => self.end_block(BlockEnd::Stop),
+            // The demo stopped mid-clip, so no `STOP_RECORD` comes: without
+            // this OBS records the menu and the next demo's load until the
+            // next clip's trigger.
+            MarkerKind::Other if self.take_folders.says_demo_skipped(marker) => {
+                self.end_block(BlockEnd::DemoStopped);
+            }
             MarkerKind::StartRecord => return self.check_start(marker.at),
             _ => {}
         }
@@ -300,6 +319,7 @@ impl ObsSession {
                 salvaged: false,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                cut_by_demo_end: false,
                 lead_ms: None,
                 lead_prompt: false,
                 ran_on_ms: None,
@@ -314,12 +334,13 @@ impl ObsSession {
 
     fn begin_block(&mut self) {
         if self.active.is_some() {
-            // A second trigger with a recording already running means a
-            // STOP_RECORD was missed. Closing the current one first is the only
-            // way the next block gets its own file rather than being appended
-            // to its predecessor.
+            // A second trigger with a recording already running means the last
+            // clip's STOP_RECORD never came: its demo stopped mid-clip, and no
+            // word of that came either (a patched batch has none). Closing the
+            // current one first is the only way the next block gets its own
+            // file rather than being appended to its predecessor.
             log_markdown(crate::messages::OBS_BLOCK_STARTED_WHILE_RECORDING);
-            self.end_block();
+            self.end_block(BlockEnd::DemoStopped);
         }
         // The batch is ending: the game may be gone already, and the clip
         // reads as not reached.
@@ -395,6 +416,7 @@ impl ObsSession {
                 salvaged: false,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                cut_by_demo_end: false,
                 lead_ms: None,
                 lead_prompt: false,
                 ran_on_ms: None,
@@ -467,7 +489,7 @@ impl ObsSession {
         Ok(())
     }
 
-    fn end_block(&mut self) {
+    fn end_block(&mut self, end: BlockEnd) {
         let Some(dest) = self.active.take() else {
             return;
         };
@@ -486,10 +508,16 @@ impl ObsSession {
             salvaged: false,
             not_recorded: false,
             cut_by_batch_end: false,
+            cut_by_demo_end: end == BlockEnd::DemoStopped,
             lead_ms: self.active_lead_ms.take(),
             lead_prompt: std::mem::take(&mut self.active_lead_prompt),
             ran_on_ms: None,
         };
+        if stopped.cut_by_demo_end {
+            log_markdown(&crate::messages::obs_clip_cut_by_demo_end(
+                take_folder_of(&dest).display(),
+            ));
+        }
         let seconds = self
             .active_since
             .take()
@@ -517,6 +545,7 @@ impl ObsSession {
                 file
             }
             Err(e) => {
+                self.left_recording = self.dead;
                 // Whatever is on disk ends where OBS's recording did, not at
                 // the clip's end: a partial take (#2066). Said before the
                 // salvage, so a file the fold leaves under OBS's own name
@@ -681,6 +710,16 @@ impl ObsSession {
         self.dead || self.refused.is_some()
     }
 
+    /// The batch's last word when OBS is gone for good. Gone with a clip's
+    /// recording running, its stop never answered, OBS may record on.
+    pub fn lost_reason(&self) -> &'static str {
+        if self.left_recording {
+            crate::messages::OBS_LOST_WHILE_RECORDING_REASON
+        } else {
+            crate::messages::OBS_LOST_REASON
+        }
+    }
+
     /// Whether a block's recording is running. False after a block whose
     /// start failed, which records nothing (#2071). Not
     /// `ObsClient::is_recording`, which asks OBS.
@@ -718,6 +757,7 @@ impl ObsSession {
             reconnect_within: Duration::ZERO,
             cancel: Arc::new(AtomicBool::new(false)),
             dead: true,
+            left_recording: false,
             refused: None,
             take_folders: TakeFolders::default(),
             active: None,
@@ -781,7 +821,7 @@ impl ObsSession {
     /// Stops anything still recording and gives the user their own OBS setup
     /// back ([`Loan`]). Gives the warning for the user when that has to wait.
     pub fn finish(&mut self) -> Option<String> {
-        self.end_block();
+        self.end_block(BlockEnd::Stop);
         *lock_or_recover(&self.client) = None;
         self.loan.take()?.give_back()
     }
@@ -833,6 +873,7 @@ impl ObsSession {
             reconnect_within: Duration::ZERO,
             cancel: Arc::new(AtomicBool::new(false)),
             dead: false,
+            left_recording: false,
             refused: None,
             take_folders: TakeFolders::default(),
             active: Some(dest.to_path_buf()),

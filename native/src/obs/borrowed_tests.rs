@@ -882,6 +882,30 @@ fn a_studio_starting_up_leaves_obs_to_another_studios_batch() {
     obs.assert_own_setup();
 }
 
+/// A killed Studio's lock can outlive it by a moment: the next start waits for
+/// it rather than leave the user's OBS as the batch had it.
+#[test]
+fn a_start_up_waits_for_a_lock_let_go_of_late() {
+    let obs = UsersObs::new();
+    let killed = lock_file(&obs.fake.url).unwrap();
+    killed.try_lock().unwrap();
+    let let_go = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        killed.unlock().unwrap();
+    });
+    assert!(Loan::take(&obs.fake.url, "").is_none());
+    assert!(Loan::take_within(&obs.fake.url, "", LOCK_LET_GO_WAIT).is_some());
+    let_go.join().unwrap();
+}
+
+/// One that is really in use is given up on.
+#[test]
+fn a_start_up_gives_up_on_an_obs_in_use() {
+    let obs = UsersObs::new();
+    let _in_use = Loan::take(&obs.fake.url, "").unwrap();
+    assert!(Loan::take_within(&obs.fake.url, "", Duration::from_millis(120)).is_none());
+}
+
 #[test]
 fn a_batch_is_refused_while_a_check_has_obs() {
     let obs = UsersObs::new();

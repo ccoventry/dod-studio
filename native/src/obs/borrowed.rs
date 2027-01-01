@@ -37,6 +37,13 @@ use crate::messages::obs_setup;
 /// `batch_close_prompt.js`). What is left then stays owed.
 const GIVE_BACK_LIMIT: Duration = Duration::from_secs(8);
 
+/// How long a start-up waits for the OBS lock. Windows can let go of it a
+/// moment after the Studio that held it was killed, and giving up at once
+/// left the user's OBS muted until it was next used.
+const LOCK_LET_GO_WAIT: Duration = Duration::from_secs(2);
+/// How often that wait looks.
+const LOCK_POLL: Duration = Duration::from_millis(50);
+
 /// What one OBS is owed.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -97,6 +104,18 @@ impl Loan {
             checked: false,
             lock,
         })
+    }
+
+    /// [`Self::take`], trying again for up to `wait` while another has it.
+    fn take_within(address: &str, password: &str, wait: Duration) -> Option<Self> {
+        let give_up_at = Instant::now() + wait;
+        loop {
+            let loan = Self::take(address, password);
+            if loan.is_some() || Instant::now() >= give_up_at {
+                return loan;
+            }
+            std::thread::sleep(LOCK_POLL);
+        }
     }
 
     /// OBS is about to leave the profile `from`, which has these sound
@@ -247,7 +266,7 @@ pub(super) fn in_use(address: &str) -> bool {
 /// Puts back what a Studio that was killed left changed, if anything: asked
 /// at start-up, once OBS is known not to be recording.
 pub(super) fn give_back_leftovers(client: &mut ObsClient, address: &str, password: &str) {
-    let Some(mut loan) = Loan::take(address, password) else {
+    let Some(mut loan) = Loan::take_within(address, password, LOCK_LET_GO_WAIT) else {
         return log_markdown(obs_setup::LEFT_TO_OTHER_LOAN);
     };
     if loan.owed == Owed::default() {

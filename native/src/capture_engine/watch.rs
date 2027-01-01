@@ -906,7 +906,7 @@ impl<'a> BatchWatch<'a> {
             self.failure_reason = Some(why.to_string());
         } else {
             log_markdown(messages::OBS_UNREACHABLE_LOG);
-            self.failure_reason = Some(messages::OBS_LOST_REASON.into());
+            self.failure_reason = Some(session.lost_reason().into());
         }
         // The game itself is fine: a borrowed one (#725) is left open at its
         // menu, as on Cancel (#1231).

@@ -28,7 +28,9 @@ use std::time::Instant;
 
 use native::capture_engine::ClipSummary;
 use native::capture_engine::GameFreeze;
-use native::capture_engine::clip_verdict::{self, ClipVerdict, demo_ordinals, recording_order};
+use native::capture_engine::clip_verdict::{
+    self, ClipFailure, ClipVerdict, demo_ordinals, recording_order,
+};
 use native::hlcr::take_plan::TakePlan;
 use native::log_markdown;
 
@@ -262,21 +264,10 @@ fn mark_verdicts(
         {
             continue;
         }
-        block.clip_verdict = Some(verdict);
         match verdict {
-            ClipVerdict::Failed(why) => {
-                block.captured = false;
-                block.renderable = false;
-                // The game's own failure is why there is no video (#2082):
-                // a clip it never recorded never started FFmpeg either.
-                block.no_video = false;
-                log_markdown(&crate::messages::capture::take_verify_clip_failed(
-                    &block.take_key,
-                    why,
-                    &block.take_folder,
-                ));
-            }
+            ClipVerdict::Failed(why) => mark_clip_failed(block, why),
             ClipVerdict::Short(s) => {
+                block.clip_verdict = Some(verdict);
                 short += usize::from(block.captured);
                 log_markdown(&crate::messages::capture::take_verify_clip_short(
                     &block.take_key,
@@ -286,6 +277,22 @@ fn mark_verdicts(
         }
     }
     short
+}
+
+/// Marks a take whose clip failed as not captured, not renderable, and says
+/// why.
+pub(crate) fn mark_clip_failed(block: &mut VerifiedBlock, why: ClipFailure) {
+    block.clip_verdict = Some(ClipVerdict::Failed(why));
+    block.captured = false;
+    block.renderable = false;
+    // The game's own failure is why there is no video (#2082): a clip it
+    // never recorded never started FFmpeg either.
+    block.no_video = false;
+    log_markdown(&crate::messages::capture::take_verify_clip_failed(
+        &block.take_key,
+        why,
+        &block.take_folder,
+    ));
 }
 
 /// Puts the game's reason on each clip without a take whose demo the hook's
