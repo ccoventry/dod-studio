@@ -30,6 +30,15 @@ async function answer(page, { n, verdict, note }) {
   }, [{ kind: 'answer', verdict, note, ...range }, note && { kind: 'edit', note, ...range }]);
 }
 
+/** Sends the open demo to the game for review, and has the game say that it started. Only then is
+ *  an answer known to be newer than the mark it meets: one from before keeps what Studio has. */
+async function startReview(page) {
+  await side(page).getByRole('button', { name: 'Review this demo' }).click();
+  const sent = () => page.evaluate(() => window.__mockInvocations.findLast((c) => c.cmd === 'start_highlight_review')?.args.reviewId);
+  await expect.poll(sent).toBeTruthy();
+  await page.evaluate((id) => window.__mockEmit('review_event', { kind: 'started', id }), await sent());
+}
+
 /** The words of `line` with less than 4.5 to 1 between them and what is behind them. */
 const faint = (line) => line.evaluate((item) => {
   const rgb = (text) => text.match(/[\d.]+/g).map(Number);
@@ -370,6 +379,7 @@ test('a line says what was changed about it elsewhere', async ({ page }) => {
   await expect(line.locator('.highlights-state-word')).toBeHidden();
   await expect(line.getByRole('button', { name: 'Tick for capture' })).toBeVisible();
   // A Keep answered No in the game.
+  await startReview(page);
   await answer(page, { n: 2, verdict: 'no' });
   await expect(chosen(lines(page).nth(2))).toHaveText('Skip');
   await expect(lines(page).nth(2).locator('.highlights-state-word')).toBeHidden();
@@ -378,6 +388,7 @@ test('a line says what was changed about it elsewhere', async ({ page }) => {
 
 test('a note being typed goes on while the game answers for others, and the arrows stay in it', async ({ page }) => {
   await bootSide(page);
+  await startReview(page);
   const line = lines(page).nth(4);
   await arrow(line).click();
   const note = line.getByRole('textbox', { name: 'Note' });
@@ -407,9 +418,9 @@ test('a note being typed goes on while the game answers for others, and the arro
   await answer(page, { n: 0, verdict: 'maybe' });
   await expect(chosen(lines(page).nth(0))).toHaveText('Maybe');
   await expect(mark(line, 'Maybe')).toBeFocused();
-  // One the game wrote for this highlight is in its box.
+  // One the game wrote for this highlight is in its box, after the one typed here meanwhile.
   await answer(page, { n: 4, verdict: 'yes', note: 'From the game' });
-  await expect(note).toHaveValue('From the game');
+  await expect(note).toHaveValue('Across the bridge / From the game');
 });
 
 test('a press right after typing does what it was on', async ({ page }) => {
