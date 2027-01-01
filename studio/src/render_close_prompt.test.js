@@ -84,6 +84,15 @@ describe('confirmCloseDuringRenders', () => {
     expect(opts.confirmLabel).toBe('Stop all and close');
   });
 
+  it('promises no removed file when an update asks, whose installer ends Studio too soon for that (#2206)', async () => {
+    await confirmCloseDuringRenders({ fetchJobs: async () => rows('Rendering'), log: vi.fn(), forUpdate: true });
+    expect(dialog.calls[0].message).toBe(s.message(1, false, true));
+    for (const [running, combining] of [[1, false], [3, false], [0, true], [1, true]]) {
+      expect(s.message(running, combining, true)).not.toMatch(/removes/);
+      expect(s.message(running, combining)).toMatch(/removes/);
+    }
+  });
+
   it('says one render or several in plain words', () => {
     expect(s.message(1)).toMatch(/^A render is running\./);
     expect(s.message(3)).toMatch(/^3 renders are running\./);

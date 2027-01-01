@@ -35,6 +35,7 @@ use tokio::process::Command;
 
 use crate::hlcr::ffmpeg_stall::{StallWatch, progress_advanced};
 use crate::hlcr::scanner;
+use crate::sys::child_job::FfmpegFamily;
 
 /// The folder inside a take that holds every stream's cached frames.
 pub const PREVIEW_DIR: &str = "dodstudio_preview";
@@ -300,6 +301,9 @@ pub async fn run_ffmpeg_stall_watched(
         crate::messages::FFMPEG_TAKE_FRAMES,
     )
     .map_err(|e| crate::messages::labeled("FFmpeg", e))?;
+    // Held for the whole run: nothing FFmpeg starts is meant to outlive it, or
+    // it would keep the take's files open when the take is deleted (#2013).
+    let family = FfmpegFamily::of(&child, crate::messages::FFMPEG_TAKE_FRAMES);
     // Both pipes drain while FFmpeg runs, so a long report (signalstats
     // prints a line per frame) can't fill a pipe and stall it.
     let (line_tx, mut line_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -323,14 +327,17 @@ pub async fn run_ffmpeg_stall_watched(
         let advanced = take_lines(&mut out);
         let stalled = watch.turn(Instant::now(), advanced);
         if cancel.load(Ordering::Relaxed) {
+            family.end().await;
             let _ = child.kill().await;
             return Err(cancelled_error());
         }
         if started.elapsed() > timeout {
+            family.end().await;
             let _ = child.kill().await;
             return Err(crate::messages::take_frames_timed_out(timeout.as_secs()));
         }
         if let Some(limit) = stalled {
+            family.end().await;
             let _ = child.kill().await;
             return Err(crate::messages::take_frames_stalled(limit.as_secs()));
         }
@@ -759,6 +766,37 @@ mod tests {
         };
         let (_, seen_in_job) = tokio::join!(run, watch);
         assert!(seen_in_job);
+    }
+
+    /// The FFmpeg on PATH may only start the real one (Chocolatey, Scoop). A
+    /// stopped check ends both: Delete Take stops it so that nothing holds the
+    /// take's files (#2273).
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_stopped_check_ends_the_ffmpeg_behind_a_shim_too() {
+        use crate::hlcr::ffmpeg_stand_in::{Does, Runs, SHIM_WAIT_SECS, StandIn};
+        let root = crate::test_support::Scratch::new("take_frames_shim");
+        let runs = Runs {
+            writes: &[Does::IsAShim],
+            ..Runs::default()
+        };
+        let ffmpeg = StandIn::new(root.path(), runs);
+        let cancel = AtomicBool::new(false);
+        let args = [root.join("out.png").to_string_lossy().into_owned()];
+        let began = Instant::now();
+        let run = run_ffmpeg(&ffmpeg.path, &args, &cancel, Duration::from_secs(60));
+        let (stopped, ()) = tokio::join!(run, async {
+            while !ffmpeg.real_one_runs() && began.elapsed().as_secs() < SHIM_WAIT_SECS {
+                tokio::time::sleep(Duration::from_millis(16)).await;
+            }
+            cancel.store(true, Ordering::Relaxed);
+        });
+        assert!(is_cancelled(&stopped.unwrap_err()));
+        assert!(!ffmpeg.real_one_runs());
+        assert!(
+            began.elapsed() < Duration::from_secs(SHIM_WAIT_SECS),
+            "it may have ended by itself"
+        );
     }
 
     #[test]

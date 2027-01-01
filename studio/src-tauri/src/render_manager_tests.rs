@@ -674,7 +674,7 @@ fn a_takes_rows_are_found_by_any_spelling_of_its_folder() {
     ] {
         assert_eq!(manager.take_statuses(spelled), ["Rendering"], "{spelled}");
         assert!(manager.drop_idle_take_rows(spelled).is_err(), "{spelled}");
-        assert!(manager.drop_take_rows(&[spelled.to_string()]).is_err());
+        assert!(manager.take_rows_of(&[spelled.to_string()]).is_err());
         let several = ["D:/elsewhere".to_string(), spelled.to_string()];
         let statuses = manager.statuses_of_takes(&several);
         assert_eq!(statuses, [vec![], vec!["Rendering".to_string()]]);
@@ -688,7 +688,7 @@ fn a_deleted_takes_rows_go_by_any_spelling_of_its_folder() {
     const SPELLED: &str = "D:/captures/s/b/TAKE0000/";
     let drops: [Drop; 2] = [
         |manager| manager.drop_idle_take_rows(SPELLED),
-        |manager| manager.drop_take_rows(&[SPELLED.to_string()]),
+        |manager| manager.take_rows_of(&[SPELLED.to_string()]).map(drop),
     ];
     for (i, drop) in drops.into_iter().enumerate() {
         let (manager, _dir, _path) = recovered_manager(&format!("rm_spelling_drop_{i}"));
@@ -716,6 +716,121 @@ fn a_rows_recovery_entry_is_found_by_any_spelling_of_its_folder() {
     let mut held = lock_or_recover(&manager.render_session);
     let session = held.as_mut().unwrap();
     assert!(autosave::autosave_entry(session, &clip).is_some());
+}
+
+fn take_of(manager: &RenderManager, folder_end: char) -> String {
+    let id = id_of(manager, folder_end);
+    let jobs = lock_or_recover(&manager.jobs);
+    let job = jobs.iter().find(|j| j.id == id).expect("a row");
+    job.clip.take_folder.clone()
+}
+
+/// Each row's take (its folder's last letter) and status, in list order.
+fn rows_of(manager: &RenderManager) -> Vec<(char, String)> {
+    lock_or_recover(&manager.jobs)
+        .iter()
+        .map(|j| (j.clip.take_folder.chars().last().unwrap(), j.status.clone()))
+        .collect()
+}
+
+/// Four takes, of which b and d are queued.
+fn four_takes(tag: &str) -> (RenderManager, crate::test_support::Scratch, PathBuf) {
+    recovered_manager_of(
+        tag,
+        vec![
+            autosave_job("a", AutosaveJobStatus::Completed, true),
+            autosave_job("b", AutosaveJobStatus::Pending, true),
+            autosave_job("c", AutosaveJobStatus::Completed, true),
+            autosave_job("d", AutosaveJobStatus::Pending, true),
+        ],
+    )
+}
+
+/// A take Delete Take couldn't delete is still on disk, so its row goes back
+/// where it was; the one that went stays off the list (#2273). A queued render
+/// left the queue with the delete, as the question before it says.
+#[test]
+fn a_take_that_could_not_be_deleted_keeps_its_place_in_the_list() {
+    let (manager, _dir, _path) = four_takes("rm_delete_failed");
+    let [a, b, c] = ['a', 'b', 'c'].map(|take| take_of(&manager, take));
+    let taken = manager.take_rows_of(&[a, b.clone(), c.clone()]).unwrap();
+    assert_eq!(rows_of(&manager), [('d', "Queued".to_string())]);
+
+    let stayed = [b, c];
+    assert_eq!(manager.put_back(taken, &stayed), stayed);
+    let listed = [('b', "Cancelled"), ('c', "Finished"), ('d', "Queued")];
+    assert_eq!(rows_of(&manager), listed.map(|(t, s)| (t, s.to_string())));
+}
+
+/// The row before them was removed meanwhile.
+#[test]
+fn rows_that_stood_together_come_back_in_order() {
+    let (manager, _dir, _path) = four_takes("rm_delete_order");
+    let [b, c] = ['b', 'c'].map(|take| take_of(&manager, take));
+    let taken = manager.take_rows_of(&[b.clone(), c.clone()]).unwrap();
+    let a = id_of(&manager, 'a');
+    manager.remove_ended_row(&a).unwrap();
+    manager.put_back(taken, &[b, c]);
+    let order: Vec<char> = rows_of(&manager)
+        .into_iter()
+        .map(|(take, _)| take)
+        .collect();
+    assert_eq!(order, ['d', 'b', 'c']);
+}
+
+/// The last row leaves the list while the other's delete is tried: that one
+/// can still be rendered with the settings it was queued with (#2273).
+#[test]
+fn the_only_take_can_be_rendered_after_a_failed_delete() {
+    let (manager, _dir, path) = recovered_manager("rm_delete_only");
+    let b = take_of(&manager, 'b');
+    let taken = manager.take_rows_of(std::slice::from_ref(&b)).unwrap();
+    let a = id_of(&manager, 'a');
+    manager.remove_ended_row(&a).unwrap();
+    settle_batch_state_to(&manager, &path);
+
+    manager.put_back(taken, &[b]);
+    assert!(start(&manager, &path).is_err(), "it isn't queued");
+    manager.reset_ended_rows(&path, |_| true).unwrap();
+    let (_config, starting) = start(&manager, &path).expect("starts");
+    assert_eq!(starting, 1);
+}
+
+/// A take listed `D:/Captures/...` and deleted as `D:\Captures\...` is one
+/// take: its row comes back, and not beside one a scan listed meanwhile.
+#[test]
+fn a_row_comes_back_by_any_spelling_of_its_folder() {
+    for listed_again in [false, true] {
+        let (manager, _dir, _path) = four_takes(&format!("rm_delete_spelling_{listed_again}"));
+        lock_or_recover(&manager.jobs)[1].clip.take_folder = "D:/Captures/s/b".to_string();
+        let spelled = [r"d:\captures\s\b".to_string()];
+        let taken = manager.take_rows_of(&spelled).unwrap();
+        assert_eq!(row_count(&manager), 3);
+        if listed_again {
+            let mut row = lock_or_recover(&manager.jobs)[0].clone();
+            row.clip.take_folder = r"D:\Captures\s\b".to_string();
+            lock_or_recover(&manager.jobs).push(row);
+        }
+        let back = manager.put_back(taken, &spelled);
+        assert_eq!(back.is_empty(), listed_again);
+        assert_eq!(row_count(&manager), 4);
+    }
+}
+
+/// Clear Queue during the delete means the rows that were out, too: one that
+/// has emptied the list, and one that waits for the batch's end.
+#[test]
+fn a_cleared_list_gets_no_row_of_a_failed_delete() {
+    for running in [false, true] {
+        let (manager, _dir, path) = recovered_manager("rm_delete_cleared");
+        let b = take_of(&manager, 'b');
+        let taken = manager.take_rows_of(std::slice::from_ref(&b)).unwrap();
+        manager.is_rendering.store(running, Ordering::SeqCst);
+        manager.clear_or_defer(&path);
+        let left = row_count(&manager);
+        assert_eq!(manager.put_back(taken, &[b]), Vec::<String>::new());
+        assert_eq!(row_count(&manager), left);
+    }
 }
 
 /// In that same moment the capture beside it and take cleanup still see a
@@ -3658,4 +3773,17 @@ fn a_scan_with_no_batch_leaves_the_recovery_file_free() {
     let (manager, _dir, path) = fresh_manager("rm_two_studios_scan");
     scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
     drop(another_studio_has(&path));
+}
+
+/// Start makes room on the export folders the renders will go to, not on an
+/// unplugged one. It needs an `AppHandle`, so the source is checked.
+#[test]
+fn a_start_makes_room_on_connected_export_folders_only() {
+    let source = include_str!("render_manager.rs");
+    let (_, making_room) = source.split_once("state.makes_room_for_start(").unwrap();
+    let (making_room, _) = making_room.split_once("make_room_at_batch_start(").unwrap();
+    assert!(
+        making_room.contains("let targets = native::hlcr::renderer::connected_export_folders(")
+    );
+    assert!(making_room.contains(" targets,"));
 }

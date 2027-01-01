@@ -23,12 +23,135 @@ const STILL_OPEN_AFTER_DESTROY_MS = 10000;
 const CLOSE_FAILED_TOAST_MS = 6000;
 
 /**
+ * Makes prepareToQuit, everything between a press of the updater's Restart to
+ * Apply or Download & Install and Studio's end, which comes without a close
+ * request (#2206): running renders or a combine, then a protocol-47 convert,
+ * asked about as closing asks; then the unsaved-changes prompt with its Close
+ * wording (Save has already written the file inside the modal; Don't Save goes
+ * on as-is); then the review marks and a settings edit still in a focused field
+ * are saved, and the activity log's queued lines sent, which the end would
+ * drop (#2012). It resolves false when the user cancels a question, or when one
+ * of the two saves keeps Studio open (createFinalSaves). The window
+ * close shares the questions and the two saves but runs them itself, already
+ * marked as closing (startCloseGuard). A running batch is each caller's own
+ * question: the close asks it, the updater's batch guard refuses. The closing
+ * flag is the updater's too.
  * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
  *   from project_session.js, flushReviewLibrary() writes the review marks
  *   still queued, asks when it can't, and resolves false when the user keeps
- *   Studio open (a rejection is logged and the close goes on),
+ *   Studio open (a rejection is logged and Studio still ends),
  *   persistAppSettings() saves the settings file and answers
  *   { failed, error } (settings_sync.js).
+ */
+export function createPrepareToQuit({ needsSavePrompt, requestUnsavedChangesConfirmation, flushReviewLibrary, persistAppSettings }) {
+  const startFinalSaves = createFinalSaves({
+    flushReviewLibrary,
+    persistAppSettings,
+    stayedOpenText: STRINGS.UPDATE_SETTINGS_NOT_SAVED,
+    wentOnLog: STRINGS.UPDATE_SETTINGS_NOT_SAVED_LOG,
+  });
+  return async function prepareToQuit() {
+    if (!(await confirmQuit({ needsSavePrompt, requestUnsavedChangesConfirmation, forUpdate: true }))) return false;
+    const finalSaves = startFinalSaves();
+    if (!(await finalSaves())) return false;
+    await drainFrontendLog();
+    return true;
+  };
+}
+
+/**
+ * The two saves before Studio ends: the review marks still queued, then the
+ * settings. Marks that can't be written are asked about (#2439): when the user
+ * keeps Studio open over them, the settings aren't tried. A settings save that
+ * fails keeps Studio open too, with a sticky toast that says why and what the
+ * next try does (#2012); from then on a try goes on even if its save fails
+ * again, until one of these saves works or the user keeps Studio open over
+ * the marks (an ordinary settings save in between doesn't count). So a save
+ * that can never work (a read-only settings folder) can't keep Studio from
+ * ending, the same rule as a batch that does not stop (batch_close_prompt.js,
+ * #1835).
+ * @param {object} options  flushReviewLibrary() and persistAppSettings() as
+ *   createPrepareToQuit takes them; stayedOpenText(saveFailed) and
+ *   wentOnLog(error) are the toast and the activity-log line for this way of
+ *   ending Studio; onStayOpen() runs when Studio stays open, before that toast.
+ * @returns {() => () => Promise<boolean>} call it as Studio's end starts: it
+ *   takes the last toast down and returns the saves, which resolve false when
+ *   Studio must stay open.
+ */
+function createFinalSaves({ flushReviewLibrary, persistAppSettings, stayedOpenText, wentOnLog, onStayOpen = () => {} }) {
+  let toldNotSaved = false;
+  let notSavedToast = null;
+  return () => {
+    notSavedToast?.remove();
+    notSavedToast = null;
+    const goOnUnsaved = toldNotSaved;
+    return async () => {
+      if (!(await flushMarks(flushReviewLibrary))) {
+        // The settings weren't tried this time, so the next try that can't
+        // save them says so again rather than going on without them.
+        toldNotSaved = false;
+        onStayOpen();
+        return false;
+      }
+      let saved;
+      try {
+        saved = await persistAppSettings();
+      } catch (err) {
+        // A save that throws (a field read before its try) is a failed save
+        // too: the same toast, and the error with its stack in the log.
+        logFrontendEvent(STRINGS.CLOSE_SETTINGS_SAVE_THREW_LOG(err?.message ?? String(err), err?.stack ?? STRINGS.ERROR_REPORTER.NO_STACK));
+        saved = { failed: true, error: err?.message ?? err };
+      }
+      toldNotSaved = !!saved?.failed;
+      if (!saved?.failed) return true;
+      if (goOnUnsaved) {
+        logFrontendEvent(wentOnLog(saved.error));
+        return true;
+      }
+      // Says why the save failed itself: saveSettings' own toast is held back
+      // while Studio is closing, and gone in seconds otherwise. Sticky, as the
+      // batch's stay-open toast is (#1835): it says what the next try does. A
+      // second try's isn't shown again, so the first one's stays the one to
+      // take down.
+      onStayOpen();
+      notSavedToast = showToast(stayedOpenText(STRINGS.IPC.settingsSaveFailed(saved.error)), 'error', 0, { sticky: true }) ?? notSavedToast;
+      return false;
+    };
+  };
+}
+
+/** prepareToQuit's questions, which the window close asks too: it saves after
+ *  them itself, already marked as closing (#2012). `forUpdate`: an update asks.
+ *  Resolves false when the user cancels one. */
+async function confirmQuit({ needsSavePrompt, requestUnsavedChangesConfirmation, forUpdate = false }) {
+  // Renders and a combine can't go on without Studio: ending it stops them
+  // (#1439, #1496).
+  if (!(await confirmCloseDuringRenders({ isCombining: isCombineRunning, forUpdate }))) return false;
+  // A protocol-47 Convert or Undo renames the user's demos: it stops after
+  // the demo it is on (#1553).
+  if (!(await confirmCloseDuringP47())) return false;
+  // Project state changed since the last save: offer save, discard or cancel.
+  // 'save' already wrote the file inside the modal's Save button handler;
+  // 'discard' goes on as-is either way.
+  return !needsSavePrompt() || !!(await requestUnsavedChangesConfirmation({ closing: true }));
+}
+
+/** Writes the queued review marks before Studio ends. Resolves false when they
+ *  can't be written and the user keeps Studio open. On its own: a flush that
+ *  fails must not stop the settings save or the close, or leave the closing
+ *  flag on with Studio open, and the toast is about the settings, so it isn't
+ *  the save's try either. */
+async function flushMarks(flushReviewLibrary) {
+  try {
+    return (await flushReviewLibrary()) !== false;
+  } catch (err) {
+    logFrontendEvent(STRINGS.CLOSE_REVIEW_FLUSH_FAILED_LOG(err?.message ?? String(err), err?.stack ?? STRINGS.ERROR_REPORTER.NO_STACK));
+    return true;
+  }
+}
+
+/**
+ * @param {object} app  as createPrepareToQuit takes it.
  */
 export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation, flushReviewLibrary, persistAppSettings }) {
   // A wrapper that dropped the save's answer kept Studio closing on a failed
@@ -42,82 +165,32 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
   // data-loss case).
   const appWindow = getCurrentWindow();
   let stillOpenTimer = null;
-  // Set when a close's settings save failed and Studio stayed open: the next
-  // close quits even if its save fails too, so a save that can never work (a
-  // read-only settings folder) can't keep Studio from closing. The same rule
-  // as a batch that does not stop (batch_close_prompt.js, #1835).
-  let saveFailedOnLastClose = false;
-  // The sticky toast that said so, taken down when the next close starts.
-  let notSavedToast = null;
+  const startFinalSaves = createFinalSaves({
+    flushReviewLibrary,
+    persistAppSettings,
+    stayedOpenText: STRINGS.CLOSE_SETTINGS_NOT_SAVED,
+    wentOnLog: STRINGS.CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG,
+    onStayOpen: () => {
+      setClosing(false);
+      takeOpenFilesAgain();
+    },
+  });
   appWindow.onCloseRequested(async (event) => {
     event.preventDefault();
     // A running batch first: closing leaves it unwatched (#545).
     if (!(await confirmCloseDuringBatch({ isRunning: isCaptureRunning, isCancelled: isCaptureCancelled, batchId: batchSerial }))) return;
-    // Renders and a combine can't go on without Studio: closing stops them
-    // (#1439, #1496).
-    if (!(await confirmCloseDuringRenders({ isCombining: isCombineRunning }))) return;
-    // A protocol-47 Convert or Undo renames the user's demos: it stops after
-    // the demo it is on (#1553).
-    if (!(await confirmCloseDuringP47())) return;
-    // Project state changed since the last save: offer save, discard or cancel.
-    if (needsSavePrompt()) {
-      const outcome = await requestUnsavedChangesConfirmation({ closing: true });
-      if (!outcome) return; // Cancel — leave the window open
-      // 'save' already wrote the file inside the modal's Save button
-      // handler; 'discard' falls through to close as-is either way.
-    }
+    if (!(await confirmQuit({ needsSavePrompt, requestUnsavedChangesConfirmation }))) return;
     // Studio is going now: a call racing the webview's teardown is logged
     // without an error toast (#2012). A save that fails leaves Studio open,
     // so its errors show again.
     clearTimeout(stillOpenTimer);
-    notSavedToast?.remove();
-    notSavedToast = null;
+    const finalSaves = startFinalSaves();
     setClosing(true);
     const generation = closingGeneration();
-    const quitEvenIfUnsaved = saveFailedOnLastClose;
     // A file opened from Explorer from here on opens in a new window, not in
     // this one while it saves and goes (#2080).
     await stopTakingOpenFiles();
-    // On its own: a flush that fails must not stop the settings save or the
-    // close, or leave the closing flag on with Studio open, and the toast
-    // below is about the settings, so it isn't the save's try either.
-    try {
-      if ((await flushReviewLibrary()) === false) {
-        // The settings weren't tried this time, so the next close that can't
-        // save them says so again rather than quitting without them.
-        saveFailedOnLastClose = false;
-        setClosing(false);
-        takeOpenFilesAgain();
-        return;
-      }
-    } catch (err) {
-      logFrontendEvent(STRINGS.CLOSE_REVIEW_FLUSH_FAILED_LOG(err?.message ?? String(err), err?.stack ?? STRINGS.ERROR_REPORTER.NO_STACK));
-    }
-    let saved;
-    try {
-      saved = await persistAppSettings();
-    } catch (err) {
-      // A save that throws (a field read before its try) is a failed save
-      // too: the same toast, and the error with its stack in the log.
-      logFrontendEvent(STRINGS.CLOSE_SETTINGS_SAVE_THREW_LOG(err?.message ?? String(err), err?.stack ?? STRINGS.ERROR_REPORTER.NO_STACK));
-      saved = { failed: true, error: err?.message ?? err };
-    }
-    if (saved?.failed) {
-      if (!quitEvenIfUnsaved) {
-        // saveSettings' own toast was held back as Studio was closing, so
-        // this one says why the save failed and that Studio stayed open.
-        // Sticky, as the batch's stay-open toast is (#1835): it says what
-        // the next close does. A second close's isn't shown again, so the
-        // first one's stays the one to take down.
-        saveFailedOnLastClose = true;
-        setClosing(false);
-        takeOpenFilesAgain();
-        notSavedToast = showToast(STRINGS.CLOSE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed(saved.error)), 'error', 0, { sticky: true }) ?? notSavedToast;
-        return;
-      }
-      logFrontendEvent(STRINGS.CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG(saved.error));
-    }
-    saveFailedOnLastClose = false;
+    if (!(await finalSaves())) return;
     // The activity log's lines go one at a time, so the close's last ones
     // (a held-back toast, "Closed without saving the settings") are still
     // queued here: destroying the window now would drop them (#2012).

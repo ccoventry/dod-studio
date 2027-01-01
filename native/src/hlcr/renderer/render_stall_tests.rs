@@ -326,14 +326,9 @@ async fn another_ffmpeg_starts_the_render_from_the_beginning() {
     assert_eq!(bench.videos().len(), 1);
 }
 
-/// Cancel needs no limit to run out, and is no second try.
-#[tokio::test]
-async fn cancel_ends_an_ffmpeg_that_stands_still() {
-    let runs = Runs {
-        writes: &[Does::StopsUnfinished],
-        ..Runs::default()
-    };
-    let bench = Bench::new("cancel", false, runs);
+/// A render with the usual limit, cancelled as soon as `ready` says so: its
+/// updates.
+async fn cancelled_when(bench: &Bench, ready: impl Fn() -> bool) -> Vec<RenderUpdate> {
     let config = RenderConfig {
         stall_limit: StallLimit::default(),
         ..bench.config.clone()
@@ -350,16 +345,49 @@ async fn cancel_ends_an_ffmpeg_that_stands_still() {
     );
     let began = Instant::now();
     tokio::join!(ends_in_time(job), async {
-        while bench.videos().is_empty() {
+        while !ready() && began.elapsed().as_secs() < SHIM_WAIT_SECS {
             tokio::time::sleep(Duration::from_millis(16)).await;
         }
         cancel.store(true, Ordering::Relaxed);
     });
+    rx.try_iter().collect()
+}
+
+/// Cancel needs no limit to run out, and is no second try.
+#[tokio::test]
+async fn cancel_ends_an_ffmpeg_that_stands_still() {
+    let runs = Runs {
+        writes: &[Does::StopsUnfinished],
+        ..Runs::default()
+    };
+    let bench = Bench::new("cancel", false, runs);
+    let began = Instant::now();
+    let updates = cancelled_when(&bench, || !bench.videos().is_empty()).await;
     assert!(began.elapsed() < Duration::from_secs(60));
-    let updates: Vec<RenderUpdate> = rx.try_iter().collect();
     assert_eq!(ended(&updates), Err("Cancelled by user".to_string()));
     assert_eq!(bench.ffmpeg.writes(), 1);
     assert_eq!(bench.videos(), []);
+}
+
+/// The FFmpeg on PATH may only start the real one (Chocolatey, Scoop): Cancel
+/// ends both, or the real one goes on writing its video (#2273).
+#[cfg(windows)]
+#[tokio::test]
+async fn cancel_ends_the_ffmpeg_behind_a_shim_too() {
+    let runs = Runs {
+        writes: &[Does::IsAShim],
+        ..Runs::default()
+    };
+    let bench = Bench::new("cancel_shim", false, runs);
+    let began = Instant::now();
+    let updates = cancelled_when(&bench, || bench.ffmpeg.real_one_runs()).await;
+    assert_eq!(ended(&updates), Err("Cancelled by user".to_string()));
+    assert!(!bench.ffmpeg.real_one_runs());
+    assert_eq!(bench.videos(), [], "what the real one had open");
+    assert!(
+        began.elapsed() < Duration::from_secs(SHIM_WAIT_SECS),
+        "it may have ended by itself"
+    );
 }
 
 /// One line for each run that was ended, with what it was and what it did.
