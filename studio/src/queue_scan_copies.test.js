@@ -26,13 +26,13 @@ import { showToast } from './toast.js';
 import { forgetRepairTry } from './repair_status.js';
 import { demoOf } from './test_fixtures/recording_copies.js';
 
-function make(queued, settleCopies) {
+function make(queued, settleCopies, draw = vi.fn()) {
   const t = { demos: queued, selected: null, offerIdenticalCopies: vi.fn(), order: [], takeBack: vi.fn() };
   t.scan = createQueueScan({
     getDemos: () => t.demos,
     setSelectedDemoIdx: (i) => { t.selected = i; },
     getSelectedDemoIdx: () => t.selected,
-    selectDemoAndRenderDetail: vi.fn(),
+    selectDemoAndRenderDetail: draw,
     updateDemoFooter: vi.fn(),
     markProjectDirty: () => t.order.push('mark'),
     noteSaved: () => { t.order.push('note'); return t.takeBack; },
@@ -100,6 +100,17 @@ describe('a scan and copies of one recording', () => {
     expect(settle.mock.calls[0][1].cancelled).toBe(true);
     expect(showToast).not.toHaveBeenCalled();
     expect(t.selected).toBe(1);
+  });
+
+  it('draws the open demo it scanned again before the copies are settled, so work done meanwhile is kept', async () => {
+    const [old, fresh, added] = [demoOf('open', [1]), demoOf('open', [1]), demoOf('added', [8])];
+    h.outcome = { demos: [fresh, added], unchanged: 0, copies: [], cancelled: false };
+    const drawn = [];
+    let before;
+    const t = make([old], async () => { before = [...drawn]; return { leftOut: [], replaced: [] }; }, (...args) => drawn.push(args));
+    t.selected = 0;
+    await t.scan.triggerAutoScan([old.path, added.path], { leaveOutCopies: true });
+    expect(before).toEqual([[fresh, 0]]);
   });
 
   it('leaves the open demo open when asked to, and else opens the first it added', async () => {

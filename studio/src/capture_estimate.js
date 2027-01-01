@@ -60,11 +60,30 @@ export function rampSavedSeconds(killSeconds, killGaps) {
   return saved;
 }
 
+/** `demo`'s picked highlights, those of one pass together: the batch plays the demo once
+ *  for each player, and on an HLTV demo for each slot, as the camera follows one
+ *  (`native::patch::builder`'s group_highlights). Two players' clips of one fight are
+ *  two takes. */
+function passesOf(demo) {
+  const passes = new Map();
+  // Opt-in model (detail_pane.js): a streak counts as picked only once
+  // explicitly checked. `undefined` covers both demos never opened in the
+  // Highlight Details view and every non-recording-player streak (which
+  // never renders as a checkable row at all) — neither should ever be
+  // billed for capture space.
+  (demo.streaks || []).filter(isPicked).forEach((streak) => {
+    const key = JSON.stringify([streak.target_player ?? null, streak.spectated ? streak.player_index : null]);
+    passes.set(key, [...(passes.get(key) ?? []), streak]);
+  });
+  return [...passes.values()];
+}
+
 /**
  * Sums required capture bytes across every selected streak, merging
- * overlapping (or touching) pre/post-roll windows *within each source demo*
- * before billing them for disk space — two highlights that share footage
- * must not be double-counted, since the engine records that overlap once.
+ * overlapping (or touching) pre/post-roll windows *within each pass over a
+ * source demo* (passesOf) before billing them for disk space — two highlights
+ * that share footage must not be double-counted, since the engine records that
+ * overlap once.
  * Base cost is `w * h * 3` bytes/frame at the configured capture FPS, unless
  * `bytesPerFrame` is given — AGR mode passes its own much smaller figure
  * (`AGR_BYTES_PER_FRAME`, mirroring `sys::disk::AGR_BYTES_PER_FRAME`). With
@@ -85,14 +104,8 @@ export function computeRequiredCaptureBytes(currentScannedDemos, opts) {
   } = opts;
   let totalSeconds = 0;
 
-  (currentScannedDemos || []).forEach(demo => {
-    const intervals = (demo.streaks || [])
-      // Opt-in model (detail_pane.js): a streak counts as picked only once
-      // explicitly checked. `undefined` covers both demos never opened in the
-      // Highlight Details view and every non-recording-player streak (which
-      // never renders as a checkable row at all) — neither should ever be
-      // billed for capture space.
-      .filter(isPicked)
+  (currentScannedDemos || []).flatMap(passesOf).forEach((streaks) => {
+    const intervals = streaks
       .map((streak) => [...streakSeconds(streak), streakKillSeconds(streak)])
       .sort((a, b) => a[0] - b[0]);
 

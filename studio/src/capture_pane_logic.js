@@ -1,8 +1,15 @@
 import { killRangeOf } from './captured_range.js';
 import { allHighlights } from './set_aside.js';
 import { STRINGS } from './strings.js';
-import { streakUid } from './take_index.js';
+import { isSkipped, streakUid } from './take_index.js';
+import { logFrontendEvent } from './ipc_bridge.js';
 import { followSwaps, noteSent, rangeOf, takesPlace } from './batch_highlights.js';
+
+/** Whether the project open `now` is the one a batch was started in, by path: a new one
+ *  has none until its first save, which can come while the batch's checks run. */
+export function isSameProject(started, now) {
+  return !started || started === now;
+}
 
 /** How many not-yet-created folders the launch banner names before "...and N more". */
 export const MAX_PROBLEM_PATHS_SHOWN = 3;
@@ -25,6 +32,26 @@ export function createDispatches() {
     add(dispatch) {
       noteSent(dispatch.streaks || []);
       sent = [dispatch, ...sent].slice(0, DISPATCHES_KEPT);
+    },
+    /** Takes out of `payload`, in place, what the user took back while Studio got the batch
+     *  ready (Steam's sign-in alone can take two minutes, with the lists free to use): a
+     *  highlight unticked or marked Skip since, or in none of `demos`, the queue now
+     *  (null: another project's, which says nothing of it). Returns whether any is left. */
+    leaveOutDropped(payload, demos) {
+      const dispatch = this.of(payload.session_id);
+      if (!dispatch?.streaks || !demos) return true;
+      pointAtQueue(dispatch, demos);
+      const queued = new Set(demos.flatMap((demo) => demo.streaks || []));
+      const isWanted = (streak) => queued.has(streak) && !isSkipped(streak) && (streak.selected === true || !dispatch.byTick);
+      const wanted = dispatch.streaks.map(isWanted);
+      const dropped = wanted.filter((stays) => !stays).length;
+      if (dropped === 0) return true;
+      // The batch's report names its highlights by number, so the lists stay in step.
+      const left = (_, i) => wanted[i];
+      ['streaks', 'streak_uids'].forEach((key) => { payload[key] = payload[key].filter(left); });
+      ['streaks', 'demoPaths'].forEach((key) => { dispatch[key] = dispatch[key].filter(left); });
+      logFrontendEvent(STRINGS.CAPTURE.droppedBeforeStartLog(dropped, payload.streaks.length));
+      return payload.streaks.length > 0;
     },
     /** `payload` as it leaves for the backend, its batch keeping the Kill Range each
      *  highlight has now: its `streaks` are the rows' own, which can change from here on. */

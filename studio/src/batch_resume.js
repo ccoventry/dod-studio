@@ -132,10 +132,17 @@ export function createBatchResume({
       else io.toast(one ? S.ALL_SKIPPED : S.NONE_FOUND, 'error');
       return;
     }
-    if (applySelectOnly(getDemos(), uids) === 0) {
+    // Looked up before any tick is touched: with none to capture, they all stay.
+    const there = uids.filter((uid) => {
+      const streak = highlightOf(getDemos(), uid);
+      return streak && !isSkipped(streak);
+    });
+    if (there.length === 0) {
       io.toast(countListed(getDemos(), uids) > 0 ? S.ALL_SKIPPED : S.NONE_FOUND, 'error');
       return;
     }
+    applySelectOnly(getDemos(), uids);
+    if (there.length < uids.length) io.toast(S.someLeftOut(uids.length - there.length, uids.length), 'warning', 12000);
     onSelectionChange();
     io.showHighlights();
     await startCapture();

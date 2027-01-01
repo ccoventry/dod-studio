@@ -11,7 +11,8 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: async (name, args) => { ipc.calls.push([name, args]); return ipc.answers[name]?.(args); },
 }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
-vi.mock('./steam_guard.js', () => ({ ensureSteamReady: async () => true }));
+const steam = vi.hoisted(() => ({ signIn: async () => {} }));
+vi.mock('./steam_guard.js', () => ({ ensureSteamReady: async () => { await steam.signIn(); return true; } }));
 vi.mock('./cut_off_demos.js', async (original) => {
   const real = await original();
   return { ...real, confirmCutOffDemos: vi.fn(real.confirmCutOffDemos) };
@@ -48,7 +49,7 @@ const { createQueueSplit } = await import('./queue_split.js');
 const { createQueueRepair } = await import('./queue_repair.js');
 const { createQueueScan } = await import('./queue_scan.js');
 const { createProjectDemos } = await import('./project_demos.js');
-const { streakUid } = await import('./take_index.js');
+const { setCuration, streakUid } = await import('./take_index.js');
 const { refreshLaunchGuard } = await import('./capture_pane.js');
 const { SILENT_MS } = await import('./batch_cancel.js');
 const { createWatchInGame } = await import('./watch_in_game.js');
@@ -65,12 +66,14 @@ const highlight = (more = {}) => ({
 });
 let demos = [];
 let takeIndex = {};
+let projectPath = 'C:\\projects\\a.dodstudio';
 const DEMO = 'C:\\demos\\two_maps.dem';
 initCaptureUI(
-  () => ({ targetDrives: ['D:\\takes'], currentScannedDemos: demos, projectPath: 'C:\\projects\\a.dodstudio' }),
+  () => ({ targetDrives: ['D:\\takes'], currentScannedDemos: demos, projectPath }),
   () => {}, () => {}, () => takeIndex, () => {}, async () => true,
 );
 const { [ '#start-capture-btn' ]: start, [ '#cancel-batch-btn' ]: cancel } = page;
+const sentPayload = () => ipc.calls.findLast(([name]) => name === 'start_capture_batch')[1].payload;
 const sessionOf = () => ipc.calls.findLast(([name]) => name === 'start_capture_batch')[1].payload.session_id;
 
 /** Presses Start with `streak` ticked in the queue's one demo, and has the game report. */
@@ -94,6 +97,8 @@ beforeEach(async () => {
   await send('capture_status', { running: false, cancelled: true });
   ipc.calls = [];
   takeIndex = {};
+  projectPath = 'C:\\projects\\a.dodstudio';
+  steam.signIn = async () => {};
   ipc.answers = {
     calculate_export_pool_space: () => 500e9, diagnose_capture_output_paths: () => [], check_engine_processes: () => false,
   };
@@ -135,6 +140,22 @@ describe('a demo whose row was swapped while its batch ran', () => {
   it('split: the take marks the highlight on the piece, and unticks it', async () => {
     await startBatch();
     expect(await splitDemo()).toBe(true);
+    await endBatch();
+    expectPieceCaptured();
+  });
+
+  it('split while Start still checks the demos: the piece is captured, once', async () => {
+    demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true, source_demo: DEMO })] }];
+    ipc.answers.capture_hook_dll_missing = async () => { await splitDemo(); return null; };
+    await start.click();
+    expect(sentPayload().streak_uids).toEqual([streakUid(PIECE, demos[0].streaks[0])]);
+  });
+
+  it('split while the question on cut-off demos is open: the take marks the highlight on the piece', async () => {
+    demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true, source_demo: DEMO })] }];
+    confirmCutOffDemos.mockImplementationOnce(async () => { await splitDemo(); return { go: true, repaired: new Map() }; });
+    await start.click();
+    await send('capture_status', { running: true, stage: 'capturing', index: 0, total: 1, status: 'Capturing' });
     await endBatch();
     expectPieceCaptured();
   });
@@ -242,6 +263,53 @@ describe('a demo whose row was swapped while its batch ran', () => {
     await startBatch(own);
     await endBatch();
     expect(own).toMatchObject({ status: 'Captured', selected: false });
+  });
+});
+
+describe('what is taken back while Steam signs in', () => {
+  const OTHER = 'C:\\demos\\other.dem';
+  const two = () => {
+    demos = [DEMO, OTHER].map((path) => ({ path, name: path, map_name: 'dod_anzio', streaks: [highlight({ selected: true })] }));
+    return demos.map((demo) => demo.streaks[0]);
+  };
+
+  it('is not captured: unticked, marked Skip, or its demo taken out of the project', async () => {
+    for (const takeBack of [
+      ([first]) => { first.selected = false; },
+      ([first]) => setCuration(first, 'Skip'),
+      () => { demos.splice(0, 1); },
+    ]) {
+      const streaks = two();
+      steam.signIn = async () => takeBack(streaks);
+      await start.click();
+      expect(sentPayload().streaks).toEqual([streaks[1]]);
+      expect(sentPayload().streak_uids).toEqual([streakUid(OTHER, streaks[1])]);
+      // The report's first highlight is the one left.
+      await send('capture_status', { running: true, stage: 'capturing', index: 0, total: 1, status: 'Capturing' });
+      await endBatch();
+      expect(streaks.map((s) => s.status)).toEqual(['Pending', 'Captured']);
+    }
+  });
+
+  it('starts nothing when none is left, and says so', async () => {
+    const streaks = two();
+    steam.signIn = async () => streaks.forEach((s) => { s.selected = false; });
+    await start.click();
+    expect(ipc.calls.some(([name]) => name === 'start_capture_batch')).toBe(false);
+    expect(page['#batch-status'].textContent).toContain('No highlights selected');
+    expect(isCaptureBusy()).toBe(false);
+  });
+
+  it('leaves a clip captured alone, which needs no tick, and a batch whose project was closed', async () => {
+    const [first] = two();
+    first.selected = false;
+    await captureOne(first);
+    expect(sentPayload().streaks).toEqual([first]);
+    await send('capture_status', { running: false, cancelled: true });
+    const streaks = two();
+    steam.signIn = async () => { demos = []; projectPath = 'C:\\projects\\b.dodstudio'; };
+    await start.click();
+    expect(sentPayload().streaks).toEqual(streaks);
   });
 });
 
