@@ -235,7 +235,7 @@ impl Clips {
                 self.open = Some(now);
             }
             "STOP_RECORD" => done.extend(self.close(now, frames, true)),
-            "BATCH_COMPLETE" => done.extend(self.close(None, frames, false)),
+            "BATCH_COMPLETE" => done.extend(self.end_batch(frames)),
             _ => {}
         }
         done
@@ -244,7 +244,16 @@ impl Clips {
     /// The batch was stopped: ends the clip recording now, if any, without
     /// its stop.
     pub fn stopped(&mut self, frames: u32) -> Vec<Clip> {
-        self.close(None, frames, false).into_iter().collect()
+        self.end_batch(frames).into_iter().collect()
+    }
+
+    /// Ends the batch: the clip recording now, if any, ends without its stop,
+    /// and the count starts over. The next batch in this game has no
+    /// `DEMO_START 1` to say so when its first demo is skipped.
+    fn end_batch(&mut self, frames: u32) -> Option<Clip> {
+        let clip = self.close(None, frames, false);
+        self.count = 0;
+        clip
     }
 
     /// Ends the clip recording now, or one stopped without a start: `stop` is
@@ -373,6 +382,26 @@ mod tests {
         run(&mut c, "DEMO_START 1 1 1", 0.0, 0);
         run(&mut c, "START_RECORD - Tick 1", 1.0, 0);
         assert_eq!(run(&mut c, "STOP_RECORD - Tick 2", 2.0, 1)[0].number, 1);
+    }
+
+    /// A game left open for the next batch (#725) keeps this state, and a
+    /// batch whose first demo is skipped begins at `DEMO_START 2`.
+    #[test]
+    fn a_batch_whose_first_demo_is_skipped_numbers_its_clips_from_one() {
+        let ends: [fn(&mut Clips); 2] = [
+            |c| assert!(run(c, "BATCH_COMPLETE", 30.0, 0).is_empty()),
+            |c| assert!(c.stopped(0).is_empty()),
+        ];
+        for end in ends {
+            let mut c = Clips::new();
+            run(&mut c, "DEMO_START 1 1 1", 0.0, 0);
+            run(&mut c, "START_RECORD - Tick 1", 1.0, 0);
+            run(&mut c, "STOP_RECORD - Tick 2", 2.0, 1);
+            end(&mut c);
+            run(&mut c, "DEMO_START 2 2 1", 0.0, 0);
+            run(&mut c, "START_RECORD - Tick 1", 1.0, 0);
+            assert_eq!(run(&mut c, "STOP_RECORD - Tick 2", 2.0, 1)[0].number, 1);
+        }
     }
 
     fn clock(active: bool, now: f64) -> crate::demo_seek::Clock {

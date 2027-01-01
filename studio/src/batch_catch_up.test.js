@@ -170,6 +170,40 @@ describe('createBatchCatchUp', () => {
     expect(io.listen).toHaveBeenCalledWith('batch_catch_up', expect.any(Function));
   });
 
+  it('says why for a take whose video stops early, as an error that stays up, and leaves its highlight unmarked', async () => {
+    const d = demos();
+    const caught = batch(d);
+    caught.blocks[1] = { ...caught.blocks[1], cut_short: true, short_take: { video_secs: 1.8, audio_secs: 10 } };
+    const io = fakeIo({ catchUp: vi.fn(async () => ({ batches: [caught], waiting_for_game: false })) });
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    await c.start();
+    expect(d[1].streaks[0].status).not.toBe(HIGHLIGHT_STATUS.CAPTURED);
+    expect(io.toast).toHaveBeenCalledWith(expect.stringMatching(/1 of 2 clips.*1 not marked Captured: its video stops early \(partial take\)/), 'error', 12000);
+  });
+
+  it('says why for a batch of nothing but takes whose video stops early', async () => {
+    const d = demos();
+    const caught = batch(d);
+    caught.blocks = caught.blocks.map((block) => ({ ...block, captured: false, cut_short: true, short_take: { video_secs: 1.8, audio_secs: 10 } }));
+    const io = fakeIo();
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    await c.applyBatches([caught]);
+    expect(io.toast.mock.calls).toEqual([
+      [expect.stringMatching(/0 of 2 clips.*2 not marked Captured: their video stops early \(partial takes\)/), 'error', 12000]]);
+  });
+
+  it('says how many clips still need rendering and where, in the open queue and in a project file', async () => {
+    const d = demos();
+    const io = fakeIo({ toRender: vi.fn(async () => ({ clips: 1, copy: false })), readProject: vi.fn(async () => JSON.stringify({ schema: CURRENT_SCHEMA, demos: demos() })) });
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    const [open, inFile] = [batch(d), batch(d, { project_path: 'C:/projects/match.json' })];
+    await c.applyBatches([open, inFile]);
+    expect(io.toRender.mock.calls).toEqual([[open], [inFile]]);
+    expect(io.toast).toHaveBeenCalledTimes(2);
+    io.toast.mock.calls.forEach((call) => expect(call).toEqual([
+      expect.stringContaining(' 1 clip still needs rendering: press Scan for Takes and Start Render Batch in the Render tab.'), 'info', 12000]));
+  });
+
   it('says why for a clip of another picture size, as an error, and leaves its highlight unmarked', async () => {
     const d = demos();
     const caught = batch(d);

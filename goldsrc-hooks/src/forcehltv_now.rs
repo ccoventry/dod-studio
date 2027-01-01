@@ -50,7 +50,9 @@
 //!    instead of playing from its start, with sound, for the 10-25 s of the
 //!    load. Then, still paused, it seeks back with `ds_demo_seek_to`'s seek,
 //!    which lands while paused and starts at the recording's first frame
-//!    rather than stepping through the gap before it. A seek typed during the
+//!    rather than stepping through the gap before it, and which runs what it
+//!    passes over whatever `ds_demo_seek_skip_between` says
+//!    ([`seek_back`]). A seek typed during the
 //!    load moves where it lands ([`retarget`]) instead of being refused, and
 //!    its follow-up command runs once back.
 //! 3. Once landed, going to HLTV, it clears a "dead" the demo's sign-on left
@@ -623,7 +625,7 @@ fn step(stage: Stage) -> Option<Stage> {
             }
             // A seek lands while paused, from the recording's first frame
             // when the clock sits in the gap before it (`demo_seek`).
-            let seek = crate::demo_seek::seek_to_seconds(plan.back.at);
+            let seek = seek_back(plan.back.at);
             unsafe {
                 crate::debug::report(&format!(
                     "forcehltv_now: loaded; seeking back from {:.2}: {seek:?}",
@@ -654,6 +656,13 @@ fn step(stage: Stage) -> Option<Stage> {
             repaused,
         } => settle(plan, frames + 1, camera, repaused),
     }
+}
+
+/// The seek back to `at`, from the start of the demo just loaded: every
+/// player's name and team comes on the way there, so it never skips it as a
+/// seek the user types can (`ds_demo_seek_skip_between`).
+fn seek_back(at: f64) -> Result<String, String> {
+    crate::demo_seek::seek_running_between(at)
 }
 
 /// Why a switch under way stops now: a review or a capture batch has taken

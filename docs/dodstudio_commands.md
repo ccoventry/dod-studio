@@ -135,7 +135,7 @@ for a diagnosis, whatever the cvar says; the cvar is the player's switch.
 | `ds_debug_log_texture_loads` | `0` | logs every HD-eligible texture load: replaced (from which file) or why not | same |
 | `ds_debug_keep_detail_cache` | `0` | puts the engine's detail texture cache back, to compare. By default the hook bypasses that cache (#463, #703): `DT_SetRenderState` skips binding a detail texture it thinks is still bound, and nothing ever resets what it remembers, so a run of surfaces can draw with no detail, or another surface's, depending on where the camera stands. Seen on the 25th Anniversary build: the wall left of the double doors leaving harrington's Allied spawn | `goldsrc-hooks/src/detail_cache.rs` |
 | `ds_debug_cloak_instead` | `0` | with `ds_capture_stay_behind` on, a minimised game is DWM-cloaked in place (`DWMWA_CLOAK`, from inside the game's process) instead of parked off-screen, and uncloaked when activated, to compare the two (#723). The hook log says whether DWM accepted the cloak; when it refuses, the game is parked as usual | `goldsrc-hooks/src/hlae_window.rs` |
-| `ds_demo_seek_skip_between` | `0` | `1` makes `ds_demo_seek_to`/`_by` land without running the director events and console commands they jump over; `0` runs them, as the editor's Goto does. A capture batch's own seeks always run them | [`goldsrc_viewdemo.md`](goldsrc_viewdemo.md) |
+| `ds_demo_seek_skip_between` | `0` | `1` makes `ds_demo_seek_to`/`_by` land without running the director events and console commands they jump over; `0` runs them, as the editor's Goto does. A capture batch's own seeks always run them, and so does the way back of `ds_demo_forcehltv_now` | [`goldsrc_viewdemo.md`](goldsrc_viewdemo.md) |
 | `ds_demo_fast_load` | `1` | `viewdemo` reads the demo into its world for up to 8 ms of each frame instead of the engine's 33 network packets a frame, so a demo loads faster while it plays on. A number above 1 is the budget in milliseconds (at most 100); `0` is the engine's own 33 packets. A frame always reads at least 33, so loading is never slower than stock. On by default: it changes how fast a demo loads, not what it looks or sounds like (#798, #1740). 8 ms is also the best budget (measured on both builds, #1295): it loads about twice as fast as `0` and holds about 110 fps while loading, while 16 ms and up load barely faster (half a second sooner on a 23-minute demo) and drop to about 57 fps (16), 29 (33) or fewer until the demo has loaded; the Settings tab's choices say so ([`goldsrc_viewdemo.md`](goldsrc_viewdemo.md) §5 has the table). The hook log has one `fast_load:` line per load with its time, packets and frame times; `playdemo` is unaffected. With `0` a review never stops a slow load, only says so; a capture batch still skips it at three minutes (#1994) | `goldsrc-hooks/src/fast_load.rs`, [`goldsrc_viewdemo.md`](goldsrc_viewdemo.md) §5 |
 | `ds_demo_forcehltv_now` | `0` | `dem_forcehltv 1` (or `0`) typed while a `viewdemo` demo plays switches that demo there and then, instead of at the next `viewdemo`: the demo loads again as HLTV (or POV), held still on one frame through the load (the game itself un-pauses it part-way, so the hook pauses it again), seeks back to the same time, and gets back its pause and speed; going to HLTV the camera goes in-eye on the recording player (`ds_spec_target <recorder>; spec_mode 4`), checked until it holds. A seek typed during the load (`ds_demo_seek_to`/`_by`) moves where it lands. When the recorder holds the slot `dem_forcehltv` gives the viewer, the demo has no HLTV view of them and the camera is left as it is. The game reads `dem_forcehltv` only when a demo loads, and everything the client knows about being HLTV comes with that load, so the switch is a reload, not a flag flip ([`goldsrc_forcehltv_pov.md`](goldsrc_forcehltv_pov.md)). Nothing happens for the value the demo already has, an HLTV demo (it plays as HLTV either way), `playdemo`, or while a review or a capture batch runs (the value then waits for the next `viewdemo`, as stock). Off by default: a reload takes 10 s or more, and typing `dem_forcehltv 1` only to set up the next `viewdemo` would start one nobody wanted | `goldsrc-hooks/src/forcehltv_now.rs` |
 | `ds_ui_demo_list_folders` | `1` | the Load Demo window, and the DoD Studio window's Demos tab, also list folders and open them, so demos in subfolders or outside `dod/` can be picked; a row is the demo's path from `dod/`. The Load Demo window lists `../` to go up; the Demos tab has an Up button instead. in the Load Demo window `dod/` also lists each drive (`D:/`), whose folders come straight from the disk and whose demo rows are full paths (`viewdemo` takes them with `ds_demo_other_drives`); the Demos tab has Back, Forward and Up, a Go to dropdown (game folder, Studio's analysed demos: every demo in the analyzer cache as one list, This PC: every drive as one list, which Up opens from a drive and greys out on, drives, Studio's demo folders, folders visited lately), remembers its folder between sessions, and shows an icon per row (up, folder, drive, POV demo, HLTV demo) in a first column (#779). A demo whose path has a `;` is not listed in the Load Demo window (Studio's analysed demos included): the movie builds cut the load line at the `;` and would open a file that is not there, and the 2017 build would run the rest as a second command, so it refuses the row; the Demos tab lists and loads it (#2148) | `goldsrc-hooks/src/demo_list_folders.rs`, #408 |
@@ -438,17 +438,20 @@ waiting (its stop, however late it is due, and the hand-over) runs
 those lines as it ends, and one that stops after its last clip goes on to the
 next demo: neither is a skip. A demo that doesn't load in three minutes, stops
 while it loads or before its last clip has ended, ends with a clip still to
-come, or is another file than Studio checked is skipped with a
-`BATCH_PROBLEM` line on the events pipe, which Studio writes to the activity
-log and shows under the Capture page's
+come, or whose file is gone from its folder or another one than Studio checked
+is skipped with a `BATCH_PROBLEM` line on the events pipe, which Studio writes
+to the activity log and shows under the Capture page's
 status line and on each of the demo's clips in Last Batch (#2025; while
 Studio is watching the batch: one that ran on without Studio shows them as
 Missing, and the reason is in the game's console log and the hook's log); one
 that doesn't load in three minutes has its load stopped first (`disconnect`),
 so it doesn't read on under the next demo (#1994); one never seen loading is
 skipped with nothing to stop, and one whose load stops by itself (a missing
-map) is skipped at once. A skip ends whatever was recording, an AGR recording
-too. With `ds_demo_fast_load 0` the skip line names
+map) or whose file is gone is skipped at once. A demo whose whole folder can't
+be read (its drive unplugged, a network drive away) is loaded and waited for
+like any other, as the drive may be back before the next demo's turn. A skip ends
+whatever was recording, an AGR recording too, and a fast-forward to the next clip, as the
+batch's own end and `stop` do. With `ds_demo_fast_load 0` the skip line names
 that setting as the likely cause instead of a cloud drive (and on a game
 build the fast-load patch does not fit, says fast loading isn't available); the batch still
 stops the load, unlike a review, since a longer wait would run into Studio's
@@ -526,8 +529,10 @@ cloud drive?" on the box and the Review tab (#1993: such a demo loads about
 `[dod-studio] REVIEW_END` line with `load_timeout` and the demo's path, and
 the Review tab says to copy the demo to a local disk. A load that stops by
 itself only fails its highlight, which `next` skips, and so does a demo never
-seen loading in those three minutes (`viewdemo` could not open it: the file
-gone or moved), with nothing to stop; such a demo gets no slow-load line.
+seen loading in those three minutes (`viewdemo` could not open it: its drive
+is away, say), with nothing to stop; such a demo gets no slow-load line. One
+whose file is gone from a folder that is there fails at once, and `next` leaves
+that demo, as for one changed since Studio checked it.
 When the hook cannot read the game's demo player at all, the highlight's
 line says that instead of blaming the file.
 With `ds_demo_fast_load 0` (the engine's own load pace, which takes minutes

@@ -17,8 +17,7 @@ const ipc = vi.hoisted(() => ({
 vi.mock('./ipc_bridge.js', () => ipc);
 vi.mock('./capture_pane.js', () => ({
   batchSettingsPayload: vi.fn(() => ({ hlae_path: 'C:/HLAE/HLAE.exe', game_path: 'C:/Game/hl.exe', custom_commands: [] })),
-  isCaptureRunning: () => false,
-  isCaptureStarting: () => false,
+  isCaptureBusy: () => false,
   getCommandsState: () => ({ init_commands: [], custom_commands: [] }),
 }));
 vi.mock('./batch_catch_up.js', () => ({ isBatchStillRunningInGame: () => false }));

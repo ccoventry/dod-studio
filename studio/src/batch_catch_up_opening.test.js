@@ -5,7 +5,7 @@
 // manifest has to name. Here the catch-up runs against the real project session
 // and both use one pretend disk.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const disk = vi.hoisted(() => ({ files: {}, readForOpen: null }));
 
@@ -38,6 +38,7 @@ const { createProjectSession } = await import('./project_session.js');
 const { createBatchCatchUp } = await import('./batch_catch_up.js');
 const { streakUid } = await import('./take_index.js');
 const { pickSaveFile } = await import('./pick_path.js');
+const { showToast } = await import('./toast.js');
 
 const PATH = 'D:/p/movie.dodstudio';
 const settle = () => new Promise((resolve) => { setTimeout(resolve, 0); });
@@ -143,6 +144,117 @@ describe("a batch caught up on while its project is being opened", () => {
     await t.catchUp.applyBatches([batch]);
     expect(statusIn(t.demos())).toBe('Pending');
     expect(statusIn(JSON.parse(disk.files[PATH]).demos)).toBe('Captured');
+  });
+});
+
+describe('a batch whose marks wait behind other work on the open project', () => {
+  it('leaves the queue of a project opened meanwhile alone, and marks the file instead', async () => {
+    const other = 'D:/p/other.dodstudio';
+    disk.files[other] = JSON.stringify({ version: '0.12.0', demos: queue() });
+    const t = studio();
+    await t.session.openProject(PATH);
+    let done;
+    t.session.saveIfOnlyChange(() => new Promise((resolve) => { done = resolve; }), { madeChange: () => false });
+    const marking = t.catchUp.applyBatches([batch]);
+    for (let i = 0; i < 4; i += 1) await settle();
+    await t.session.openProject(other);
+    done();
+    await marking;
+    expect(statusIn(t.demos())).toBe('Pending');
+    expect(statusIn(JSON.parse(disk.files[PATH]).demos)).toBe('Captured');
+    expect(t.toast.mock.calls).toEqual([[expect.stringContaining('Marked them in the project movie.dodstudio'), 'success']]);
+  });
+
+  it('says what was marked in the file when its project was opened and replaced meanwhile', async () => {
+    const other = 'D:/p/other.dodstudio';
+    disk.files[other] = JSON.stringify({ version: '0.12.0', demos: queue() });
+    let t;
+    let done;
+    // The batch's project opens just before the marks are written to its file, and
+    // work on it is then still going on when the marks' turn would come.
+    const writeProject = async (path, text) => {
+      disk.files[path] = text;
+      if (done) return;
+      await t.session.openProject(PATH);
+      t.session.saveIfOnlyChange(() => new Promise((resolve) => { done = resolve; }), { madeChange: () => false });
+      await settle();
+    };
+    t = studio({ io: { writeProject } });
+    const marking = t.catchUp.applyBatches([batch]);
+    while (!done) await settle();
+    for (let i = 0; i < 4; i += 1) await settle();
+    await t.session.openProject(other);
+    done();
+    await marking;
+    expect(statusIn(t.demos())).toBe('Pending');
+    expect(statusIn(JSON.parse(disk.files[PATH]).demos)).toBe('Captured');
+    expect(t.toast.mock.calls).toEqual([[expect.stringMatching(/1 highlight marked Captured\..*Marked them in the project movie\.dodstudio/), 'success']]);
+  });
+
+  it('marks the open project when it was only switched to .dodstudio meanwhile', async () => {
+    const [json, renamed] = ['D:/p/m.json', 'D:/p/m.dodstudio'];
+    disk.files[json] = disk.files[PATH];
+    let answer;
+    const t = studio({ offerConvert: () => new Promise((resolve) => { answer = resolve; }) });
+    const opening = t.session.openProject(json);
+    await settle();
+    let done;
+    t.session.saveIfOnlyChange(() => new Promise((resolve) => { done = resolve; }), { madeChange: () => false });
+    const marking = t.catchUp.applyBatches([{ ...batch, project_path: json }]);
+    for (let i = 0; i < 4; i += 1) await settle();
+    disk.files[renamed] = disk.files[json];
+    delete disk.files[json];
+    answer(renamed);
+    await opening;
+    done();
+    await marking;
+    expect(statusIn(t.demos())).toBe('Captured');
+    expect(t.toast.mock.calls).toEqual([[expect.not.stringContaining('Could not'), 'success']]);
+  });
+
+  it('waits for a project that is being read when its turn comes', async () => {
+    const other = 'D:/p/other.dodstudio';
+    disk.files[other] = JSON.stringify({ version: '0.12.0', demos: queue() });
+    const t = studio();
+    await t.session.openProject(PATH);
+    let done;
+    t.session.saveIfOnlyChange(() => new Promise((resolve) => { done = resolve; }), { madeChange: () => false });
+    const marking = t.catchUp.applyBatches([batch]);
+    for (let i = 0; i < 4; i += 1) await settle();
+    let read;
+    disk.readForOpen = () => {
+      disk.readForOpen = null; // a save's look at the file answers at once
+      return new Promise((resolve) => { read = () => resolve(disk.files[other]); });
+    };
+    const opening = t.session.openProject(other);
+    await settle();
+    done();
+    for (let i = 0; i < 4; i += 1) await settle();
+    expect(statusIn(JSON.parse(disk.files[PATH]).demos)).toBe('Pending');
+    read();
+    await Promise.all([opening, marking]);
+    expect(statusIn(t.demos())).toBe('Pending');
+    expect(statusIn(JSON.parse(disk.files[PATH]).demos)).toBe('Captured');
+  });
+});
+
+describe('clips Studio would have rendered by itself, with its own look at the disk', () => {
+  afterEach(() => { globalThis.document = { querySelector: () => null }; });
+
+  it.each([
+    ['are copied by hand when OBS clips are kept as captured', 'obs', 'source_copy', "1 clip isn't copied to an export folder yet: press Scan for Takes in the Render tab, tick Skip on each new row"],
+    ['are rendered by hand when OBS clips get a codec', 'obs', 'h264', '1 clip still needs rendering: press Scan for Takes and Start Render Batch'],
+    ['are rendered by hand in the other modes', 'frame_sequence', 'source_copy', '1 clip still needs rendering: press Scan for Takes and Start Render Batch'],
+  ])('%s', async (_, mode, obsCodec, text) => {
+    const page = { '#config-finish-clips': { value: 'finish' }, '#config-finish-codec-obs': { value: obsCodec } };
+    globalThis.document = { querySelector: (selector) => page[selector] ?? null };
+    showToast.mockClear();
+    const catchUp = createBatchCatchUp({
+      getDemos: () => [], getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: () => {}, resume: { offer: async () => {} },
+    });
+    const block = { ...batch.blocks[0], take_folder: 'D:/caps/s/b0', renderable: true };
+    await catchUp.applyBatches([{ ...batch, project_path: null, capture_mode: mode, blocks: [block] }]);
+    expect(showToast.mock.calls).toEqual([[expect.stringContaining(text), expect.any(String), 12000]]);
   });
 });
 

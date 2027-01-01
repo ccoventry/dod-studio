@@ -361,6 +361,36 @@ fn a_demo_changed_since_studio_checked_it_is_not_loaded() {
     assert!(line.chars().count() <= 85, "{line}");
 }
 
+/// Waiting for a demo that is gone would take the whole load's time.
+#[test]
+fn a_demo_that_is_gone_is_not_loaded() {
+    let demo = concat!(env!("CARGO_MANIFEST_DIR"), "/no such demo.dem");
+    let mut review = review_of(vec![highlight(demo, None)], Phase::Waiting);
+    review.loaded = None;
+    go_to(&mut review, 0);
+    assert!(!RAN.with(|ran| ran.borrow().iter().any(|l| l.contains("viewdemo"))));
+    let why = match &review.phase {
+        Phase::Failed(why) => why.as_str(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(why, crate::demo_check::GONE);
+    assert!(demo_changed(&review), "Next leaves the demo");
+}
+
+/// Its drive may be back in a moment: loaded and waited for, as any demo.
+#[test]
+fn a_demo_whose_folder_is_away_is_still_loaded() {
+    let demo = std::env::current_exe()
+        .unwrap()
+        .with_file_name("no such folder")
+        .join("x.dem");
+    let demo = highlight(&demo.to_string_lossy(), None);
+    let mut review = review_of(vec![demo], Phase::Waiting);
+    review.loaded = None;
+    go_to(&mut review, 0);
+    assert!(RAN.with(|ran| ran.borrow().iter().any(|l| l.contains("viewdemo"))));
+}
+
 /// None of a changed demo's highlights can play, so one Next or Back leaves
 /// it; a highlight that failed on its own is passed alone.
 #[test]

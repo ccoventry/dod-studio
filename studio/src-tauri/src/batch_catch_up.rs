@@ -158,6 +158,16 @@ fn catch_up_one(
             captured,
             blocks.len(),
         ));
+        for block in &blocks {
+            let Some(short) = &block.short_take else {
+                continue;
+            };
+            log_markdown(&crate::messages::catch_up::cut_short_because(
+                &block.take_key,
+                crate::messages::capture::take_stopped_writing_video(short),
+                &block.take_folder,
+            ));
+        }
         // An AGR take's sound goes beside its `.agr` (#450).
         if manifest.capture_mode == native::patch::CaptureMode::Agr.to_str_id() {
             native::hlcr::agr_take::place_batch_sounds(&manifest.blocks);

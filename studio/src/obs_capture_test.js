@@ -12,7 +12,7 @@ import {
   startCaptureBatch, cancelCaptureBatch, checkEngineProcesses,
   obsTestClip, obsTestWatchStart, obsTestAnalyze, obsTestCancel, obsTestDeleteTake,
 } from './ipc_bridge.js';
-import { batchSettingsPayload, isCaptureRunning } from './capture_pane.js';
+import { batchSettingsPayload, isCaptureBusy } from './capture_pane.js';
 import { runObsConnectionTest, launchObsAndRetry } from './obs_connection_ui.js';
 import { isObsConnected } from './obs_status.js';
 import { hookDllRefusal } from './hook_dll_check.js';
@@ -110,7 +110,7 @@ export function createObsCaptureTest({ getState, persist }) {
   // The checks Start Capture Batch makes that apply here. Returns the reason
   // the test can't run, or null.
   const precheck = async () => {
-    if (isCaptureRunning()) return STRINGS.OBS_TEST.BATCH_RUNNING;
+    if (isCaptureBusy()) return STRINGS.OBS_TEST.BATCH_RUNNING;
     // Ahead of OBS, Steam and the test clip, none of which a batch refused for its hook DLL needs (#2409).
     const noHookDll = await hookDllRefusal();
     if (noHookDll) return noHookDll;

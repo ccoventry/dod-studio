@@ -24,7 +24,7 @@ function element(props = {}) {
     classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
     addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
     click: () => Promise.all((listeners.click || []).map((fn) => fn({}))),
-    querySelector: () => null, querySelectorAll: () => [], closest: () => null, append() {}, appendChild() {}, replaceChildren() {},
+    querySelector: () => null, querySelectorAll: () => [], closest: () => null, append() {}, appendChild() {}, replaceChildren() {}, insertAdjacentElement() {},
     setAttribute() {}, removeAttribute() {}, ...props,
   };
 }
@@ -43,12 +43,19 @@ globalThis.document = {
 };
 globalThis.window = { addEventListener() {} };
 
-const { initCaptureUI, isCaptureBusy, isCaptureCancelled, isCaptureRunning, markClipCaptured } = await import('./capture_pane.js');
+const { initCaptureUI, captureOne, isCaptureBusy, isCaptureCancelled, isCaptureRunning, markClipCaptured } = await import('./capture_pane.js');
 const { createQueueSplit } = await import('./queue_split.js');
 const { createQueueRepair } = await import('./queue_repair.js');
 const { createQueueScan } = await import('./queue_scan.js');
 const { createProjectDemos } = await import('./project_demos.js');
 const { streakUid } = await import('./take_index.js');
+const { refreshLaunchGuard } = await import('./capture_pane.js');
+const { SILENT_MS } = await import('./batch_cancel.js');
+const { createWatchInGame } = await import('./watch_in_game.js');
+const { TRY_EVENT } = await import('./watch_in_game_logic.js');
+const { createObsCaptureTest } = await import('./obs_capture_test.js');
+const { showToast } = await import('./toast.js');
+const { STRINGS } = await import('./strings.js');
 const { confirmCutOffDemos, cutOffStopLine } = await import('./cut_off_demos.js');
 
 const send = async (name, payload) => { for (const handler of ipc.handlers[name] || []) await handler({ payload }); };
@@ -290,6 +297,100 @@ describe('Cancel Batch', () => {
     expect([isCaptureRunning(), isCaptureCancelled()]).toEqual([true, false]);
   });
 
+  it('keeps Start and Cancel off until the batch has ended, whatever it still reports', async () => {
+    await startBatch();
+    await cancel.click();
+    await answered();
+    expect([start.disabled, cancel.disabled]).toEqual([true, true]);
+    await refreshLaunchGuard();
+    expect(start.disabled).toBe(true);
+    for (const stage of ['capturing', 'checking']) {
+      await send('capture_status', { running: true, stage, index: 0, total: 1 });
+      expect([start.disabled, cancel.disabled]).toEqual([true, true]);
+    }
+    demos[0].streaks[0].selected = true;
+    await send('capture_status', { running: false, cancelled: true });
+    await vi.waitFor(() => expect(start.disabled).toBe(false));
+    await startBatch();
+    expect(cancel.disabled).toBe(false);
+  });
+
+  it('gives Start back when the batch never says that it ended', async () => {
+    await startBatch();
+    vi.useFakeTimers();
+    try {
+      await cancel.click();
+      await vi.advanceTimersByTimeAsync(SILENT_MS - 1);
+      await send('capture_status', { running: true, stage: 'checking', index: 0, total: 1 });
+      await vi.advanceTimersByTimeAsync(SILENT_MS - 1);
+      expect([start.disabled, isCaptureBusy()]).toEqual([true, true]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect([start.disabled, isCaptureBusy()]).toEqual([false, false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is sent again to a batch that had not claimed its start yet', async () => {
+    demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true })] }];
+    await start.click();
+    await cancel.click();
+    await answered();
+    const sent = () => ipc.calls.filter(([name]) => name === 'cancel_capture_batch').length;
+    expect(sent()).toBe(1);
+    await send('capture_status', { running: true, stage: 'preparing', index: 0, total: 0 });
+    await send('capture_status', { running: true, stage: 'preparing', index: 0, total: 0 });
+    expect(sent()).toBe(2);
+  });
+
+  /** Presses Start, then Cancel before the batch has reported. */
+  async function cancelBeforeReport() {
+    demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true })] }];
+    await start.click();
+    await cancel.click();
+    await answered();
+  }
+
+  it('pressed before the batch has reported: no other start is sent until it ends', async () => {
+    await cancelBeforeReport();
+    expect(isCaptureBusy()).toBe(true);
+    await captureOne(demos[0].streaks[0]);
+    expect(ipc.calls.filter(([name]) => name === 'start_capture_batch')).toHaveLength(1);
+    expect(cancel.disabled).toBe(true);
+    await send('capture_status', { running: false, cancelled: true });
+    expect(isCaptureBusy()).toBe(false);
+  });
+
+  it('comes back, and Start stays off, when the cancel failed on a running batch', async () => {
+    await startBatch();
+    ipc.answers.cancel_capture_batch = async () => { throw new Error('no answer'); };
+    await cancel.click();
+    await answered();
+    expect([start.disabled, cancel.disabled]).toEqual([true, false]);
+    expect(isCaptureRunning()).toBe(true);
+  });
+
+  it('comes back when the one sent again failed', async () => {
+    await cancelBeforeReport();
+    ipc.answers.cancel_capture_batch = async () => { throw new Error('no answer'); };
+    await send('capture_status', { running: true, stage: 'preparing', index: 0, total: 0 });
+    await answered();
+    expect([start.disabled, cancel.disabled]).toEqual([true, false]);
+    expect(isCaptureCancelled()).toBe(false);
+  });
+
+  it('stays off when the batch ended before the cancel failed', async () => {
+    await startBatch();
+    let fail;
+    ipc.answers.cancel_capture_batch = () => new Promise((_resolve, reject) => { fail = reject; });
+    await cancel.click();
+    demos[0].streaks[0].selected = true;
+    await send('capture_status', { running: false, cancelled: true });
+    fail(new Error('no answer'));
+    await answered();
+    expect([start.disabled, cancel.disabled]).toEqual([false, true]);
+  });
+
   it('is remembered when pressed before the batch has reported', async () => {
     demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true })] }];
     await start.click();
@@ -314,5 +415,81 @@ describe('Cancel Batch', () => {
     delete ipc.answers.start_capture_batch;
     await startBatch();
     expect(isCaptureCancelled()).toBe(false);
+  });
+});
+
+describe('Watch in Game, Test Capture and the OBS test, which a batch keeps off', () => {
+  const NO_HOOK_DLL = 'no hook DLL'; // the next check: seen once a try is let through
+  const tryButton = (action) => {
+    let onTry;
+    vi.stubGlobal('document', { ...document, addEventListener: (type, fn) => { if (type === TRY_EVENT) onTry = fn; } });
+    createWatchInGame({ getState: () => ({}) });
+    return async () => {
+      showToast.mockClear();
+      onTry({ detail: { action, demo: {}, streak: highlight({ source_demo: DEMO }) } });
+      await vi.waitFor(() => expect(showToast).toHaveBeenCalled());
+      return showToast.mock.calls[0][0];
+    };
+  };
+  const obsButton = () => {
+    const parts = {};
+    vi.stubGlobal('document', { ...document, getElementById: (id) => (parts[id] ??= element()) });
+    createObsCaptureTest({ getState: () => ({}) });
+    return async () => {
+      await parts['obs-capture-test-btn'].click();
+      return parts['obs-test-result'].textContent;
+    };
+  };
+  const { WATCH_IN_GAME, OBS_TEST } = STRINGS;
+
+  it.each([
+    ['Watch in Game', () => tryButton('watch'), WATCH_IN_GAME.CAPTURE_RUNNING, WATCH_IN_GAME.failed(NO_HOOK_DLL)],
+    ['Test Capture', () => tryButton('test'), WATCH_IN_GAME.CAPTURE_RUNNING, WATCH_IN_GAME.testFailed(NO_HOOK_DLL)],
+    ['the OBS test', obsButton, OBS_TEST.BATCH_RUNNING, NO_HOOK_DLL],
+  ])('%s is refused before the first report, and free once a cancelled batch is silent', async (_name, wire, refused, letThrough) => {
+    ipc.answers.watch_hook_dll_missing = () => NO_HOOK_DLL;
+    const press = wire();
+    try {
+      demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true })] }];
+      await start.click();
+      ipc.answers.capture_hook_dll_missing = () => NO_HOOK_DLL;
+      expect(isCaptureRunning()).toBe(false);
+      expect(await press()).toBe(refused);
+      await send('capture_status', { running: true, stage: 'capturing', index: 0, total: 1 });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await cancel.click();
+      await vi.advanceTimersByTimeAsync(SILENT_MS - 1);
+      expect(await press()).toBe(refused);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await press()).toBe(letThrough);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+    expect(ipc.calls.filter(([name]) => name === 'start_capture_batch')).toHaveLength(1);
+  });
+});
+
+describe('the space a batch needs', () => {
+  it('goes by the boxes as they are once the folders have answered', async () => {
+    demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true })] }];
+    page['#config-capture-mode'] = element({ value: 'agr' });
+    page['#config-agr-fps'] = element({ value: '' });
+    page['#config-post-roll'] = element({ value: '1' });
+    try {
+      const before = await refreshLaunchGuard();
+      expect(before.agrFpsMissing).toBe(true);
+      ipc.answers.calculate_export_pool_space = async () => {
+        page['#config-agr-fps'].value = '60';
+        page['#config-post-roll'].value = '9';
+        return 500e9;
+      };
+      const corrected = await refreshLaunchGuard();
+      expect(corrected).toMatchObject({ agrFpsMissing: false, blocked: false });
+      expect(corrected).toEqual(await refreshLaunchGuard());
+      expect(corrected.requiredBytes).not.toBe(before.requiredBytes);
+    } finally {
+      ['#config-capture-mode', '#config-agr-fps', '#config-post-roll'].forEach((id) => { delete page[id]; });
+    }
   });
 });
