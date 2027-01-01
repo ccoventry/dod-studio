@@ -1047,7 +1047,9 @@ they are the playback's.
 
 One that is already out when the setting goes on, or where a seek lands,
 counts as the next one: a seek into the middle of a flight then works, and the
-times logged count from there.
+times logged count from there. Nothing is taken until the seek has landed
+(`demo_seek::seeking`): it goes there in steps, one a frame, and its last ones
+are 0.5 s each, which the clock alone doesn't show as a jump.
 
 ### In the hand
 

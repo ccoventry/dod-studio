@@ -260,8 +260,8 @@ fn viewer() -> Option<i32> {
 }
 
 /// An entity's number, when it is a player's. One the engine has not filled in
-/// yet reads 0, as the viewer's can in a real HLTV demo, and shells and gibs
-/// have that number too.
+/// reads 0, and shells and gibs have that number too. In a real HLTV demo the
+/// viewer's was 1, which no player there has.
 fn player_numbered(index: i32) -> Option<i32> {
     (1..=32).contains(&index).then_some(index)
 }
@@ -510,7 +510,7 @@ impl State {
             self.clock = PlaybackClock::NONE;
             return None;
         }
-        if !self.follows_at(PlaybackClock::now()) {
+        if !self.follows_at(PlaybackClock::now(), crate::demo_seek::seeking()) {
             return None;
         }
         let time = self.clock.seconds();
@@ -545,11 +545,13 @@ impl State {
 
     /// On to this frame's clock, starting over when the demo didn't just run
     /// on: whether a grenade can be followed in this frame. Not in one that
-    /// jumped: a seek is a jump a frame until it is there, and what is out on
-    /// the way is not what the viewer went for.
-    fn follows_at(&mut self, clock: PlaybackClock) -> bool {
+    /// jumped, nor while a seek is still on its way (`seeking`): what is out
+    /// on the way is not what the viewer went for. A seek's last steps are
+    /// half a second each, too short to be told from the clock.
+    fn follows_at(&mut self, clock: PlaybackClock, seeking: bool) -> bool {
         let before = std::mem::replace(&mut self.clock, clock);
-        if let Some(why) = jumped(&before, &clock) {
+        let why = jumped(&before, &clock).or(seeking.then_some("a seek is on its way"));
+        if let Some(why) = why {
             // A seek is many small ones.
             if !self.ride.waits() {
                 report(&format!("the next grenade again -- {why}"));
@@ -819,13 +821,32 @@ mod tests {
         let mut state = State::new();
         state.clock = at(5.0, 50.0);
         step(&mut state, 50.0, &[thrown()], &[]);
-        assert!(state.follows_at(at(5.01, 50.01)), "it ran on");
+        assert!(state.follows_at(at(5.01, 50.01), false), "it ran on");
         assert!(!state.ride.waits());
         // A seek, a jump a frame.
-        assert!(!state.follows_at(at(5.02, 60.0)));
+        assert!(!state.follows_at(at(5.02, 60.0), false));
         assert!(state.ride.waits(), "the grenade is let go");
-        assert!(!state.follows_at(at(5.03, 70.0)));
-        assert!(state.follows_at(at(5.04, 70.01)), "there");
+        assert!(!state.follows_at(at(5.03, 70.0), false));
+        assert!(state.follows_at(at(5.04, 70.01), false), "there");
+    }
+
+    /// A seek's last steps are half a second each, which is no jump.
+    #[test]
+    fn nothing_is_followed_until_a_seek_has_landed() {
+        let at = |frame: i32| PlaybackClock {
+            client: 5.0 + f64::from(frame) / 256.0,
+            world: Some((50.0 + f64::from(frame) * (0.5 + 1.0 / 256.0), 1.0)),
+            play: 1,
+        };
+        assert_eq!(jumped(&at(0), &at(1)), None);
+        let mut state = State::new();
+        state.clock = at(0);
+        step(&mut state, 50.0, &[thrown()], &[]);
+        for frame in 1..4 {
+            assert!(!state.follows_at(at(frame), true));
+            assert!(state.ride.waits(), "the grenade is let go");
+        }
+        assert!(state.follows_at(at(4), false), "there");
     }
 
     /// Where the view is `seconds` after the pickup, with the grenade never

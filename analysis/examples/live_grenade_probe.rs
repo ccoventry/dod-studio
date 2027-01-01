@@ -162,6 +162,9 @@ struct Read {
     hands: Vec<(f64, u32, bool)>,
     /// The recording player's number (an HLTV demo's is the proxy's).
     recorder: u32,
+    /// How many player slots the server has: every higher number is a thing's,
+    /// a grenade's too (17 on a server of 16 or fewer).
+    slots: u16,
     deaths: Vec<(f64, u32)>,
     /// Player number to team, as the last `PTeam` said.
     teams: Vec<(f64, u32, u8)>,
@@ -220,6 +223,7 @@ fn read(bytes: &[u8]) -> Option<Vec<Read>> {
                         let next = Read {
                             hltv: out.hltv,
                             recorder: out.recorder,
+                            slots: out.slots,
                             ..Read::default()
                         };
                         parts.push(std::mem::replace(&mut out, next));
@@ -230,6 +234,7 @@ fn read(bytes: &[u8]) -> Option<Vec<Read>> {
                 EngineMessage::SvcServerInfo(info) => {
                     replay.reset(1..=2047);
                     out.recorder = u32::from(info.player_index) + 1;
+                    out.slots = u16::from(info.max_players);
                 }
                 EngineMessage::SvcResourceList(rl) => {
                     for r in &rl.resources {
@@ -296,8 +301,8 @@ fn read(bytes: &[u8]) -> Option<Vec<Read>> {
         if !updated {
             continue;
         }
-        follow(&mut open, &mut out, &replay, &models, clock);
-        ride_on(&mut out, &replay, &models, clock);
+        follow(&mut open, &mut out, replay.entities(), &models, clock);
+        ride_on(&mut out, replay.entities(), &models, clock);
     }
     parts.push(out);
     let hltv = parts.iter().any(|part| part.hltv);
@@ -320,14 +325,13 @@ fn beside(players: &[(u32, [f32; 3], String)], player: u32, at: [f32; 3]) -> boo
 fn follow(
     open: &mut HashMap<u16, Flight>,
     out: &mut Read,
-    replay: &EntityReplay<Ent>,
+    entities: &[(u16, Ent)],
     models: &HashMap<u32, String>,
     clock: f64,
 ) {
-    let players: Vec<(u32, [f32; 3], String)> = replay
-        .entities()
+    let players: Vec<(u32, [f32; 3], String)> = entities
         .iter()
-        .filter(|(i, p)| *i <= 32 && p.origin != [0.0; 3])
+        .filter(|(i, p)| *i <= out.slots && p.origin != [0.0; 3])
         .map(|(i, p)| {
             let held = models.get(&p.held).cloned().unwrap_or_default();
             (u32::from(*i), p.origin, held)
@@ -341,8 +345,8 @@ fn follow(
         }
     }
     let mut present = Vec::new();
-    for (index, e) in replay.entities() {
-        if *index <= 32 || !models.get(&e.model).is_some_and(|m| is_grenade(m)) {
+    for (index, e) in entities {
+        if *index <= out.slots || !models.get(&e.model).is_some_and(|m| is_grenade(m)) {
             continue;
         }
         present.push(*index);
@@ -396,7 +400,7 @@ fn follow(
 
 /// Starts a ride on every grenade just thrown for the first time, and takes
 /// the others one update on.
-fn ride_on(out: &mut Read, replay: &EntityReplay<Ent>, models: &HashMap<u32, String>, clock: f64) {
+fn ride_on(out: &mut Read, entities: &[(u16, Ent)], models: &HashMap<u32, String>, clock: f64) {
     // One can come an update after its throw sound, or before.
     let fresh = |t: f64| clock - t <= SAME_MOMENT;
     let new: Vec<(u16, u32)> = out
@@ -413,9 +417,10 @@ fn ride_on(out: &mut Read, replay: &EntityReplay<Ent>, models: &HashMap<u32, Str
         return;
     }
     let (mut grenades, mut people) = (Vec::new(), Vec::new());
-    for (index, e) in replay.entities() {
+    for (index, e) in entities {
+        let is_player = *index <= out.slots;
         let (index, owner) = (i32::from(*index), e.owner as i32);
-        if index <= 32 {
+        if is_player {
             let dead = out
                 .deaths
                 .iter()
@@ -948,6 +953,32 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server of 14 players can give a grenade number 17.
+    #[test]
+    fn a_grenade_right_above_the_player_slots_is_followed() {
+        let models = HashMap::from([(5, "models/w_grenade.mdl".to_string())]);
+        let thrown = Ent {
+            model: 5,
+            owner: 3,
+            origin: [64.0, 0.0, 0.0],
+            ..Ent::default()
+        };
+        let mut out = Read {
+            slots: 14,
+            throws: vec![(10.0, 3)],
+            ..Read::default()
+        };
+        let mut open = HashMap::new();
+        let entities = [(17, thrown)];
+        follow(&mut open, &mut out, &entities, &models, 10.0);
+        ride_on(&mut out, &entities, &models, 10.0);
+        assert!(open.contains_key(&17));
+        let [(_, ride, _)] = &out.riding[..] else {
+            panic!("{} rides", out.riding.len());
+        };
+        assert_eq!(ride.rides(), Some(17));
+    }
 
     /// The hook's rules on a real demo: CI has no other check of them on one.
     #[test]
