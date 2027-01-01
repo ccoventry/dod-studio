@@ -232,7 +232,7 @@ export const RENDER_STRINGS = {
     SELECT_UNRENDERED_BUTTON: 'Select unrendered',
     SELECT_UNRENDERED_TITLE: 'Tick only the takes with no finished render of their own.',
     SELECT_FINISHED_BUTTON: 'Select finished',
-    SELECT_FINISHED_TITLE: 'Tick only the takes whose clips are done: the last render of each part finished and the clip file is still there. Partial takes stay unticked. Then Delete Take folders clears them in one go.',
+    SELECT_FINISHED_TITLE: 'Tick only the takes whose clips are done: the last render of each part finished and the clip file is still there. Partial takes stay unticked, and so do takes whose video stops early or may. Then Delete Take folders clears them in one go.',
     FINISHED_AGE_TITLE: 'Which finished takes Select finished ticks: all of them, or only those rendered at least this long ago.',
     FINISHED_AGE_ANY: 'of any age',
     FINISHED_AGE_DAY: 'over a day old',
