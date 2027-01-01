@@ -389,14 +389,15 @@ impl Objectives {
     /// Forgets everything counted so far, keeping the layout, ownership and
     /// learned flag names. Called when the match goes live.
     ///
-    /// The last `ObjScore` values are kept on purpose: whether or not the
-    /// server re-sends a zero at the wipe, the next value then still yields
-    /// the right increment.
+    /// The last `ObjScore` values go too. Going live needs every score at 0,
+    /// so the next value counts from there: kept, one equal to the warm-up's
+    /// would read as a resend and gain nothing.
     pub(crate) fn clear_match_totals(&mut self) {
         self.captures.clear();
         self.attempts.clear();
         self.blocks_unattributed = 0;
         self.attempts_abandoned = 0;
+        self.obj_last.clear();
     }
 
     pub(crate) fn convert_allies_to_british(&mut self) {

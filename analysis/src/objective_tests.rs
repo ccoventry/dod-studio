@@ -157,6 +157,20 @@ fn objective_points_add_up_rises_across_a_counter_reset() {
     assert_eq!(get(&state, "a1").obj_points, 4);
 }
 
+/// Going live needs every score at 0. A first point in the match is a point
+/// even when the warm-up's last value was the same.
+#[test]
+fn the_first_point_of_the_match_counts_after_an_equal_warm_up_score() {
+    let mut state = two_teams();
+    obj_score(&mut state, 1, 1);
+    next_frame(&mut state);
+    state.objectives.clear_match_totals();
+    state.find_player_by_client_index_mut(0).unwrap().obj_points = 0;
+    obj_score(&mut state, 1, 1);
+    next_frame(&mut state);
+    assert_eq!(get(&state, "a1").obj_points, 1);
+}
+
 #[test]
 fn a_cancelled_attempt_is_a_block_for_the_defenders() {
     let mut state = two_teams();
