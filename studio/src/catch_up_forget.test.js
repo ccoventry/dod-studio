@@ -128,6 +128,20 @@ describe('Forget these clips', () => {
     expect(s.forget).not.toHaveBeenCalled();
   });
 
+  it("says nothing more of a batch whose drive is still away when another's is back", async () => {
+    const s = studio([waiting('session_a', 1, { blocks: [clip('session_a')] }), waiting('session_b', 1)]);
+    await s.catchUp.start();
+    s.disk.set('session_a', waiting('session_a', 1, { blocks: [clip('session_a')], earlier: 1 }));
+    s.disk.set('session_b', waiting('session_b', 0, { blocks: [clip('session_b')], missing_folders: [] }));
+    const before = s.said().length;
+    await s.press();
+    expect(s.said().slice(before).map(([text]) => text)).toEqual([
+      'The drive is connected again, so DoD Studio checked the clip instead of forgetting it.',
+      expect.stringContaining('1 of 1 clip is on disk.'),
+      expect.stringMatching(/^1 clip of a capture batch/),
+    ]);
+  });
+
   it('checks the clips instead when the drive is back at the press, and says so', async () => {
     const s = studio([waiting('session_a', 1), waiting('session_b', 2)]);
     await s.catchUp.start();
