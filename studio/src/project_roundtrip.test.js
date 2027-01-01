@@ -41,7 +41,8 @@ const rescanStart = {
   addEventListener(_, handler) { this.click = handler; },
   focus() { queueMicrotask(() => this.click()); },
 };
-const PAGE = { '#session-file-indicator': indicator, '#rescan-recent-start-btn': rescanStart };
+const rescanModal = { style: {}, querySelector: () => ({ focus: () => {} }), contains: () => false };
+const PAGE = { '#session-file-indicator': indicator, '#rescan-recent-start-btn': rescanStart, '#rescan-recent-modal': rescanModal };
 globalThis.document = { querySelector: (selector) => PAGE[selector] ?? null };
 
 const { createProjectSession } = await import('./project_session.js');

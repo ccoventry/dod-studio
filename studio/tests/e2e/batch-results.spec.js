@@ -28,7 +28,7 @@ test('a finished batch lists each take: what it was, whether it landed, its size
   const rows = panel.locator('tbody tr');
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText('Captured');
-  await expect(rows.nth(0)).toContainText('anzio.dem · krod · 4 kills · 12:34 (+1 more, recorded as one take)');
+  await expect(rows.nth(0)).toContainText('anzio.dem · krod · 4 kills · 12:34 (+1 more, captured as one take)');
   await expect(rows.nth(0)).toContainText('1.50 GB');
   await expect(rows.nth(1)).toContainText("Captured, can't render yet");
   await expect(rows.nth(1)).toContainText('300.0 MB');

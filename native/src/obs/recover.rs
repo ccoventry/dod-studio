@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use crate::patch::ObsConfig;
 
-use super::borrowed::{give_back_leftovers, in_use};
+use super::borrowed::{LOCK_LOOK_EVERY, give_back_leftovers, in_use};
 use super::client::{ObsClient, ObsError};
 use super::session::{STREAM_FOLDER, TAKE_FOLDER, fold_into_take};
 
@@ -73,8 +73,9 @@ fn looks_like_ours(dir: &Path) -> bool {
 ///
 /// While a Studio captures, its loan has this OBS and the recording is its
 /// clip, not a leftover: a second window mustn't offer to stop it. The loan's
-/// lock goes with a Studio that was killed, so its recording is still found,
-/// after up to [`LOCK_LET_GO`]: run this off the main thread.
+/// lock goes with a Studio that was killed, so its recording is still found
+/// and what it changed still put back, after up to [`LOCK_LET_GO`]: run this
+/// off the main thread.
 pub fn check(cfg: &ObsConfig) -> Result<OrphanReport, ObsError> {
     check_within(cfg, LOCK_LET_GO)
 }
@@ -84,16 +85,14 @@ pub fn check(cfg: &ObsConfig) -> Result<OrphanReport, ObsError> {
 /// again by then.
 const LOCK_LET_GO: Duration = Duration::from_secs(5);
 
-/// Between two looks at that lock. Each asks OBS again too, since a Studio
-/// that is still there may end its batch meanwhile.
-const LOCK_LOOK_EVERY: Duration = Duration::from_millis(250);
-
-fn check_within(cfg: &ObsConfig, limit: Duration) -> Result<OrphanReport, ObsError> {
+/// [`check`], giving up on that lock after `limit`. Each look asks OBS again
+/// too, since a Studio that is still there may end its batch meanwhile.
+pub(super) fn check_within(cfg: &ObsConfig, limit: Duration) -> Result<OrphanReport, ObsError> {
     let mut client = ObsClient::connect(&cfg.address(), &cfg.password)?;
     let give_up_at = Instant::now() + limit;
     loop {
         if !client.is_recording()? {
-            give_back_leftovers(&mut client, &cfg.address(), &cfg.password);
+            give_back_leftovers(&mut client, &cfg.address(), &cfg.password, give_up_at);
             return Ok(OrphanReport {
                 recording: false,
                 directory: String::new(),
@@ -149,7 +148,7 @@ pub fn recover(cfg: &ObsConfig) -> Result<Option<PathBuf>, ObsError> {
         detail,
     });
     // After the user's video has its name, since this can wait on OBS.
-    give_back_leftovers(&mut client, &cfg.address(), &cfg.password);
+    give_back_leftovers(&mut client, &cfg.address(), &cfg.password, Instant::now());
     video.map(Some)
 }
 

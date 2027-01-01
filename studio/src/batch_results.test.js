@@ -331,11 +331,11 @@ describe('recordedAcrossFreeze (#2388)', () => {
   const text = STRINGS.BATCH_RESULTS.recordedAcrossFreeze;
 
   it("says one freeze's rough length in whole seconds, after the word (#2406's review, findings 2 and 4)", () => {
-    expect(text([40.4])).toBe('Captured, but recorded across a freeze of about 40 s: the video holds a still picture for that time');
-    expect(text([80.2])).toBe('Captured, but recorded across a freeze of about 80 s: the video holds a still picture for that time');
+    expect(text([40.4])).toBe('Captured, but across a freeze of about 40 s: the video holds a still picture for that time');
+    expect(text([80.2])).toBe('Captured, but across a freeze of about 80 s: the video holds a still picture for that time');
   });
 
   it('counts several freezes and adds up their lengths', () => {
-    expect(text([25.4, 30.4])).toBe('Captured, but recorded across 2 freezes, about 56 s in all: the video holds a still picture for that time');
+    expect(text([25.4, 30.4])).toBe('Captured, but across 2 freezes, about 56 s in all: the video holds a still picture for that time');
   });
 });

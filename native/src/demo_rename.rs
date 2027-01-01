@@ -23,6 +23,7 @@ use analysis::Team;
 use analysis::{Analysis, TeamTag};
 use serde::{Deserialize, Serialize};
 
+use crate::shared::paths::REFUSED_IN_FILE_NAMES;
 use crate::sys::file_presence::FilePresence;
 
 /// Where the logs go under the app's data folder.
@@ -283,10 +284,9 @@ pub struct UndoableBatch {
     pub log: String,
     pub count: usize,
     pub created_unix_secs: u64,
+    /// The folders its demos are in, in the order it renamed them.
+    pub folders: Vec<String>,
 }
-
-/// Characters Windows refuses in a file name, as `clip_name.js` refuses them.
-const INVALID_CHARS: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
 
 /// Why `pair` can't be done, or `None` when it can.
 fn refusal(pair: &RenamePair) -> Option<String> {
@@ -298,7 +298,7 @@ fn refusal(pair: &RenamePair) -> Option<String> {
     }
     if new_name
         .chars()
-        .any(|c| INVALID_CHARS.contains(&c) || c.is_control())
+        .any(|c| REFUSED_IN_FILE_NAMES.contains(&c) || c.is_control())
         || new_name.trim_end_matches(['.', ' ']) != new_name
         || !new_name.to_ascii_lowercase().ends_with(".dem")
         || new_name.len() <= ".dem".len()
@@ -850,7 +850,23 @@ pub fn undoable(log_dir: &Path) -> Option<UndoableBatch> {
             log: path.to_string_lossy().to_string(),
             count: log.renames.len(),
             created_unix_secs: log.created_unix_secs,
+            folders: folders_of(&log.renames),
         })
+}
+
+/// The folders the demos of `renames` are in, each once.
+fn folders_of(renames: &[LoggedRename]) -> Vec<String> {
+    let mut folders: Vec<String> = Vec::new();
+    for renamed in renames {
+        let Some(folder) = Path::new(&renamed.pair.to).parent() else {
+            continue;
+        };
+        let folder = folder.to_string_lossy();
+        if !folders.iter().any(|f| f.eq_ignore_ascii_case(&folder)) {
+            folders.push(folder.into_owned());
+        }
+    }
+    folders
 }
 
 /// Puts the newest batch not undone yet back, last rename first. A demo that

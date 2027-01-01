@@ -313,6 +313,12 @@ mod tests {
             keep_for_obs_take_in(&list, &block, &video).unwrap(),
             Err(NoKillTimes::LeadOff)
         );
+        take_state::save(&block, ObsTakeState::default());
+        take_state::note_frozen(&block, std::time::Duration::from_secs(25));
+        assert_eq!(
+            keep_for_obs_take_in(&list, &block, &video).unwrap(),
+            Err(NoKillTimes::GameFroze)
+        );
         std::fs::remove_file(block.join(take_meta::TAKE_FILE)).unwrap();
         assert_eq!(
             keep_for_obs_take_in(&list, &block, &video).unwrap(),

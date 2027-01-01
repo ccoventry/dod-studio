@@ -82,7 +82,10 @@
 //! - `run_in_background`: `ds_capture_run_in_background`, full speed while
 //!   another window has the foreground (capture without the screen).
 //! - `hlae_window`: `ds_capture_stay_behind`, the game window stays behind
-//!   the user's windows while a batch records.
+//!   the user's windows while a batch records (1), or comes to the front with
+//!   its title bar on (2).
+//! - `capture_window_size`: with that at 2, a game window the user resized
+//!   gets back the size it captures.
 //! - `other_desktop`: a game started on a Windows desktop of its own never
 //!   takes the pointer from the desktop in use; no setting.
 //! - `scoreboard`: the `ds_hud_hide_scoreboard` cvar -- stop a POV demo's
@@ -358,6 +361,7 @@ mod batch;
 mod batch_end;
 mod behind_imports;
 mod build_id;
+mod capture_window_size;
 mod center_text;
 mod chat_position;
 mod clan_text;

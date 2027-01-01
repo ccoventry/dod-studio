@@ -876,9 +876,31 @@ fn a_check_during_a_batch_leaves_obs_to_the_batch() {
 fn a_studio_starting_up_leaves_obs_to_another_studios_batch() {
     let obs = UsersObs::new();
     let mut session = obs.batch();
-    super::super::check_orphan(&obs.config()).expect("connects");
+    super::super::recover::check_within(&obs.config(), LOCK_LOOK_EVERY).expect("connects");
     assert_eq!(obs.now().profile, PROFILE_NAME);
     session.finish();
+    obs.assert_own_setup();
+}
+
+/// Windows lets go of a killed Studio's lock late: one that opens right after
+/// waits for it rather than leave the user's OBS as the batch had it.
+#[test]
+fn a_start_up_gives_obs_back_when_the_dead_studios_lock_goes_late() {
+    let obs = UsersObs::new();
+    let mut session = obs.batch();
+    // What a killed Studio leaves: OBS as the batch had it, and owed.
+    obs.change(|o| o.recording = true);
+    session.finish().expect("a warning for the user");
+    obs.change(|o| o.recording = false);
+    let dead_studio = lock_file(&obs.fake.url).unwrap();
+    dead_studio.try_lock().unwrap();
+    std::thread::scope(|threads| {
+        threads.spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(dead_studio);
+        });
+        super::super::check_orphan(&obs.config()).expect("connects");
+    });
     obs.assert_own_setup();
 }
 

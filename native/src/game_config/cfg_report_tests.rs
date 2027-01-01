@@ -1584,3 +1584,24 @@ fn a_report_follows_a_start_up_config_edited_since_the_last_one() {
     std::fs::write(&movie, "r_decals 512\n").unwrap();
     assert!(!report().separate_hud);
 }
+
+/// #2273: the game folder can hold a config of the same name.
+#[test]
+fn a_value_from_beside_the_game_folder_names_its_folder() {
+    use crate::game_config::cfg_scan::{StatedValue, ValueSource};
+    let file = Path::new("dod_addon").join("movie.cfg");
+    for source in [
+        ValueSource::Config {
+            file: file.clone(),
+            line: 3,
+        },
+        ValueSource::Exec {
+            file: file.clone(),
+            line: 3,
+        },
+    ] {
+        let value = "1".to_string();
+        let row = ValueSourceRow::from(&StatedValue { value, source });
+        assert_eq!(row.file.as_deref(), Some(r"dod_addon\movie.cfg"));
+    }
+}

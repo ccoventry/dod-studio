@@ -9,6 +9,10 @@
 // Tags come from player names, so every one goes into the DOM as text, never
 // as markup.
 import { STRINGS } from './strings.js';
+import { focusBox, focusBoxWhenSpent, ignoreHeldPress } from './dialog_focus.js';
+import { createPlainWindow } from './plain_window.js';
+import { afterMove } from './press_wait.js';
+import { redrawKeepingFocus, waitsForTyping } from './redraw_focus.js';
 import { buildTeamsList, renameTeam, mergeTeam, unmergeTeam, demoHasTeams } from './project_teams.js';
 
 let modal, tableBody, unreadRow, unreadNote, readBtn;
@@ -29,19 +33,17 @@ export function initTeamsPane({ getDemos, getProjectTeams, onChange, onReadMissi
   unreadNote = document.querySelector('#teams-unread-note');
   readBtn = document.querySelector('#teams-read-btn');
 
+  const view = createPlainWindow(modal, document.querySelector('#teams-close-btn'));
   document.querySelector('#teams-btn')?.addEventListener('click', () => {
-    modal.style.display = 'flex';
+    view.open();
     renderTeams();
-  });
-  document.querySelector('#teams-close-btn')?.addEventListener('click', () => {
-    modal.style.display = 'none';
   });
   readBtn?.addEventListener('click', readMissing);
 }
 
 /** Redraws the list if the modal is open (after a scan or a project load). */
 export function refreshTeamsPane() {
-  if (modal && modal.style.display !== 'none') renderTeams();
+  if (modal && modal.style.display !== 'none' && !waitsForTyping(tableBody, 'tr', refreshTeamsPane)) renderTeams();
 }
 
 async function readMissing() {
@@ -51,6 +53,7 @@ async function readMissing() {
   reading = true;
   readBtn.disabled = true;
   readBtn.textContent = STRINGS.TEAMS.READING_BUTTON;
+  focusBoxWhenSpent(modal, readBtn);
   try {
     await deps.onReadMissing(paths);
   } finally {
@@ -61,12 +64,32 @@ async function readMissing() {
   }
 }
 
-function edited() {
+/** After a merge or a split, which takes away the control it was made with: the
+ *  keyboard goes on to `next()`'s, or to the window's box without one. */
+function regrouped(next) {
   deps.onChange?.();
-  renderTeams();
+  const hadFocus = tableBody.contains(document.activeElement);
+  drawTeams();
+  if (!hadFocus) return;
+  const control = next();
+  if (!control) {
+    focusBox(modal);
+    return;
+  }
+  // The Enter or Space that made the edit may still be held.
+  ignoreHeldPress();
+  control.focus();
 }
 
+const rowOf = (tag) => [...tableBody.children].find((tr) => tr.dataset.tag === tag);
+const splitButtonOf = (tag) => [...tableBody.querySelectorAll('.teams-split-btn')].find((btn) => btn.dataset.tag === tag);
+
+/** Draws the list; the keyboard stays on the control it was on. */
 function renderTeams() {
+  redrawKeepingFocus(tableBody, 'tr', drawTeams);
+}
+
+function drawTeams() {
   if (!deps || !tableBody) return;
   const projectTeams = deps.getProjectTeams();
   const { rows, unread } = buildTeamsList(deps.getDemos(), projectTeams);
@@ -98,11 +121,13 @@ function renderTeams() {
       also.className = 'teams-also';
       also.append(STRINGS.TEAMS.alsoTag(tag));
       const split = document.createElement('button');
+      split.className = 'teams-split-btn';
+      split.dataset.tag = tag;
       split.textContent = '×';
       split.title = STRINGS.TEAMS.splitTitle(tag);
       split.setAttribute('aria-label', STRINGS.TEAMS.splitTitle(tag));
       split.addEventListener('click', () => {
-        if (unmergeTeam(projectTeams, tag)) edited();
+        if (unmergeTeam(projectTeams, tag)) regrouped(() => rowOf(tag)?.querySelector('.teams-name-input'));
       });
       also.appendChild(split);
       tagCell.appendChild(also);
@@ -121,14 +146,21 @@ function renderTeams() {
     const nameInput = document.createElement('input');
     nameInput.type = 'text';
     nameInput.className = 'teams-name-input';
-    nameInput.value = row.customName ? row.name : '';
+    // Its default too, by which a box being typed in is told (waitsForTyping).
+    nameInput.defaultValue = row.customName ? row.name : '';
     nameInput.placeholder = row.tag;
     nameInput.spellcheck = false;
-    nameInput.addEventListener('change', () => {
-      if (renameTeam(projectTeams, row.tag, nameInput.value)) edited();
-    });
+    const rename = (redraw) => {
+      if (!renameTeam(projectTeams, row.tag, nameInput.value)) return;
+      deps.onChange?.();
+      redraw();
+    };
+    // Drawn again once the Tab or the press that leaves the box is over.
+    nameInput.addEventListener('change', () => rename(() => afterMove(renderTeams)));
     nameInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') nameInput.blur();
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      rename(renderTeams);
     });
     nameCell.appendChild(nameInput);
 
@@ -147,7 +179,7 @@ function renderTeams() {
       same.appendChild(option);
     }
     same.addEventListener('change', () => {
-      if (same.value && mergeTeam(projectTeams, row.tag, same.value)) edited();
+      if (same.value && mergeTeam(projectTeams, row.tag, same.value)) regrouped(() => splitButtonOf(row.tag));
     });
     sameCell.appendChild(same);
 

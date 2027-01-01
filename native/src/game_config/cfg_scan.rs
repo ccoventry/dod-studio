@@ -90,10 +90,19 @@ impl CvarSetting {
 }
 
 /// A config's file name for a warning, or the whole path when it has none.
-fn display_name(path: &Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.to_string_lossy().to_string())
+/// With its folder in front for one beside the game folder
+/// ([`exec_search_dirs`]), whose own copy can have the same name.
+pub(super) fn display_name(path: &Path) -> String {
+    let name_of = |path: &Path| path.file_name().map(|n| n.to_string_lossy().to_string());
+    let Some(name) = name_of(path) else {
+        return path.to_string_lossy().to_string();
+    };
+    match path.parent().and_then(name_of) {
+        Some(folder) if BESIDE_GAME_FOLDER.iter().any(|end| folder.ends_with(end)) => {
+            format!("{folder}\\{name}")
+        }
+        _ => name,
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1131,6 +1140,10 @@ pub fn scan_cached(game_dir: &Path) -> std::sync::Arc<CfgScan> {
 // the file. Its settings then join the value rules at the place of the `exec`.
 // Read-only, like the rest of this module.
 
+/// What the names of the folders beside the game folder end in that the game
+/// runs configs from too.
+const BESIDE_GAME_FOLDER: [&str; 2] = ["_addon", "_downloads"];
+
 /// The folders the game looks in for a file an `exec` names, in order.
 /// `Cmd_Exec_f` (both builds; `hw+0x1b5bde` on the 25th Anniversary one)
 /// opens the file under the `GAMECONFIG` path ID, which is the game folder
@@ -1146,11 +1159,9 @@ pub fn exec_search_dirs(game_dir: &Path) -> Vec<PathBuf> {
         return vec![game_dir.to_path_buf()];
     };
     let sibling = |suffix: &str| game_dir.with_file_name(format!("{name}{suffix}"));
-    vec![
-        game_dir.to_path_buf(),
-        sibling("_addon"),
-        sibling("_downloads"),
-    ]
+    std::iter::once(game_dir.to_path_buf())
+        .chain(BESIDE_GAME_FOLDER.map(sibling))
+        .collect()
 }
 
 /// The file an `exec` command names, or `None` when `command` is not one.

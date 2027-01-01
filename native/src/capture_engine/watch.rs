@@ -251,6 +251,8 @@ pub(super) struct WatchInputs<'a> {
     pub(super) hook_runs_batch: bool,
     pub(super) clip_waits: ClipWaits<'a>,
     pub(super) reuse_game: Option<u32>,
+    /// `PatcherConfig::keep_game_behind`.
+    pub(super) keep_game_behind: bool,
     pub(super) marker_rx: &'a Receiver<crate::obs::Marker>,
     pub(super) log_path: &'a Path,
     /// Baseline for the console-log write check. `-condebug` being on the
@@ -833,8 +835,17 @@ impl<'a> BatchWatch<'a> {
             child.kill();
             log_markdown(messages::LAUNCHER_CLOSED_TOO);
         }
-        end_game(self.io.reuse_game, &mut *self.procs, &mut self.game);
+        self.end_game();
         ControlFlow::Break(())
+    }
+
+    fn end_game(&mut self) {
+        end_game(
+            self.io.reuse_game,
+            self.io.keep_game_behind,
+            &mut *self.procs,
+            &mut self.game,
+        );
     }
 
     /// The hook could not use the batch's file: it started nothing and sends
@@ -846,7 +857,7 @@ impl<'a> BatchWatch<'a> {
         log_markdown(&messages::batch_problems::refused_log(self.elapsed_text()));
         self.failure_reason = Some(messages::batch_problems::refused_reason(&why));
         // A borrowed game (#725) is left open at its menu, as on Cancel.
-        end_game(self.io.reuse_game, &mut *self.procs, &mut self.game);
+        self.end_game();
         ControlFlow::Break(())
     }
 
@@ -889,7 +900,7 @@ impl<'a> BatchWatch<'a> {
         log_markdown(&line);
         self.failure_reason = Some(reason);
         // A borrowed game (#725) is left open at its menu, as on Cancel.
-        end_game(self.io.reuse_game, &mut *self.procs, &mut self.game);
+        self.end_game();
         ControlFlow::Break(())
     }
 
@@ -906,11 +917,11 @@ impl<'a> BatchWatch<'a> {
             self.failure_reason = Some(why.to_string());
         } else {
             log_markdown(messages::OBS_UNREACHABLE_LOG);
-            self.failure_reason = Some(messages::OBS_LOST_REASON.into());
+            self.failure_reason = Some(session.lost_reason().into());
         }
         // The game itself is fine: a borrowed one (#725) is left open at its
         // menu, as on Cancel (#1231).
-        end_game(self.io.reuse_game, &mut *self.procs, &mut self.game);
+        self.end_game();
         ControlFlow::Break(())
     }
 
@@ -925,7 +936,7 @@ impl<'a> BatchWatch<'a> {
             via,
             self.io.reuse_game.is_some(),
         ));
-        end_game(self.io.reuse_game, &mut *self.procs, &mut self.game);
+        self.end_game();
         ControlFlow::Break(())
     }
 

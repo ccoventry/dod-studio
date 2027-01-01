@@ -272,6 +272,13 @@ pub fn estimate_batch_capture_blocks(
 /// which every batch sets from `PatcherConfig::keep_game_behind`.
 pub const STAY_BEHIND: &str = "ds_capture_stay_behind";
 
+/// The console line that sets it for a batch. Off is 2, not 0: 0 leaves HLAE
+/// taking the game window's title bar off as each clip starts, which can shift
+/// the clip's first frames (goldsrc-hooks `hlae_window.rs`).
+pub fn stay_behind_line(keep_game_behind: bool) -> String {
+    format!("{STAY_BEHIND} {}", if keep_game_behind { 1 } else { 2 })
+}
+
 /// On a capture batch's game launch line, with `keep_game_behind` on: the hook
 /// DLL keeps the window behind from the moment it opens, before the pipe can
 /// carry the setting (goldsrc-hooks `hlae_window::START_BEHIND_FLAG`; keep the

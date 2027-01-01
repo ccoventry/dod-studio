@@ -439,6 +439,13 @@ describe('the pieces of a demo in a queue (#2076)', () => {
     expect(mapsWithPieces({ path: 'E:\\m.dem', signon_maps: maps }, table)).toEqual({ have: 1, of: 2, held: [1] });
     expect(mapsWithPieces({ path: 'E:\\m.dem', signon_maps: ['dod_flash'] }, table)).toBe(null);
   });
+
+  it('mapsWithPieces knows a map by its name without its folder (#2273)', () => {
+    const table = splitPieceTable([queued('m_split2_y', 'sub/dod_y')]);
+    for (const second of ['dod_y', 'sub/dod_y']) {
+      expect(mapsWithPieces({ path: 'E:\\m.dem', signon_maps: ['dod_anzio', second] }, table)).toEqual({ have: 1, of: 2, held: [1] });
+    }
+  });
 });
 
 describe('a kill clock that barely ticks, to a hair (#1590)', () => {

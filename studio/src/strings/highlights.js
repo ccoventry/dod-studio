@@ -306,7 +306,7 @@ export const HIGHLIGHTS_STRINGS = {
       full_name: "The highlight player's name as it is, tag included, or their Use as name from Players",
       faction: 'Their side: Allies, British, Axis',
       enemy_faction: 'The side of the players they killed',
-      kills: "Kills in the chosen Kill Range (Rename Demos' {kills} is the player's kills on the scoreboard instead)",
+      kills: "Kills in the chosen Kill Range, not the player's kills on the scoreboard",
       headshots: 'Headshots in the chosen Kill Range, from the helmet that flies off in the demo. A kill the demo cannot tell (a British victim, whose helmet may not pop, or in an HLTV demo, which loses about half of them, a kill with no helmet seen) is not counted; with none known it gives unknown',
       weapons: 'Each weapon used, joined with -',
       first_weapon: 'The weapon of the first kill',

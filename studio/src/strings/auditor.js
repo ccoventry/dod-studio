@@ -1,6 +1,9 @@
 // strings/auditor.js: the app's text for the Demo Auditor and the demo renamer.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { counted } from '../plural.js';
+import { ended } from '../sentence_end.js';
+
 export const AUDITOR_STRINGS = {
   AUDITOR: {
     PANEL_TITLE: 'Demo Auditor',
@@ -119,7 +122,12 @@ export const AUDITOR_STRINGS = {
     APPLY_BUTTON: 'Rename',
     applyButton: (count) => `Rename ${count} Demo${count === 1 ? '' : 's'}`,
     UNDO_BUTTON: 'Undo Last Rename',
-    undoTitle: (count, when) => `Put back the ${count} demo${count === 1 ? '' : 's'} renamed ${when}.`,
+    // `folders`: where they are. The Target Folder may show another one.
+    undoTitle: (count, folders, when) => {
+      const more = folders.length > 1 ? ` and ${counted(folders.length - 1, 'more folder', 'more folders')}` : '';
+      const where = folders.length ? ` in ${folders[0]}${more}` : '';
+      return ended(`Put back the ${counted(count, 'demo', 'demos')}${where} renamed ${when}`);
+    },
     NOTHING_TO_UNDO: 'No rename to undo.',
     COL_CURRENT: 'Current Name',
     COL_NEW: 'New Name',

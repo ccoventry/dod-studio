@@ -129,6 +129,7 @@ fn a_batch_renames_logs_and_undoes() {
 
     let batch = undoable(&logs).unwrap();
     assert_eq!(batch.count, 1);
+    assert_eq!(batch.folders, [dir.to_string_lossy()], "#2273");
     assert_eq!(Some(batch.log.clone()), outcome.log);
 
     let undone = undo_last(&logs, &dir.join("p47"));
@@ -137,6 +138,29 @@ fn a_batch_renames_logs_and_undoes() {
     assert_eq!(undoable(&logs), None);
     // Nothing left to undo is not an error.
     assert_eq!(undo_last(&logs, &dir.join("p47")), RenameOutcome::default());
+}
+
+/// #2273: Undo's tooltip names each folder once, in the order of the renames.
+#[test]
+fn the_undo_names_each_folder_once() {
+    let dir = Scratch::new("demo_rename_folders");
+    let logs = dir.join("logs");
+    std::fs::create_dir(dir.join("sub")).unwrap();
+    let mut pairs = Vec::new();
+    for (from, to) in [
+        ("a.dem", "x.dem"),
+        ("sub/b.dem", "sub/y.dem"),
+        ("c.dem", "z.dem"),
+    ] {
+        std::fs::write(dir.join(from), b"a").unwrap();
+        pairs.push(pair(&dir, from, to));
+    }
+    assert_eq!(apply(&pairs, &logs, &dir.join("p47")).renamed.len(), 3);
+    let folder = |p: &Path| p.to_string_lossy().into_owned();
+    assert_eq!(
+        undoable(&logs).unwrap().folders,
+        [folder(&dir), folder(&dir.join("sub"))]
+    );
 }
 
 #[test]

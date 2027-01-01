@@ -224,6 +224,12 @@ test('the FFmpeg step lets a fresh install pick ffmpeg.exe before pointing HLAE 
   });
   await expect(content).toContainText('Found FFmpeg.');
   await expect(page.locator('#setup-ffmpeg-link')).toBeVisible();
+
+  // Off while it works, so the keyboard waits on the window's box.
+  await page.locator('#setup-ffmpeg-link').focus();
+  await page.keyboard.press('Enter');
+  expect(await calls(page)).toContainEqual(['linkFfmpeg']);
+  await expect(page.locator('#setup-modal .modal-content')).toBeFocused();
 });
 
 test("the FFmpeg step offers HLAE's own copy when DoD Studio has none", async ({ page }) => {
@@ -261,4 +267,26 @@ test('Skip setup for now closes the window', async ({ page }) => {
   await page.locator('#setup-skip-btn').click();
   await expect(page.locator('#setup-modal')).toBeHidden();
   expect(await calls(page)).toContainEqual(['onSkip']);
+});
+
+test('holds the keyboard: Tab stays inside, a redraw keeps its place, and Esc skips (#2273)', async ({ page }) => {
+  await loadHarness(page);
+  const opener = page.locator('#setup-card .setup-row[data-step="captures"] button');
+  await opener.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#setup-modal .modal-content')).toBeFocused();
+  await page.locator('#setup-next-btn').focus();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#setup-step-content .setup-folder-remove')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('#setup-next-btn')).toBeFocused();
+
+  await page.locator('#setup-folder-add').focus();
+  await page.evaluate(() => window.__win.render());
+  await expect(page.locator('#setup-folder-add')).toBeFocused();
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#setup-modal')).toBeHidden();
+  expect(await calls(page)).toContainEqual(['onSkip']);
+  await expect(opener).toBeFocused();
 });

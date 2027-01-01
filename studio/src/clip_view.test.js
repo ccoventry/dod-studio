@@ -48,10 +48,10 @@ describe("a clip's row", () => {
   it('says why the last batch did not capture it, and opens what that left', () => {
     const trouble = { text: STRINGS.BATCH_RESULTS.clipFailed('no_frames'), title: '', captured: false, folder: 'D:/take0016', muted: false };
     const failed = view({ status: 'Pending' }, [], { take: false, trouble });
-    expect(failed.problems).toEqual([{ label: 'Failed: the game recorded no frames', title: '', muted: false }]);
+    expect(failed.problems).toEqual([{ label: 'Failed: the game captured no frames', title: '', muted: false }]);
     expect(failed.partial).toBe('D:/take0016');
     // Recorded once before: it is still Captured, and the new try failed.
-    expect(view({}, [], { trouble }).problems[0].label).toBe('Failed: the game recorded no frames (not captured)');
+    expect(view({}, [], { trouble }).problems[0].label).toBe('Failed: the game captured no frames (not captured)');
     // Left out by the user's own stop: no news for a clip that has a take.
     const left = { ...trouble, text: 'Not reached', folder: '', muted: true };
     expect(view({}, [], { trouble: left }).problems).toEqual([]);

@@ -63,6 +63,9 @@ test('a folder that cannot be listed is not called a failed rename', async ({ pa
   });
   await page.click('#rename-list-btn');
   await expect(page.locator('#toast-container')).toContainText('Listing demos failed: C:\\demos is not a folder');
+  // Nor an empty folder (#2273).
+  await expect(page.locator('#rename-status')).toHaveText('');
+  await expect(page.locator('#rename-body td')).toHaveText('Choose a Target Folder above and click List Demos.');
 });
 
 test('unticking a demo, or a template with errors, keeps it out', async ({ page }) => {
@@ -168,9 +171,9 @@ test('Rename confirms, sends only the renames, follows them, and Undo puts them 
 });
 
 test('Undo is ready at start when an earlier batch can be put back', async ({ page }) => {
-  await loadHarness(page, { undoable: { log: 'x', count: 4, created_unix_secs: MODIFIED } });
+  await loadHarness(page, { undoable: { log: 'x', count: 4, created_unix_secs: MODIFIED, folders: ['C:\\demos'] } });
   await expect(page.locator('#rename-undo-btn')).toBeEnabled();
-  await expect(page.locator('#rename-undo-btn')).toHaveAttribute('title', /Put back the 4 demos renamed/);
+  await expect(page.locator('#rename-undo-btn')).toHaveAttribute('title', /Put back the 4 demos in C:\\demos renamed/);
 });
 
 test('List Demos shows a bar from the first moment, counting cached demos first', async ({ page }) => {

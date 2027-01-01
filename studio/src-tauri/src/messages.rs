@@ -428,6 +428,13 @@ pub fn review_library_unreadable(path: &std::path::Path, e: impl Display) -> Str
         path.display()
     )
 }
+/// The lock that keeps two open Studios' changes to the marks apart.
+pub fn review_library_not_locked(path: &std::path::Path, e: impl Display) -> String {
+    format!(
+        "[review] could not lock the saved Review marks ({}): {e}. A second open Studio could save over this change",
+        path.display()
+    )
+}
 pub fn review_library_unwritable(path: &std::path::Path, e: impl Display) -> String {
     format!("Could not save your Review marks ({}): {e}", path.display())
 }
