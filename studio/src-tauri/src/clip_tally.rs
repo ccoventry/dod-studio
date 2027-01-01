@@ -80,6 +80,18 @@ impl ClipTally {
         self.done = before_this_demo + clip_idx.saturating_sub(1);
     }
 
+    /// A clip's recording starts. `place`: the clip's place in the batch, from
+    /// 0. Gives whether that moved the count on: the first of several clips
+    /// recorded straight after one another has a `NEXT_CLIP`, the rest only
+    /// this.
+    pub(crate) fn clip_started(&mut self, place: Option<usize>) -> bool {
+        let Some(behind) = place.filter(|&place| place > self.done as usize) else {
+            return false;
+        };
+        self.done = behind as u32;
+        true
+    }
+
     /// A clip's recording ended. `place`: the clip's place in the batch, from
     /// 0, or `None` for one the plan doesn't have, which counts as the next one.
     /// `done` doesn't say it: a clip recorded straight after another has no
@@ -157,6 +169,29 @@ mod tests {
         clips.demo_loading(3, 10);
         clips.fast_forward_to(10, 10);
         assert_eq!((clips.done, clips.through_current_demo), (29, 30));
+    }
+
+    /// Three clips recorded straight after one another: only the first is
+    /// announced, and the footer named it until the third had ended.
+    #[test]
+    fn clips_recorded_straight_after_another_are_counted_as_they_start() {
+        let mut clips = tally(&[2, 4]);
+        clips.demo_loading(2, 4);
+        clips.fast_forward_to(1, 4);
+        assert!(!clips.clip_started(Some(2)), "announced already");
+        assert_eq!(clips.done, 2);
+        clips.clip_recorded(Some(2), 30.0);
+        assert!(clips.clip_started(Some(3)));
+        assert_eq!(clips.done, 3);
+        clips.clip_recorded(Some(3), 50.0);
+        assert!(clips.clip_started(Some(4)));
+        assert_eq!((clips.done, clips.through_current_demo), (4, 6));
+        // The plan doesn't have it, or it comes late: nothing goes back.
+        assert!(!clips.clip_started(None));
+        assert!(!clips.clip_started(Some(2)));
+        assert_eq!(clips.done, 4);
+        clips.fast_forward_to(4, 4);
+        assert_eq!(clips.done, 5);
     }
 
     /// Clips that were never recorded took no time, so they don't count in
