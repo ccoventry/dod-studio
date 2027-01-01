@@ -313,10 +313,12 @@ fn null_string_reads_up_to_and_consumes_the_terminator() {
 }
 
 #[test]
-fn null_string_errors_without_terminator_or_on_bad_utf8() {
+fn null_string_errors_without_terminator_and_replaces_bad_utf8() {
     assert!(null_string(b"").is_err());
     assert!(null_string(b"abc").is_err());
-    assert!(null_string(&[0xff, 0x00]).is_err());
+    let (rest, s) = null_string(b"Andr\xe9\0rest").unwrap();
+    assert_eq!(s, "Andr\u{fffd}");
+    assert_eq!(rest, b"rest");
 }
 
 #[test]
@@ -969,7 +971,10 @@ fn say_text() {
     assert_eq!(m.text, "");
 
     assert!(!parses("SayText", &cat(&[&[3], b"no terminator"])));
-    assert!(!parses("SayText", &[3, 0xc3, 0x28, 0])); // invalid UTF-8
+
+    // An old game's chat is in its own code page, not UTF-8.
+    let m = parse_as!("SayText", b"\x03\x02Andr\xe9 : gg\n\0".to_vec(), SayText);
+    assert_eq!(m.text, "\x02Andr\u{fffd} : gg\n");
 }
 
 #[test]
@@ -1065,7 +1070,8 @@ fn server_name() {
     let m = parse_as!("ServerName", b"", ServerName);
     assert_eq!(m.0, "");
 
-    assert!(!parses("ServerName", &[0xff]));
+    let m = parse_as!("ServerName", b"Caf\xe9", ServerName);
+    assert_eq!(m.0, "Caf\u{fffd}");
 }
 
 #[test]
