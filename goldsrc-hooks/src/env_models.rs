@@ -49,6 +49,9 @@
 //! carrier already made stays until the next map load (the game's `InitHUD`
 //! drops it), so the models go only then. `GOLDSRC_HOOKS_ENV_MODELS=0` turns
 //! it off for the session, whatever the cvar says.
+//!
+//! [`forgotten`] ends the carriers the game leaves behind when a demo starts
+//! over (#2481), on or off with that variable alone, not with the cvar.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
@@ -66,8 +69,9 @@ pub const NAME: &str = console_name!("map_fix_forcehltv_models");
 /// The cvar, or its default (on) when it could not be registered.
 pub static SETTING: Setting = Setting::new(NAME, true);
 
-/// Whether to act at all -- `GOLDSRC_HOOKS_ENV_MODELS=0` turns it off for the
-/// session, whatever [`SETTING`] says.
+/// Whether to act at all, [`forgotten`] included --
+/// `GOLDSRC_HOOKS_ENV_MODELS=0` turns it off for the session, whatever
+/// [`SETTING`] says.
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// `Parse_env_model`'s call to `CClientEnvModel::AddEnvModel`:
@@ -209,13 +213,15 @@ fn locate() -> Option<Code> {
 /// Whether `Think` should be called: the table holds models and no carrier
 /// draws them.
 ///
-/// `Think` itself also replaces a non-NULL carrier whose `die` is 0 or less;
+/// `Think` itself also replaces a non-NULL carrier whose `die` is below 0;
 /// this deliberately does not. The only writer of such a `die` is
 /// `RemoveAllModels` (at `InitHUD`), which NULLs the pointer in the same
-/// breath, and a pointer left from an earlier level points into the engine's
+/// breath (the entity was measured to stay on the list all the same, which
+/// [`forgotten`] is for), and a pointer left from an earlier level points into the engine's
 /// temp-entity pool, which the new level has already cleared: calling
 /// `Think` there before the new `InitHUD` would make a carrier `InitHUD`
-/// then orphans, a second one drawing every model twice. Waiting for the
+/// then orphans, a second one drawing every model twice until [`forgotten`]
+/// ends it. Waiting for the
 /// NULL costs nothing, since `InitHUD` always comes.
 fn needs_carrier(count: i32, carrier: usize) -> bool {
     carrier == 0 && (1..=MAX_MODELS).contains(&count)
@@ -306,15 +312,17 @@ pub fn poll() {
 
 /// One `ds_debug_status` line, once it has acted.
 pub fn status_line() -> Option<String> {
+    status_text(CREATED.load(Ordering::Relaxed), forgotten::ended())
+}
+
+fn status_text(created: u32, ended: u32) -> Option<String> {
     let mut said = Vec::new();
-    let created = CREATED.load(Ordering::Relaxed);
     if created > 0 {
         said.push(format!(
             "the map's models drawn again in a demo played as HLTV, {} this session",
             counted(created, "time", "times")
         ));
     }
-    let ended = forgotten::ended();
     if ended > 0 {
         said.push(format!(
             "{} the game had forgotten ended",
@@ -341,6 +349,21 @@ mod tests {
         let rel = (ADD as i64 - (SITE + CALL_END) as i64) as i32;
         c.extend_from_slice(&rel.to_le_bytes());
         c
+    }
+
+    #[test]
+    fn the_status_line_says_what_was_done() {
+        assert_eq!(status_text(0, 0), None);
+        assert_eq!(
+            status_text(0, 1).as_deref(),
+            Some("map models fix: 1 carrier the game had forgotten ended")
+        );
+        assert_eq!(
+            status_text(1, 2).as_deref(),
+            Some(
+                "map models fix: the map's models drawn again in a demo played as HLTV, 1 time this session; 2 carriers the game had forgotten ended"
+            )
+        );
     }
 
     #[test]
