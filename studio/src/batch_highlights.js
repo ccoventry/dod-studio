@@ -23,6 +23,9 @@ const sentKills = new WeakMap();
 /** One that took a place -> `{ start_index, end_index }`, the last match's range in it. */
 const matched = new WeakMap();
 
+/** One that work was put on -> its Kill Range then, `rangeOf`'s. */
+const given = new WeakMap();
+
 /** `streaks`, in the queue now, go to a batch. */
 export function noteSent(streaks) {
   streaks.forEach((streak) => {
@@ -40,6 +43,19 @@ export const wasSent = (streak) => sent.has(streak);
 /** `streak`'s Kill Range, set or not. */
 export function rangeOf({ start_index, end_index, kills = [] }) {
   return { start_index: start_index ?? 0, end_index: end_index ?? Math.max(kills.length - 1, 0) };
+}
+
+/** A split, a repair or a rescan put the work of another highlight on `streak`. */
+export function noteRangeGiven(streak) {
+  given.set(streak, rangeOf(streak));
+}
+
+/** Whether `streak` has another Kill Range than it was given then. Every kill is one too,
+ *  where it was given fewer. */
+export function isRangeSetSince(streak) {
+  if (!given.has(streak)) return false;
+  const [then, now] = [given.get(streak), rangeOf(streak)];
+  return then.start_index !== now.start_index || then.end_index !== now.end_index;
 }
 
 /** Takes a match of the kill matcher (split_carry.js): `to`, of the demo

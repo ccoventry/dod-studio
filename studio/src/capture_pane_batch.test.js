@@ -110,14 +110,14 @@ beforeEach(async () => {
 describe('a demo whose row was swapped while its batch ran', () => {
   const PIECE = 'C:\\demos\\two_maps_map1.dem';
   /** Presses Split on the queue's one demo; `scanned` runs before its piece is in the queue. */
-  function splitDemo(scanned = async () => {}) {
+  function splitDemo(scanned = async () => {}, piece = {}) {
     ipc.answers.split_demo_auto = () => ({ written: [{ path: PIECE, index: 0 }], already: [], left_out: [], cut_short: [] });
     return createQueueSplit({
       getDemos: () => demos, removeDemo: (demo) => { demos = demos.filter((d) => d !== demo); },
       scan: async (_paths, { onAdded }) => {
         await scanned();
         if (demos.some((d) => d.path === PIECE)) return { ok: true, cancelled: false, added: [] };
-        demos.push({ path: PIECE, name: 'two_maps_map1.dem', map_name: 'dod_anzio', streaks: [highlight({ status: undefined })] });
+        demos.push({ path: PIECE, name: 'two_maps_map1.dem', map_name: 'dod_anzio', streaks: [highlight({ status: undefined, ...piece })] });
         onAdded([PIECE]);
         return { ok: true, cancelled: false, added: [PIECE] };
       },
@@ -213,6 +213,19 @@ describe('a demo whose row was swapped while its batch ran', () => {
     await send('capture_status', { running: true, stage: 'capturing', index: 0, total: 1, status: 'Capturing' });
     await endBatch();
     expect(demos[0].streaks[0].capturedRange).toEqual({ start: 0, end: 1 });
+  });
+
+  it('split while Steam signs in and then widened to every kill: the row keeps that, and says what was captured', async () => {
+    const life = { kills: [[9000, 90, 'K98'], [9300, 93, 'BAR'], [9600, 96, 'BAR']] };
+    for (const [before, after] of [[{ end_index: 1 }, { end_index: 2 }], [{ start_index: 1, end_index: 2 }, { start_index: 0 }]]) {
+      demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true, source_demo: DEMO, ...life, ...before })] }];
+      steam.signIn = async () => { await splitDemo(undefined, { ...life, end_index: 2 }); Object.assign(demos[0].streaks[0], after); };
+      await start.click();
+      await send('capture_status', { running: true, stage: 'capturing', index: 0, total: 1, status: 'Capturing' });
+      await endBatch();
+      expect(demos[0].streaks[0]).toMatchObject({ status: 'Captured', start_index: 0, end_index: 2, capturedRange: { start: before.start_index ?? 0, end: before.end_index } });
+      ipc.calls = [];
+    }
   });
 
   it('split still scanning when the batch ends: the piece comes out Captured and unticked', async () => {
