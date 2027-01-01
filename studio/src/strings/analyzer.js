@@ -363,4 +363,16 @@ export const ANALYZER_STRINGS = {
     CHAT_TEAM_BADGE: '(Team)',
     CHAT_SENDER_UNKNOWN: 'Unknown',
   },
+  // The report's right-click menus in Studio (analyzer_copy_menu.js, #1111).
+  ANALYZER_COPY_MENU: {
+    COPY_NAME: 'Copy name',
+    COPY_STEAM_ID: 'Copy SteamID',
+    COPY_LINE: 'Copy line',
+    CHAT_LABEL: 'Actions for this chat line',
+    NO_STEAM_ID: "This demo doesn't give a SteamID for this player.",
+    WHAT_NAME: 'Player name',
+    WHAT_STEAM_ID: 'SteamID',
+    WHAT_LINE: 'Chat line',
+    copiedLog: (what) => `Right-click menu: copied from the Demo Analyzer's report: ${what}.`,
+  },
 };
