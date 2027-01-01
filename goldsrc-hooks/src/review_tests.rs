@@ -569,6 +569,23 @@ fn a_note_is_cut_to_its_limit() {
 }
 
 #[test]
+fn a_note_box_takes_no_more_than_is_sent() {
+    for (res, name) in [
+        (include_str!("../ui/Review.res"), "ReviewNote"),
+        (include_str!("../ui/ReviewForm.res"), "FormNote"),
+    ] {
+        let (_, from) = res.split_once(&format!("\"{name}\"")).expect(name);
+        let (control, _) = from.split_once('}').expect(name);
+        let words: Vec<&str> = control.split_whitespace().collect();
+        let max = format!("\"{NOTE_MAX}\"");
+        assert!(
+            words.contains(&"\"maxchars\"") && words.contains(&max.as_str()),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn a_typed_kill_must_be_one_of_the_kills() {
     assert_eq!(typed_kill(" 2 ", 3), Some(2));
     assert_eq!(typed_kill("0", 3), None);

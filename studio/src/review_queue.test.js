@@ -420,6 +420,17 @@ describe('what an answer leaves as Studio has it: the game answers from its own 
     expect(s.notes).toBe('');
   });
 
+  it('the space or line break where a long note is cut, when it is changed there', () => {
+    for (const gap of [' ', '\n', ' \n ']) {
+      const { s, save } = reviewOf({ notes: `${'x'.repeat(500 - gap.length)}${gap}next ` });
+      save({ note: 'xx last' });
+      expect(s.notes).toBe(`xx last${gap}next `);
+    }
+    const { s, save } = reviewOf({ notes: 'short ' });
+    save({ note: 'shorter' });
+    expect(s.notes).toBe('shorter');
+  });
+
   it('the note the game sends too, typed there and in Studio with a line break', () => {
     const { s, save } = reviewOf({});
     s.notes = 'A\nsecond line';

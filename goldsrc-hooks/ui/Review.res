@@ -118,6 +118,7 @@
 		"tall"		"24"
 		"visible"		"1"
 		"enabled"		"1"
+		"maxchars"		"500"
 		"helptext"		"A note for the highlight, kept with it in Highlight Details. Yes, Maybe or No saves it."
 	}
 	"YesButton"

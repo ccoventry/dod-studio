@@ -290,9 +290,10 @@ function asGameNote(note) {
  *  would show all of it, and what was typed or taken out past that would be lost there. */
 export const forGame = (highlights) => highlights.map((h) => ({ ...h, note: asGameNote(h.note) }));
 
-/** What of `note` the game never had: all past the characters it keeps. */
+/** What of `note` the game never had: all from where the game's own ends, a space there too. */
 function pastGameNote(note) {
-  return [...String(note || '').replace(/^[\s\p{Cc}]+/u, '')].slice(GAME_NOTE_MAX).join('');
+  const rest = [...String(note || '').replace(/^[\s\p{Cc}]+/u, '')].slice([...asGameNote(note)].length).join('');
+  return rest.trim() && rest;
 }
 
 /**
