@@ -97,7 +97,7 @@ pub const NAME: &str = console_name!("demo_review");
 pub(crate) const LEAD: f64 = 4.0;
 pub(crate) const TAIL: f64 = 2.0;
 /// The longest note sent to Studio, in characters.
-const NOTE_MAX: usize = 500;
+pub(crate) const NOTE_MAX: usize = 500;
 /// How long the answer keys do nothing once a highlight starts playing
 /// (#1141): long enough that a double press on one answer, or a key held a
 /// beat long, can't answer the next highlight unseen; short enough that a

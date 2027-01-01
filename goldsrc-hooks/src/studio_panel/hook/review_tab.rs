@@ -133,7 +133,7 @@ unsafe fn enable(vgui: &Vgui, page: Vpanel, names: &[&str], on: bool) {
     }
 }
 
-/// A text box's text, however long.
+/// A text box's text: room for the longest note, in letters of four bytes.
 pub(super) unsafe fn long_text(vgui: &Vgui, page: Vpanel, name: &str) -> String {
     unsafe {
         let Some(entry) = vgui
@@ -144,7 +144,7 @@ pub(super) unsafe fn long_text(vgui: &Vgui, page: Vpanel, name: &str) -> String 
             return String::new();
         };
         let get_text: GetTextFn = slot(entry, TEXT_ENTRY_SLOT_GET_TEXT);
-        let mut buf = vec![0u8; 1024];
+        let mut buf = vec![0u8; crate::review::NOTE_MAX * 4 + 1];
         get_text(entry, buf.as_mut_ptr() as *mut c_char, buf.len() as i32);
         CStr::from_bytes_until_nul(&buf)
             .map(|c| c.to_string_lossy().into_owned())
@@ -177,7 +177,7 @@ pub(in crate::studio_panel) fn inputs() -> Option<(String, String, Option<String
 }
 
 /// A box's `text`, unless it is still what the box held once filled.
-fn typed(text: String, as_filled: &str) -> Option<String> {
+pub(super) fn typed(text: String, as_filled: &str) -> Option<String> {
     (text != as_filled).then_some(text)
 }
 

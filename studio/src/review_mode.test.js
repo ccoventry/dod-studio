@@ -183,6 +183,17 @@ describe('review_event for a highlight no longer in the queue (#2252)', () => {
       expect(streaks[0].notes).toBe('new');
     });
 
+    it('a second review of as many highlights keeps what it was sent, not what the first changed', async () => {
+      const streak = { ...streakAt(0), notes: 'old' };
+      const { onEvent } = await reviewing([streak]);
+      await onEvent.startReview(['a.dem'], { covers: 'all' });
+      onEvent({ payload: { kind: 'started', count: 1 } });
+      onEvent(answer(streak, { note: 'new' }));
+      onEvent({ payload: { kind: 'started', count: 1 } });
+      onEvent(answer(streak, { note: 'old' }));
+      expect(streak.notes).toBe('new');
+    });
+
     it("an earlier review's answer, which comes before this one's start, leaves a newer note", async () => {
       const streak = { ...streakAt(0), notes: 'typed after Studio came back' };
       const { onEvent } = await reviewing([streak]);

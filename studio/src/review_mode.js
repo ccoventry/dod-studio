@@ -157,7 +157,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
   listen('review_event', (event) => {
     const e = event.payload || {};
     if (e.kind === 'started') {
-      held = sentReviews.find((sent) => sent.count === e.count)?.holds ?? new Map();
+      held = new Map(sentReviews.find((sent) => sent.count === e.count)?.holds);
     } else if (e.kind === 'answer') {
       // Read per answer, so the box can be changed mid-review.
       const tickYes = !!answersLook || document.querySelector('#review-tick-yes-cb')?.checked === true;

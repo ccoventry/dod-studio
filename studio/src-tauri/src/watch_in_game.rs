@@ -333,7 +333,8 @@ struct Tail {
 }
 
 impl Tail {
-    fn open() -> Self {
+    /// Reads for watch `id`, unless a newer user of the game came first.
+    fn open(id: u64) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let connected = Arc::new(AtomicBool::new(false));
         let (tx, rx) = std::sync::mpsc::channel();
@@ -343,6 +344,9 @@ impl Tail {
             let reading = Reading::start();
             std::thread::spawn(move || {
                 let _reading = reading;
+                if !is_newest(id) {
+                    return;
+                }
                 native::obs::PipeTailer::new(move |_, _| connected.store(true, Ordering::SeqCst))
                     .run(tx, cancel, Arc::new(native::obs::MarkerGate::default()))
             });
@@ -544,7 +548,7 @@ async fn send_to_open_game(
         crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
             // Read the pipe first, so an earlier batch's lines are gone
             // before this watch's own can come (#2113's review).
-            let tail = Tail::open();
+            let tail = Tail::open(send_to.id);
             let dropped = tail.drop_backlog();
             if dropped > 0 {
                 log_markdown(&text::backlog_dropped(dropped));
@@ -579,6 +583,7 @@ async fn launch_and_send(
     send_to: SendTo,
     clicked: Instant,
 ) -> Result<(WatchStarted, Tail), String> {
+    let id = send_to.id;
     emit(app, Step::StartingGame);
     let watch = crate::game_process_manager::launch_game_watched(app.clone()).await?;
     let pid = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
@@ -598,7 +603,7 @@ async fn launch_and_send(
             pid,
             launched: true,
         },
-        Tail::open(),
+        Tail::open(id),
     ))
 }
 
