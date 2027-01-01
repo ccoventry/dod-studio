@@ -323,6 +323,12 @@ export function initSplitPane() {
       demo.split_files = demo.split_files || demo.maps.map(() => null);
       for (const w of (outcome?.written ?? []).filter((x) => Number.isInteger(x.index))) {
         demo.split_files[w.index] = fileNameOf(w.path);
+        // Ticked still, the next press would write it again as "(2)".
+        const tick = box.querySelector(`.split-keep[data-map="${w.index}"]`);
+        tick.checked = false;
+        const row = tick.closest('tr');
+        row.classList.add('split-done');
+        row.title = STRINGS.SPLIT.ALREADY_SPLIT_TITLE;
       }
       if (everyMapSplit(demo.split_files, lengths) && !box.querySelector('.split-done-chip')) {
         box.querySelector('.split-demo-head').insertAdjacentHTML('beforeend', splitChip());

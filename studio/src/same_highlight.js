@@ -45,6 +45,7 @@
 //
 // Pure: nothing here touches the page, the disk or the queue.
 
+import { fileNameOf } from './path_display.js';
 import { hasWork } from './split_carry.js';
 import { CUT_FRAME_TOLERANCE, KILL_TIME_TOLERANCE_SECONDS, hasKillClock, hasServerClock } from './kill_clock.js';
 import { bestFirst, first, givesWayToWhole, plays } from './copy_order.js';
@@ -70,18 +71,24 @@ export function recordingKind(demo) {
   return null;
 }
 
+/** What a split writes as `_` in a map's name: what Windows refuses in a file name. */
+const REFUSED_IN_FILE_NAMES = /[\\/:*?"<>|\u0000-\u001f\u007f-\u009f]/g;
+
+/** A map's name without its folder: a demo's header can hold one. */
+export const plainMapName = (map) => fileNameOf(String(map || ''));
+
 /**
  * The names Split Maps gives map `index` of a demo whose file stem is `stem`
  * and whose maps are `maps` (native::demo_split::split_name_at and
- * old_split_name_at): `<stem>_split<N>_<map without dod_>`, and the older
- * `<stem>_<map>` / `<stem>_<map>_<N>` when the map plays twice.
+ * old_split_name_at): `<stem>_split<N>_<map without its folder and dod_>`,
+ * and the older `<stem>_<map>` / `<stem>_<map>_<N>` when the map plays twice.
  */
 export function splitPieceStems(stem, maps, index) {
   // The Rust side keeps the map's own case and strips only a lower-case
   // `dod_`; file names are compared lower case, so the names come out lower case.
-  const map = String(maps[index] || '');
-  const short = map.startsWith('dod_') ? map.slice(4) : map;
-  const repeats = maps.filter((m) => String(m || '') === map).length > 1;
+  const map = plainMapName(maps[index]);
+  const short = (map.startsWith('dod_') ? map.slice(4) : map).replace(REFUSED_IN_FILE_NAMES, '_');
+  const repeats = maps.filter((m) => plainMapName(m) === map).length > 1;
   return [`${stem}_split${index + 1}_${short}`, repeats ? `${stem}_${map}_${index + 1}` : `${stem}_${map}`]
     .map((name) => name.toLowerCase());
 }
@@ -173,10 +180,10 @@ export function mapsWithPieces(original, table, sameRecording = () => true) {
   const stem = fileStem(original.path);
   const heldIndexes = [];
   maps.forEach((map, i) => {
-    const wanted = String(map || '').toLowerCase();
+    const wanted = plainMapName(map).toLowerCase();
     const names = pieceNamesOfMap(stem, maps, i, { repaired: true });
     const held = names.some((name) => (table.get(name) || []).some((p) => {
-      const played = String(p.signon_maps?.[0] ?? p.map_name ?? '').toLowerCase();
+      const played = plainMapName(p.signon_maps?.[0] ?? p.map_name).toLowerCase();
       return wanted !== '' && played === wanted && !p.damage && !p.missing && sameRecording(p);
     }));
     if (held) heldIndexes.push(i);
