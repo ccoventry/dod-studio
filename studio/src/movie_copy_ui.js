@@ -5,6 +5,7 @@
 // movie_copy.js's; the copy is native::shared::movie_copy's.
 import { listen } from '@tauri-apps/api/event';
 import { movieCopyPlan, startMovieCopy, cancelMovieCopy } from './ipc_bridge.js';
+import { closeOnEscape, focusBoxWhenSpent, returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { themedConfirm } from './themed_confirm.js';
 import { escapeHtml } from './html.js';
 import { STRINGS } from './strings.js';
@@ -41,7 +42,7 @@ export function createMovieCopy({
     modal.id = 'movie-copy-modal';
     modal.className = 'modal';
     modal.style.display = 'none';
-    modal.innerHTML = `<div class="modal-content movie-copy-content" role="dialog" aria-labelledby="movie-copy-title">
+    modal.innerHTML = `<div class="modal-content movie-copy-content" role="dialog" aria-modal="true" aria-labelledby="movie-copy-title">
         <h2 id="movie-copy-title">${escapeHtml(S.TITLE)}</h2>
         <p class="setup-muted">${escapeHtml(S.INTRO)}</p>
         <label class="setup-field"><span class="setup-field-label">${escapeHtml(S.NAME_LABEL)}</span>
@@ -65,6 +66,7 @@ export function createMovieCopy({
     el('movie-copy-go').addEventListener('click', copy);
     el('movie-copy-cancel').addEventListener('click', askCancel);
     el('movie-copy-close').addEventListener('click', close);
+    closeOnEscape(modal, close);
   }
 
   function setStatus(text, kind = '') {
@@ -96,6 +98,9 @@ export function createMovieCopy({
     cancel.hidden = !running;
     cancel.disabled = state === 'cancelling';
     el('movie-copy-close').disabled = running;
+    // The control the keyboard was on may have just gone or been turned off.
+    const active = document.activeElement;
+    if (active && modal.contains(active)) focusBoxWhenSpent(modal, active);
   }
 
   function showProgress(p) {
@@ -198,22 +203,22 @@ export function createMovieCopy({
   function close() {
     if (!modal || isRunning()) return;
     modal.style.display = 'none';
+    returnDialogFocus(modal);
   }
 
-  /** Opens the dialog for the `dod` beside hl.exe and measures it. */
-  function open() {
+  /** Opens the dialog for the `dod` beside hl.exe and measures it. `returnTo()`: where
+   *  the focus goes as it closes when the button that opened it was drawn again. */
+  function open({ returnTo = null } = {}) {
     if (!modal) build();
-    if (isRunning()) {
-      modal.style.display = 'flex';
-      return;
-    }
+    modal.style.display = 'flex';
+    takeDialogFocus(modal, null, { returnTo });
+    if (isRunning()) return;
     gamePath = getHlPath();
     const input = el('movie-copy-name');
     input.value = '';
     delete input.dataset.typed;
     el('movie-copy-demos').checked = false;
     el('movie-copy-progress').hidden = true;
-    modal.style.display = 'flex';
     measure();
     input.addEventListener('input', () => { input.dataset.typed = '1'; }, { once: true });
   }

@@ -64,9 +64,9 @@ export const CAPTURE_STRINGS = {
     batchFinishedWithFailures: (failed, total) => `Batch capture finished, but ${failed} of ${total} clip${total === 1 ? '' : 's'} failed: not marked Captured. See Last Batch and the activity log.`,
     batchFinishedShort: (short, total) => `Batch capture finished: ${short} of ${total} clip${total === 1 ? ' is' : 's are'} shorter than planned. Check ${short === 1 ? 'it' : 'them'} before using ${short === 1 ? 'it' : 'them'}.`,
     // The highlights of the clips the game reported as failed or short (#1401).
-    clipsFailed: (labels, more) => `Failed in the game (nothing usable recorded), not marked Captured: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
+    clipsFailed: (labels, more) => `Failed in the game (no usable video), not marked Captured: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
     // The highlights of the direct-to-video clips with no video (#2082).
-    clipsNoVideo: (labels, more) => `No video recorded, HLAE's FFmpeg never started: check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab). Not marked Captured: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
+    clipsNoVideo: (labels, more) => `No video captured, HLAE's FFmpeg never started: check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab). Not marked Captured: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
     // The highlights of the clips captured at another picture size than asked for.
     clipsWrongSize: ({ asked, got }, labels, more) => `Came out at ${got.join('x')} instead of ${asked.join('x')}, not marked Captured: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
     clipsShort: (labels, more) => `Shorter than planned or missing a kill, marked Captured, check before using: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
@@ -115,12 +115,12 @@ export const CAPTURE_STRINGS = {
   // ── Closing Studio while a capture batch runs (batch_close_prompt.js, #545) ──
   BATCH_CLOSE_MODAL: {
     TITLE: 'Capture batch running',
-    MESSAGE: 'A capture batch is still running. If you close DoD Studio, the game keeps capturing on its own, and Studio checks the takes and marks them Captured the next time it opens. Cancelling the batch keeps the clips already captured and cuts short the clip recording now.',
+    MESSAGE: 'A capture batch is still running. If you close DoD Studio, the game keeps capturing on its own, and Studio checks the takes and marks them Captured the next time it opens. Cancelling the batch keeps the clips already captured and cuts short the clip being captured now.',
     CLOSE_BUTTON: 'Close, keep capturing',
     KEEP_OPEN_BUTTON: 'Keep Studio open',
     // An OBS batch can't run without Studio, which starts and stops OBS for
     // each clip (#1981): its close only cancels.
-    OBS_MESSAGE: 'A capture batch is still running in OBS mode, where Studio starts and stops each recording, so the batch can\'t go on without it. Closing DoD Studio cancels the batch and closes the game. The clips already captured are kept, and the clip recording now is cut short.',
+    OBS_MESSAGE: 'A capture batch is still running in OBS mode, where Studio starts and stops each recording, so the batch can\'t go on without it. Closing DoD Studio cancels the batch and closes the game. The clips already captured are kept, and the clip being captured now is cut short.',
     CANCEL_RUNNING_AND_CLOSE_LOG: 'Closing DoD Studio: cancelling the running capture batch first',
     WAITING_FOR_CANCEL_LOG: 'Closing DoD Studio: waiting for the cancelled capture batch to end first',
     // The batch's start has not reached the game yet (#545): Studio waits for
@@ -154,7 +154,7 @@ export const CAPTURE_STRINGS = {
       + (marked > rendered ? ` ${counted(marked - rendered, 'highlight', 'highlights')} marked Captured.` : '')
       + (rendered > 0 ? ` ${counted(rendered, 'highlight', 'highlights')} marked Rendered: ${plural(rendered, 'its clip was', 'their clips were')} finished before it closed.` : ''),
     // Its direct-to-video clips with no video (#2082), not marked Captured.
-    noVideo: (n) => ` ${n} recorded no video: HLAE's FFmpeg never started, check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab).`,
+    noVideo: (n) => ` ${n} captured no video: HLAE's FFmpeg never started, check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab).`,
     // Its takes with video that stops early (#1105), not marked Captured.
     stoppedEarly: (n) => ` ${n} not marked Captured: ${plural(n, 'its', 'their')} video stops early (partial ${plural(n, 'take', 'takes')}).`,
     // Its clips a batch would have rendered with Studio open (catch_up_renders.js),
@@ -265,7 +265,7 @@ export const CAPTURE_STRINGS = {
     patched: (why) => `This batch used patched copies of your demos, because it couldn't jump to its clips: ${why}.`,
     CHECKING: 'Checking the takes on disk…',
     kills: (n) => `${n} kill${n === 1 ? '' : 's'}`,
-    merged: (n) => `(+${n} more, recorded as one take)`,
+    merged: (n) => `(+${n} more, captured as one take)`,
     // A take that recorded its long gaps between kills sped up (#831).
     rampedGaps: (n, speed) => `(${n === 1 ? 'gap' : `${n} gaps`} at ${speed}x)`,
     STATUS: {
@@ -280,7 +280,7 @@ export const CAPTURE_STRINGS = {
       cut_short: 'Cut short by Cancel (partial take, not captured)',
       short: 'Video stops early (partial take, not captured)',
       // What the game reported about the clip (#1401).
-      failed: 'Failed in the game: nothing usable recorded (not captured)',
+      failed: 'Failed in the game: no usable video (not captured)',
       late: 'OBS started late (missing the opening, not captured)',
       // An OBS take salvaged after OBS's stop failed (#2066).
       obs_salvaged: "OBS's stop failed at the clip's end: may be cut off (partial take, not captured)",
@@ -314,10 +314,10 @@ export const CAPTURE_STRINGS = {
     shortTake: (video, audio) => `Video stops early: ${video.toFixed(1)} s of ${audio.toFixed(1)} s (partial take, not captured)`,
     // Why the game's clip failed (#1401).
     clipFailed: (why) => ({
-      no_start: 'Failed: the game never started recording it (not captured)',
-      no_stop: 'Failed: the game never stopped recording it (not captured)',
-      no_frames: 'Failed: the game recorded no frames (not captured)',
-    })[why] || 'Failed in the game: nothing usable recorded (not captured)',
+      no_start: 'Failed: the game never started capturing it (not captured)',
+      no_stop: 'Failed: the game never stopped capturing it (not captured)',
+      no_frames: 'Failed: the game captured no frames (not captured)',
+    })[why] || 'Failed in the game: no usable video (not captured)',
     // A take shorter than its plan, or missing a kill: still captured (#1401).
     clipShort: (recorded, planned, killsOutside) => killsOutside > 0
       ? `Captured, but missing ${killsOutside} kill${killsOutside === 1 ? '' : 's'}: ${recorded.toFixed(2)} s of ${planned.toFixed(2)} s planned`
@@ -329,7 +329,7 @@ export const CAPTURE_STRINGS = {
     recordedAcrossFreeze: (seconds) => {
       const total = Math.round(seconds.reduce((sum, s) => sum + s, 0));
       const across = seconds.length === 1 ? `a freeze of about ${total} s` : `${counted(seconds.length, 'freeze', 'freezes')}, about ${total} s in all`;
-      return `Captured, but recorded across ${across}: the video holds a still picture for that time`;
+      return `Captured, but across ${across}: the video holds a still picture for that time`;
     },
     // A take OBS started recording after its clip's first frame (#1109).
     startedLate: (ms) => `OBS started ${ms} ms late: missing the clip's opening (not captured)`,

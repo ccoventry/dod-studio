@@ -27,6 +27,11 @@ fn a_warning_names_the_file_or_falls_back_to_the_whole_path() {
         display_name(&Path::new("dod").join("movie.cfg")),
         "movie.cfg"
     );
+    // The game folder can hold one of the same name (#2273).
+    assert_eq!(
+        display_name(&Path::new("dod_addon").join("movie.cfg")),
+        r"dod_addon\movie.cfg"
+    );
     // `..` has no file name, so the whole path is shown instead.
     assert_eq!(display_name(Path::new("..")), "..");
 }
@@ -436,7 +441,7 @@ fn a_start_up_exec_finds_its_file_in_the_addon_folder() {
     let setting = found.effective("mirv_fov").unwrap();
     assert_eq!(
         (setting.value.as_str(), setting.file_name().as_str()),
-        ("100", "movie.cfg")
+        ("100", r"dod_addon\movie.cfg")
     );
 
     // The game folder's own copy wins.

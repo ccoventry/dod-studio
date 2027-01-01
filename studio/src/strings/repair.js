@@ -362,7 +362,10 @@ export const REPAIR_STRINGS = {
     // under way) or 'none'. `tried`: what its last repair came to, or null
     // (detailTried above). `after`: what comes after the damage (afterIt above).
     // `part` is a group's `{ number, count, name }`.
+    // `clock`: where it breaks, as detailPlace words it for a demo of several
+    // maps, each of which has a clock of its own.
     // Nothing follows a cut, so a cut-off demo's line has no highlights to miss.
+    detailPlace: (clock, map, number) => `${clock} on ${map} (map ${number})`,
     detailDamaged: (clock, offer, tried = null, after = null) => offer === 'cut_off'
       ? `Damaged demo: ${cutOffOrTried(clock, tried)}`
       : `Damaged at ${clock}${afterIt(offer, tried, after)}`,

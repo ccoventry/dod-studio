@@ -197,6 +197,8 @@ test('the first start after an update offers it once, with two sessions to resca
   const shown = page.evaluate(() => window.__rescan.offerAfterUpdate());
   await expect(page.locator('#rescan-recent-modal')).toBeVisible();
   await expect(rows(page)).toHaveCount(3);
+  // A key meant for the page starts nothing (#2273).
+  await expect(page.locator('#rescan-recent-modal .modal-content')).toBeFocused();
   await page.locator('#rescan-recent-cancel-btn').click();
   expect(await shown).toBe(null);
   // Same version: not asked again.
@@ -204,4 +206,21 @@ test('the first start after an update offers it once, with two sessions to resca
   await expect(page.locator('#rescan-recent-modal')).toBeHidden();
   expect(await page.evaluate(() => window.__mockInvocations
     .filter((c) => c.cmd === 'load_project_session').length)).toBe(2);
+});
+
+test('Tab stays inside, and Esc is Not now and gives the focus back (#2273)', async ({ page }) => {
+  await gotoHarness(page, TWO);
+  await page.locator('#file-menu-btn').focus();
+  await page.keyboard.press('Enter');
+  await page.locator('#rescan-recent-btn').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#rescan-recent-start-btn')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#rescan-recent-cancel-btn')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#rescan-recent-start-btn')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#rescan-recent-modal')).toBeHidden();
+  await expect(page.locator('#file-menu-btn')).toBeFocused();
+  expect(await page.evaluate(() => window.__scans)).toEqual([]);
 });

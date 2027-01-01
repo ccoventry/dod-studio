@@ -245,6 +245,16 @@ describe('the keyboard focus when a dialog closes', () => {
     }
   });
 
+  it('goes to the control drawn again in the prompt beneath, in place of the one that opened it (#2273)', () => {
+    session.requestUnsavedChangesConfirmation();
+    save.focus();
+    themedConfirm('Save a copy instead?', { returnTo: () => discard });
+    save.isConnected = false;
+    cancel.fire('click');
+    expect(document.activeElement).toBe(discard);
+    save.isConnected = true;
+  });
+
   it('is not sent to a control that has gone or is hidden', () => {
     for (const hide of [() => { pageButton.isConnected = false; }, () => { pageButton.style.display = 'none'; }]) {
       themedConfirm('Remove the demo?');
