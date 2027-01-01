@@ -34,7 +34,7 @@ function idIn(streak) {
 }
 
 /** Where `from`'s kills sit in the one highlight of `fresh` that has them all at
- *  the same ticks with others between, or null: a newer Studio can read a kill
+ *  the same ticks with any others between, or null: a newer Studio can read a kill
  *  an older one missed in the middle of a life (#2273). Every tick being the same says it
  *  is the same moment, so the victims, whose names it may read now, aren't
  *  compared. */
@@ -52,14 +52,14 @@ function withMoreBetween(from, fresh) {
   return found.length === 1 ? found[0] : null;
 }
 
-/** Moves what matchByKills didn't find, or not in one place alone, to
- *  `result.carried` where `fresh` has it with more kills between
- *  (withMoreBetween). */
-function findWithMoreBetween(fresh, taken, result) {
-  result.uncarried = result.uncarried.filter((entry) => {
+/** Puts those of `entries`, `{ from, reason }`, that `fresh` has at their own ticks
+ *  (withMoreBetween) in `result.carried`, and returns the rest. `isOnlyApart`: only
+ *  where a kill came between them, which matchByKills can't find. */
+function findByTicks(fresh, entries, taken, result, isOnlyApart) {
+  return entries.filter((entry) => {
     const { from } = entry;
     const found = entry.reason === UNCARRIED_REASON.TAKEN ? null : withMoreBetween(from, fresh);
-    if (!found) return true;
+    if (!found || (isOnlyApart && found.at.every((k, i) => i === 0 || k === found.at[i - 1] + 1))) return true;
     const { to, at } = found;
     if (taken?.has(to)) {
       entry.reason = UNCARRIED_REASON.TAKEN;
@@ -78,7 +78,9 @@ function findWithMoreBetween(fresh, taken, result) {
   });
 }
 
-/** Finds each of `worked` in `fresh`: by its id, then by its kills. `all` has
+/** Finds each of `worked` in `fresh`: by its id, then by its kills, and by their
+ *  ticks: first where a kill came between them, as another life can look like
+ *  the old one, else for what the kills don't tell. `all` has
  *  every highlight of the scans before, and `taken` is matchByKills'. What it
  *  found stays in `worked`'s order: of work set aside, the newest is first. */
 function findIn(all, fresh, worked, taken) {
@@ -100,10 +102,11 @@ function findIn(all, fresh, worked, taken) {
       rest.push(from);
     }
   });
-  if (rest.length > 0) {
-    matchByKills(all, [fresh], rest, taken, result);
-    findWithMoreBetween(fresh, taken, result);
-  }
+  const left = findByTicks(fresh, rest.map((from) => ({ from })), taken, result, true);
+  const isTaken = ({ reason }) => reason === UNCARRIED_REASON.TAKEN;
+  const unplaced = left.filter((entry) => !isTaken(entry)).map(({ from }) => from);
+  if (unplaced.length > 0) matchByKills(all, [fresh], unplaced, taken, result);
+  result.uncarried = [...left.filter(isTaken), ...findByTicks(fresh, result.uncarried, taken, result, false)];
   const place = new Map(worked.map((s, i) => [s, i]));
   result.carried.sort((a, b) => place.get(a.from) - place.get(b.from));
   return result;

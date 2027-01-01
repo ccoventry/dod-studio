@@ -80,12 +80,32 @@ describe('carrying work across a rescan', () => {
     expect(reasonFor(hl(kills, { player_index: 4, steam_id: '2' }))).toEqual([UNCARRIED_REASON.NOT_FOUND]);
     expect(reasonFor(hl(kills), hl(kills))).toEqual([UNCARRIED_REASON.NOT_FOUND]);
 
-    // Two highlights that are one life now: the second one's work finds it taken.
+    // Two highlights that are one life now: the last one's work finds it taken.
     const one = [kills[0], [400, 13, 'BAR'], kills[2]];
     const middle = hl([one[1]], { curation: 'Keep' });
     const result = matchRescanHighlights(demo([from, middle]), demo([hl(one)]));
-    expect(result.carried.map((c) => c.from)).toEqual([middle]);
-    expect(result.uncarried).toEqual([{ from, reason: UNCARRIED_REASON.TAKEN }]);
+    expect(result.carried.map((c) => c.from)).toEqual([from]);
+    expect(result.uncarried).toEqual([{ from: middle, reason: UNCARRIED_REASON.TAKEN }]);
+    // And so does one whose kills lie apart in a life that kept its id.
+    const whole = hl(one, { curation: 'Skip' });
+    const kept = matchRescanHighlights(demo([whole, hl([one[0], one[2]], { player_index: 3, notes: 'n' })]), demo([hl(one), hl([[5000, 50, 'K98'], [5200, 55, 'K98']])]));
+    expect(kept.carried.map((c) => c.from)).toEqual([whole]);
+    expect(kept.uncarried.map((u) => u.reason)).toEqual([UNCARRIED_REASON.TAKEN]);
+  });
+
+  it('a life that gained a kill keeps its work though one other life looks like the old one', () => {
+    const KEY = '100-old';
+    const gained = hl([[1000, 10, 'K98'], [1200, 12, 'BAR'], [1300, 13, 'K98']], { victims: ['x', 'z', 'y'] });
+    const lookalike = hl([[5000, 50, 'K98'], [5300, 53, 'K98']], { victims: ['x', 'y'] });
+    // Known to be the same file, another file, and work from before keys were kept.
+    [[KEY, KEY], [KEY, '200-new'], [undefined, undefined]].forEach(([made, now]) => {
+      const from = hl([[1000, 10, 'K98'], [1300, 13, 'K98']], { victims: ['x', 'y'], curation: 'Keep', source_key: made });
+      const result = matchRescanHighlights({ ...demo([from]), file_key: made }, { ...demo([gained, lookalike]), file_key: now });
+      expect(result.carried).toEqual([expect.objectContaining({ from, to: gained, start_index: 0, end_index: 2 })]);
+    });
+    // Set aside with the demo, it comes back to its own life too.
+    const aside = hl([[1000, 10, 'K98'], [1300, 13, 'K98']], { victims: ['x', 'y'], curation: 'Keep', source_key: KEY });
+    expect(matchRescanHighlights({ ...demo([]), setAside: [aside] }, { ...demo([gained, lookalike]), file_key: KEY }).carried.map((c) => c.to)).toEqual([gained]);
   });
 
   it('a one-kill highlight that fits two places goes to the one with its kill at its own tick', () => {
