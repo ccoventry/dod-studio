@@ -20,6 +20,7 @@ vi.mock('./ipc_bridge.js', () => ({
   defaultProjectsDir: vi.fn(async () => 'D:/p'),
   takeCaptureStates: vi.fn(async () => [{ exists: true, renders: [] }]),
   logFrontendEvent: vi.fn(),
+  batchMarksSaved: vi.fn(async () => {}),
 }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 vi.mock('./pick_path.js', () => ({ pickPath: vi.fn(), pickSaveFile: vi.fn() }));

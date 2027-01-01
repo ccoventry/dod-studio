@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use tauri::Emitter;
 
+use native::overview::edits::{self, LoadedEdits};
 use native::overview::files::{self, Export, Install, MapEntry, Saved};
 use native::overview::scene::Scene;
 
@@ -122,19 +123,25 @@ fn screen_height() -> Option<u32> {
 }
 
 #[tauri::command(async)]
-pub fn overview_load_edits(map: String, install: Option<String>) -> Option<serde_json::Value> {
-    files::load_edits_for(install.as_deref().map(Path::new), &map)
+pub fn overview_load_edits(map: String, install: Option<String>) -> Result<LoadedEdits, String> {
+    edits::load(install.as_deref().map(Path::new), &map)
+        .inspect(|loaded| {
+            if let Some(aside) = &loaded.set_aside {
+                native::log_markdown(&crate::messages::overview::edits_set_aside(&map, aside));
+            }
+        })
+        .inspect_err(|e| native::log_markdown(&crate::messages::overview::edits_not_read(&map, e)))
 }
 
 #[tauri::command(async)]
 pub fn overview_save_edits(map: String, edits: serde_json::Value) -> Result<(), String> {
-    files::save_edits(&map, &edits)
+    edits::save(&map, &edits)
         .inspect(|_| native::log_markdown(&crate::messages::overview::edits_saved(&map)))
 }
 
 #[tauri::command(async)]
 pub fn overview_reset_edits(map: String) -> Result<(), String> {
-    files::remove_edits(&map)
+    edits::remove(&map)
         .inspect(|_| native::log_markdown(&crate::messages::overview::edits_reset(&map)))
 }
 

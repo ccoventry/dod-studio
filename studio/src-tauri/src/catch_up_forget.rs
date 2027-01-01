@@ -151,9 +151,14 @@ mod tests {
     fn clips_still_wait_when_the_file_cannot_be_written() {
         let dir = Scratch::new("catch_up_forget_not_written");
         waiting(&dir, "session_a", 2);
-        // In the way of the copy a write makes first.
-        std::fs::create_dir(path_in(&dir, "session_a").with_extension("json.tmp")).unwrap();
+        let file = path_in(&dir, "session_a");
+        let writable = std::fs::metadata(&file).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&file, read_only).unwrap();
         assert!(forget_in(&dir, "session_a").is_err());
         assert_eq!(read_planned_in(&dir).len(), 1);
+        // So the test's folder can be removed.
+        std::fs::set_permissions(&file, writable).unwrap();
     }
 }

@@ -57,6 +57,7 @@ import { captureSpace, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAU
 import { syncCaptureFieldErrors } from './capture_field_errors.js';
 import { startGameSizeCheck, syncGameSize } from './game_size_check.js';
 import { isBatchStillRunningInGame, onGameWait } from './batch_catch_up.js';
+import { batchMarkedInProject } from './batch_marks.js';
 import { createBatchUntick } from './batch_untick.js';
 import { isNarrowed, isOneAlone, isPicked, withJust, withOnly } from './capture_pick.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
@@ -1174,6 +1175,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         // Both tables read status, and neither re-renders on its own.
         if (currentOnStatusChange) currentOnStatusChange();
       }
+      batchMarkedInProject(payload.session_id); // until saved, the next start makes the marks again
 
       const marked = batchMarkedText(dispatch);
       if (captured < total) {

@@ -24,6 +24,14 @@ pub fn hd_saved(map: impl Display, width: u32, height: u32, path: impl Display) 
     format!("[overview] saved the high-quality {map} ({width}x{height}): {path}")
 }
 
+pub fn edits_set_aside(map: impl Display, path: impl Display) -> String {
+    format!("[overview] the saved edits for {map} can't be read; kept as {path}")
+}
+
+pub fn edits_not_read(map: impl Display, err: impl Display) -> String {
+    format!("[overview] could not open the saved edits for {map}: {err}")
+}
+
 /// The activity log's line for an exported overview.
 pub fn exported(map: &str, saved: &Saved) -> String {
     let mut line = format!(

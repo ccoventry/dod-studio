@@ -37,7 +37,7 @@ use crate::patch::types::CaptureBlock;
 pub const SHORT_TOLERANCE_SECS: f64 = 0.25;
 
 /// Why a clip failed: nothing usable was recorded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClipFailure {
     /// The game never started recording it (no `START_RECORD`).
@@ -50,7 +50,7 @@ pub enum ClipFailure {
 }
 
 /// A recording shorter than its plan, or missing a planned kill.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ShortClip {
     /// What it recorded, in seconds.
     pub recorded_secs: f64,
@@ -61,7 +61,7 @@ pub struct ShortClip {
 }
 
 /// A clip that isn't whole. A whole one has no verdict.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClipVerdict {
     Failed(ClipFailure),

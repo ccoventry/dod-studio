@@ -33,6 +33,7 @@ import { createProjectOpenProgress } from './project_open_progress.js';
 import { fileNameOf } from './path_display.js';
 import { allHighlights } from './set_aside.js';
 import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
+import { projectLeft, projectSavedWith, watchProjectState } from './batch_marks.js';
 import { unsavedTargetLine } from './unsaved_target.js';
 import { fillUnsavedPrompt } from './unsaved_prompt_dom.js';
 import { drawOverQuestion } from './themed_confirm.js';
@@ -113,6 +114,8 @@ export function createProjectSession({
   // changes" prompt on window close. Cleared by saveProjectSession() and
   // Load Session; set by markProjectDirty() at every mutation site.
   let hasUnsavedChanges = false;
+  // What a batch marked is settled once the file has it (batch_marks.js).
+  watchProjectState(() => ({ changes: changeCount, saved: !hasUnsavedChanges }));
   // Counts noteOwnChange() calls, and how many of them the file has: Save
   // writes what Studio filled in by itself, and nothing asks about it.
   let ownChangeCount = 0;
@@ -378,6 +381,7 @@ export function createProjectSession({
     knownMark = textMark(save.file.json);
     // A mark that landed during the write isn't in the file.
     hasUnsavedChanges = changeCount !== save.changes;
+    projectSavedWith(save.changes);
     ownChangesInFile = save.ownChanges;
     fileCount += 1;
     updateSessionFileIndicator();
@@ -628,6 +632,7 @@ export function createProjectSession({
       openedFile = opened;
       knownMark = read.mark;
       projectCount += 1;
+      projectLeft();
       newerNoticePending = isNewerProject(opened);
       if (newerNoticePending) logFrontendEvent(projectNewerLine(selected, opened.schema, Object.keys(opened.unknownKeys).length));
       currentSessionPath = selected;
@@ -725,6 +730,7 @@ export function createProjectSession({
     closeMovedDemosDialog();
     replaceDemos([]);
     projectCount += 1;
+    projectLeft();
     currentSessionPath = null;
     openedFile = null;
     knownMark = null;
@@ -753,6 +759,7 @@ export function createProjectSession({
   // closing is a binary "keep the work or don't" rather than a "confirm a
   // removal."
   let pendingUnsavedChangesResolve = null;
+  let promptCloses = false; // whether the open prompt guards closing Studio
   const unsavedChangesModal = document.querySelector('#unsaved-changes-modal');
 
   // The line saying what Save would do: the loaded project file, a copy of
@@ -767,6 +774,7 @@ export function createProjectSession({
   function requestUnsavedChangesConfirmation({ closing = false } = {}) {
     if (pendingUnsavedChangesResolve) logFrontendEvent(STRINGS.UNSAVED_CHANGES_MODAL.DROPPED_LOG);
     pendingUnsavedChangesResolve?.(false);
+    promptCloses = closing;
     if (unsavedChangesModal) {
       fillUnsavedPrompt({ closing, projectPath: currentSessionPath, needsCopy: !canSaveOver(openedFile) });
       drawOverQuestion(unsavedChangesModal);
@@ -788,7 +796,10 @@ export function createProjectSession({
 
   if (unsavedChangesModal) {
     document.querySelector('#unsaved-changes-cancel-btn')?.addEventListener('click', () => closeUnsavedPrompt(false));
-    document.querySelector('#unsaved-changes-discard-btn')?.addEventListener('click', () => closeUnsavedPrompt('discard'));
+    document.querySelector('#unsaved-changes-discard-btn')?.addEventListener('click', async () => {
+      if (promptCloses) await projectLeft(); // noted before Studio is gone
+      closeUnsavedPrompt('discard');
+    });
     document.querySelector('#unsaved-changes-save-btn')?.addEventListener('click', async () => {
       const saved = await saveProjectSession();
       if (!saved) return; // Save-As cancelled/failed — leave the modal open

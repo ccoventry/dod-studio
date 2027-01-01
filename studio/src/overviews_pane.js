@@ -991,14 +991,16 @@ export function initOverviewsPane() {
     renderSidePanels();
     draw();
     try {
-      const [built, saved] = await Promise.all([overviewScene(install, name), overviewLoadEdits(name, install).catch(() => null)]);
+      // Without its edits the map stays closed: the next change would replace them.
+      const [built, saved] = await Promise.all([overviewScene(install, name), overviewLoadEdits(name, install)]);
       if (token !== loadToken) return;
       opening = null;
       building.hidden = true;
       scene = built;
       hover = null;
       resetZoom();
-      const fit = fitEdits(built, normaliseEdits(saved));
+      if (saved.set_aside) showToast(STRINGS.OVERVIEWS.editsSetAside(name, saved.set_aside, !!saved.edits), 'warning');
+      const fit = fitEdits(built, normaliseEdits(saved.edits));
       edits = { ...fit.edits, theme: fit.edits.theme || defaultTheme };
       history = [];
       undoBtn.disabled = true;

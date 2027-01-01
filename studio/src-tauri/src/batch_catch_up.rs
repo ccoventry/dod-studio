@@ -37,7 +37,7 @@ use std::time::Duration;
 use tauri::Emitter;
 
 /// The outcome a caught-up batch's manifest is rewritten with.
-const OUTCOME_UNWATCHED: &str = "unwatched";
+pub(crate) const OUTCOME_UNWATCHED: &str = "unwatched";
 
 /// How often the wait for a running game to close looks again. Only a
 /// process staying alive is watched, so it need not be quick.
@@ -75,6 +75,39 @@ pub struct CaughtUpBatch {
     pub missing_folders: Vec<String>,
     /// Whether an earlier start checked the batch's other clips.
     pub others_checked: bool,
+    /// The batch was dealt with before, but its marks never reached the
+    /// project's file (`batch_marks`).
+    pub marks_lost: bool,
+    /// Studio watched the batch to its end, and said then how it went.
+    pub watched: bool,
+}
+
+impl CaughtUpBatch {
+    /// The batch `ended` once more, with what was found of it then, for its
+    /// marks that were never saved. `project_path` is where its project is now.
+    pub(crate) fn again(
+        ended: crate::manifest_file::EndedBatch,
+        project_path: Option<String>,
+    ) -> Self {
+        let manifest = ended.manifest;
+        Self {
+            session_id: manifest.session_id,
+            project_path,
+            streak_uids: manifest.streak_uids,
+            streak_sources: manifest.streak_sources,
+            one_alone: manifest.one_alone,
+            blocks: ended.verified,
+            capture_mode: manifest.capture_mode,
+            capture_fps: manifest.capture_fps,
+            agr_fps: manifest.agr_fps,
+            capture_settings: manifest.settings,
+            unchecked: 0,
+            missing_folders: Vec::new(),
+            others_checked: false,
+            marks_lost: true,
+            watched: ended.watched,
+        }
+    }
 }
 
 /// What the startup check found.
@@ -189,12 +222,14 @@ fn catch_up_one(
             crate::manifest_file::write_waiting_in(dir, &left, kept, &blocks);
         }
     } else {
-        crate::manifest_file::write_in(dir, &manifest, OUTCOME_UNWATCHED, Some(&blocks));
+        crate::manifest_file::write_ended_in(dir, &manifest, OUTCOME_UNWATCHED, &blocks);
     }
     CaughtUpBatch {
         unchecked,
         missing_folders,
         others_checked,
+        marks_lost: false,
+        watched: false,
         session_id: manifest.session_id,
         project_path: manifest.project_path,
         streak_uids: manifest.streak_uids,
@@ -219,7 +254,7 @@ fn only<T>(clips: Vec<T>, waits: &[bool], waiting: bool) -> Vec<T> {
 /// Catches up on the planned batches in `dir`; with `sessions`, just those. `log_path` is the game's console log, read once for them all.
 fn catch_up_in(dir: &Path, sessions: Option<&[String]>, log_path: &Path) -> Vec<CaughtUpBatch> {
     let named = |id: &String| sessions.is_none_or(|ids| ids.contains(id));
-    // Held until each batch is caught up on.
+    // Held until each batch is caught up on, and its marks are saved.
     let mine: Vec<(String, BatchOwner)> = catchable_in(dir)
         .into_iter()
         .filter(|(m, _)| named(&m.session_id))
@@ -243,10 +278,14 @@ fn catch_up_in(dir: &Path, sessions: Option<&[String]>, log_path: &Path) -> Vec<
         return Vec::new();
     }
     let log = read_console_log(log_path);
-    batches
+    let caught_up = batches
         .into_iter()
         .map(|m| catch_up_one(dir, m, log.as_deref(), log_path))
-        .collect()
+        .collect();
+    for (session_id, owner) in mine {
+        crate::batch_marks::hold_while_unsaved(dir, session_id, owner);
+    }
+    caught_up
 }
 
 /// The console log of the game Studio is set up for: `-condebug` writes it
@@ -275,11 +314,14 @@ pub(crate) fn games_that_may_be_capturing() -> Vec<u32> {
 /// With one running, the
 /// sessions planned at this moment are checked once no game is left, so a
 /// batch this Studio starts in the meantime is never mistaken for one.
+/// Batches that were dealt with but whose marks were never saved
+/// (`batch_marks`) come along at once: nothing of theirs is still to be checked.
 #[tauri::command]
 pub async fn catch_up_unwatched_batches(app: tauri::AppHandle) -> Result<CatchUpStart, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let dir = crate::manifest_file::manifests_dir();
         let log_path = console_log_of(&app);
+        let unsaved = crate::batch_marks::unsaved_in(&dir);
         let running = crate::game_process_manager::running_game_pids().len();
         let capturing = games_that_may_be_capturing().len();
         if capturing < running {
@@ -288,8 +330,10 @@ pub async fn catch_up_unwatched_batches(app: tauri::AppHandle) -> Result<CatchUp
             ));
         }
         if capturing == 0 {
+            let mut batches = unsaved;
+            batches.extend(catch_up_in(&dir, None, &log_path));
             return Ok(CatchUpStart {
-                batches: catch_up_in(&dir, None, &log_path),
+                batches,
                 waiting_for_game: false,
             });
         }
@@ -299,7 +343,7 @@ pub async fn catch_up_unwatched_batches(app: tauri::AppHandle) -> Result<CatchUp
             .collect();
         if ids.is_empty() {
             return Ok(CatchUpStart {
-                batches: Vec::new(),
+                batches: unsaved,
                 waiting_for_game: false,
             });
         }
@@ -316,7 +360,7 @@ pub async fn catch_up_unwatched_batches(app: tauri::AppHandle) -> Result<CatchUp
             }
         });
         Ok(CatchUpStart {
-            batches: Vec::new(),
+            batches: unsaved,
             waiting_for_game: true,
         })
     }))

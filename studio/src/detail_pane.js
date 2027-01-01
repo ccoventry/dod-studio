@@ -36,6 +36,7 @@ import { detailDamageWarning } from './detail_damage_warning.js';
 import { escapeHtml } from './html.js';
 import { wireTryButtons } from './watch_in_game_cell.js';
 import { previewHookDllRefusal } from './hook_dll_check.js';
+import { refuseWhileBatchInGame } from './batch_in_game.js';
 
 let currentDemo = null;
 let currentDemoIdx = null;
@@ -242,8 +243,9 @@ window.addEventListener("DOMContentLoaded", () => {
       }
       if (!currentDemo || !currentDemo.streaks) return;
       // The game refuses a preview while a review runs (#880), after Studio
-      // had said it was sent: nothing is asked, copied or sent.
-      if (currentRefusePreview()) return;
+      // had said it was sent, and a batch in it would lose its demo: nothing
+      // is asked, copied or sent.
+      if (currentRefusePreview() || refuseWhileBatchInGame('preview')) return;
       // A group previews one part: the one holding the first ticked
       // highlight, else the first (#1646); a preview plays one demo file.
       // Read at the click, so a demo opened during the check below isn't
@@ -292,6 +294,8 @@ window.addEventListener("DOMContentLoaded", () => {
       const launchRequest = { hlae_path: hlaePath, game_path: hlPath, goldsrc_hooks_dll_path: goldsrcHooksDllPath };
       if (!(await closeGameWithOtherSettings(launchRequest, { button: btnLaunchPreview }))) return;
 
+      // Again: the questions and the copy above can take minutes.
+      if (refuseWhileBatchInGame('preview')) return;
       let engineAlreadyRunning = false;
       try {
         engineAlreadyRunning = await checkEngineProcesses();

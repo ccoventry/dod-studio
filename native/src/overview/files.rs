@@ -84,15 +84,8 @@ fn is_ours(txt: &Path) -> bool {
     std::fs::read_to_string(txt).is_ok_and(|t| t.contains(OURS))
 }
 
-/// The page's saved edits for `map`: `%APPDATA%/dod-studio/overviews/<map>.json`.
-pub fn edits_path(map: &str) -> PathBuf {
-    crate::shared::paths::get_appdata_dir()
-        .join("overviews")
-        .join(format!("{}.json", safe(map)))
-}
-
 /// A map name as a file name: no path separators or `..`.
-fn safe(map: &str) -> String {
+pub(super) fn safe(map: &str) -> String {
     map.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || "_-.".contains(c) {
@@ -159,7 +152,8 @@ pub fn maps(install: &Path) -> Vec<MapEntry> {
             out.push(MapEntry {
                 has_overview: game_txt.is_file(),
                 has_ours: is_ours(&game_txt) || is_ours(&addon_txt),
-                has_edits: edits_path(&name).is_file() || sidecar_path(install, &name).is_file(),
+                has_edits: super::edits::edits_path(&name).is_file()
+                    || sidecar_path(install, &name).is_file(),
                 bsp: path.to_string_lossy().into_owned(),
                 name,
             });
@@ -598,17 +592,9 @@ fn save_sidecar(install: &Path, map: &str, edits: &serde_json::Value) -> Result<
             .map_err(|e| crate::messages::path_failed(folder.display(), e))?;
     }
     let text = serde_json::to_string_pretty(edits).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| crate::messages::path_failed(path.display(), e))?;
+    crate::utils::file_replace::replace(&path, &text)
+        .map_err(|e| crate::messages::path_failed(path.display(), e))?;
     Ok(path.to_string_lossy().into_owned())
-}
-
-/// The page's edits for `map`: this PC's own, else the ones saved beside
-/// the install's overview ([`sidecar_path`]).
-pub fn load_edits_for(install: Option<&Path>, map: &str) -> Option<serde_json::Value> {
-    load_edits(map).or_else(|| {
-        let text = std::fs::read_to_string(sidecar_path(install?, map)).ok()?;
-        serde_json::from_str(&text).ok()
-    })
 }
 
 /// Writes the high-quality copy, `dod_addon/overviews/<map>_hd.tga`: only
@@ -654,29 +640,6 @@ pub fn save_hd(
     }
     record.save().map_err(|e| e.to_string())?;
     Ok(saved)
-}
-
-/// The page's saved edits for `map`, as it wrote them.
-pub fn load_edits(map: &str) -> Option<serde_json::Value> {
-    let text = std::fs::read_to_string(edits_path(map)).ok()?;
-    serde_json::from_str(&text).ok()
-}
-
-/// Forgets the page's edits for `map`. Nothing saved is not an error.
-pub fn remove_edits(map: &str) -> Result<(), String> {
-    match std::fs::remove_file(edits_path(map)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-        _ => Ok(()),
-    }
-}
-
-pub fn save_edits(map: &str, edits: &serde_json::Value) -> Result<(), String> {
-    let path = edits_path(map);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| crate::messages::path_failed(dir.display(), e))?;
-    }
-    let text = serde_json::to_string_pretty(edits).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| crate::messages::path_failed(path.display(), e))
 }
 
 #[cfg(test)]

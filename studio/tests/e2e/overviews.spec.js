@@ -49,7 +49,7 @@ async function loadHarness(page, { edits = null, scene = SCENE } = {}) {
       overview_maps: () => maps,
       overview_scene: (a) => ({ ...scene, map: a.map }),
       // Per map, as the backend keeps them; `edits` for a map not saved yet.
-      overview_load_edits: (a) => window.__savedEdits?.[a.map] ?? edits,
+      overview_load_edits: (a) => ({ edits: window.__savedEdits?.[a.map] ?? edits, set_aside: null }),
       overview_save_edits: (a) => {
         (window.__savedEdits ||= {})[a.map] = a.edits;
         return null;
