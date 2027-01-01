@@ -805,14 +805,16 @@ Two smaller ones found on the way:
   batch's too) writes `cut_by_batch_end` into the take's state once it has found the clip.
 - **A clip whose demo stops mid-clip is ended there.** No `STOP_RECORD` comes for it: the hook says
   that it skipped the demo (`BATCH_PROBLEM`) and loads the next. The session ends the recording at
-  that word, or at the next clip's trigger if none came, and writes `cut_by_demo_end` into the take's
-  state: a partial take, which Last Batch names from the game's own summary of the clip.
+  the first word of it: that skip, or the next demo's `DEMO_START`, `NEXT_CLIP` or trigger when no
+  events pipe brought it. A skip of any other demo says nothing of this clip. It writes
+  `cut_by_demo_end` into the take's state: a partial take, which the batch's take check and a
+  catch-up mark as not captured, also without the game's own summary of the clip.
 - **A game freeze is kept there too.** OBS records the still window (#2388), and only the batch hears
   of it, so its end writes the longest freeze into the take's state (`frozen_ms`), one still going then
   included. A take the game came back in is still whole. The Render tab's take checks then blame a
-  still picture on the freeze, not on the demo. Its
-  video gets no kill times for VEGAS: the kills after the freeze come later than planned by its
-  length, and the state doesn't say where in the clip it was.
+  still picture on the freeze, not on the demo. Its video gets no kill times for VEGAS, also when
+  Render While Capturing renders it before the batch's end: the kills after the freeze come later
+  than planned by its length, and the state doesn't say where in the clip it was.
 - **The Render tab reads the same file (#2110).** Its own Scan lists a partial take (late start,
   cut by the batch's or its demo's end, salvaged, or still `recording`) with a **Partial** mark and the reason
   (`obs::take_state::partial_take`, which looks in the block above the scan's `take0000`), and take

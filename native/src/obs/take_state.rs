@@ -235,8 +235,8 @@ pub enum PartialTake {
 impl ObsTakeState {
     /// Why this take is partial, or `None` for a whole one. One reason per
     /// take, in the order Last Batch names them: a late start, then the
-    /// batch's or the demo's end cutting the clip, then a failed stop (#2066's order), and a
-    /// stop Studio never saw last.
+    /// batch's or the demo's end cutting the clip, then a failed stop (#2066's
+    /// order), and a stop Studio never saw last.
     pub fn partial(&self) -> Option<PartialTake> {
         if let Some(ms) = self.started_late_ms {
             Some(PartialTake::StartedLate { ms })

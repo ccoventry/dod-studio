@@ -19,7 +19,7 @@
 //! recording or another take at a cleaned-up take's path never reads as its
 //! render. Nor is a take that is not the whole clip
 //! (`obs::take_state::PartialTake`: an OBS take's late start, the batch's end
-//! cutting it (#2115), a failed stop, a recording Studio never saw stop, or a
+//! (#2115) or its demo's cutting it, a failed stop, a recording Studio never saw stop, or a
 //! state file that can't be read, #2110; or a sound file never finished),
 //! however its render went: only the user deletes that one. Nor is a take
 //! whose video stops before it does (`take_meta::StopsShort`): it couldn't be

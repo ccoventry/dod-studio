@@ -559,9 +559,9 @@ fn a_clip_after_a_skipped_demo_records_into_its_own_folder() {
     assert_eq!(session.take_unrecorded(), [root.join("chain_02_b0")]);
 }
 
-/// What a batch of two demos says when the first stops playing mid-clip, and
-/// when OBS is told to stop.
-fn demo_stops_mid_clip(name: &str, word_of_the_skip: bool) -> (Scratch, ObsSession, FakeObs) {
+/// The session of a batch of two demos with a clip each, recording the first
+/// one's, and the OBS it records with.
+fn recording_the_first_of_two_demos(name: &str) -> (Scratch, ObsSession, FakeObs) {
     let root = scratch(name);
     let dest = root
         .join("chain_01_b0")
@@ -583,54 +583,88 @@ fn demo_stops_mid_clip(name: &str, word_of_the_skip: bool) -> (Scratch, ObsSessi
         vec![root.join("chain_02_b0")],
     ]);
     session.take_folders.take_next().unwrap();
+    (root, session, obs)
+}
+
+fn hear(session: &mut ObsSession, line: &str) {
+    let line = format!("[dod-studio] {line}");
+    session.on_marker(&super::super::log_tail::parse_marker(&line).unwrap());
+}
+
+/// The demo stops mid-clip, so its `STOP_RECORD` never comes: the recording
+/// ends at the first word of it, and the take says that it isn't the whole
+/// clip. That word is the hook's skip, the next demo's start where there is no
+/// events pipe to bring the skip, or the trigger of a clip in the next demo's
+/// first seconds.
+#[test]
+fn a_clip_whose_demo_stops_ends_its_recording_and_is_partial() {
     let skip = "BATCH_PROBLEM\tdemo 1 of 2 skipped: the demo stopped playing";
-    let next = [
+    let next_demo = [
         "DEMO_START 2 2 1",
         "NEXT_CLIP 2 2 1 1",
         "AUDIO_SYNC - Tick 800",
     ];
-    for line in std::iter::once(skip)
-        .filter(|_| word_of_the_skip)
-        .chain(next)
+    for (case, first_word) in [skip, next_demo[0], next_demo[1], next_demo[2]]
+        .into_iter()
+        .enumerate()
     {
-        let line = format!("[dod-studio] {line}");
-        session.on_marker(&super::super::log_tail::parse_marker(&line).unwrap());
-        if line.contains("skipped") {
-            assert_eq!(obs.sent("StopRecord"), 1, "stopped at the skip itself");
-            assert!(!session.has_active_block());
-        }
-    }
-    (root, session, obs)
-}
-
-/// The demo stops mid-clip, so its `STOP_RECORD` never comes: the recording
-/// ends there, not at the next clip's trigger minutes later, and the take
-/// says that it isn't the whole clip.
-#[test]
-fn a_clip_whose_demo_stops_ends_its_recording_and_is_partial() {
-    for word_of_the_skip in [true, false] {
-        let name = format!("demo_stops_{word_of_the_skip}");
-        let (root, mut session, obs) = demo_stops_mid_clip(&name, word_of_the_skip);
-        let block = root.join("chain_01_b0");
-        assert_eq!(obs.sent("StopRecord"), 1);
-        assert_eq!(session.recorded.len(), 1, "what it recorded is kept");
-        assert!(session.take_salvaged().is_empty(), "OBS's stop worked");
+        let (root, mut session, obs) =
+            recording_the_first_of_two_demos(&format!("demo_stops_{case}"));
+        hear(&mut session, first_word);
+        assert_eq!(obs.sent("StopRecord"), 1, "stopped at {first_word}");
+        assert!(!session.has_active_block());
         assert_eq!(
-            take_state::partial_take(&block.join(TAKE_FOLDER)),
+            take_state::partial_take(&root.join("chain_01_b0").join(TAKE_FOLDER)),
             Some(take_state::PartialTake::CutByDemoEnd)
         );
+        assert_eq!(session.recorded.len(), 1, "what it recorded is kept");
+        assert!(session.take_salvaged().is_empty(), "OBS's stop worked");
+        if first_word != next_demo[2] {
+            hear(&mut session, next_demo[2]);
+        }
+        assert_eq!(obs.sent("StopRecord"), 1);
         assert_eq!(session.take_unrecorded(), [root.join("chain_02_b0")]);
     }
 }
 
-/// A skip that another batch's hook queued is about none of these demos.
+/// The hook sends a skip at once, and a clip's `STOP_RECORD` only comes when
+/// the engine next prints: for a clip at its demo's end, the word that the
+/// next demo can't be loaded is the first of the two.
 #[test]
-fn another_batchs_skip_leaves_the_recording_running() {
+fn a_skip_of_the_next_demo_leaves_the_clip_to_its_own_stop() {
+    let (root, mut session, obs) = recording_the_first_of_two_demos("next_demo_skipped");
+    hear(
+        &mut session,
+        "BATCH_PROBLEM\tdemo 2 of 2 skipped: its file is gone",
+    );
+    assert!(session.has_active_block());
+    hear(&mut session, "STOP_RECORD - Tick 900");
+    assert_eq!(obs.sent("StopRecord"), 1);
+    assert_eq!(
+        take_state::partial_take(&root.join("chain_01_b0").join(TAKE_FOLDER)),
+        None
+    );
+}
+
+/// What says nothing of the demo of the clip recording: its own start, which
+/// comes after the trigger of a clip in its first seconds, a skip of an
+/// earlier demo from a pipe that connected late, and another batch's.
+#[test]
+fn word_of_another_demo_leaves_the_recording_running() {
     let mut session = session_recording(Path::new("unused"), std::time::Instant::now());
     session.take_folders = TakeFolders::by_demo(vec![vec!["a".into()], vec!["b".into()]]);
-    let line = "[dod-studio] BATCH_PROBLEM\tdemo 1 of 5 skipped: the demo stopped playing";
-    session.on_marker(&super::super::log_tail::parse_marker(line).unwrap());
-    assert!(session.has_active_block());
+    session.take_folders.take_next().unwrap();
+    session.take_folders.take_next().unwrap();
+    for line in [
+        "DEMO_START 2 2 1",
+        "NEXT_CLIP 2 2 1 1",
+        "BATCH_PROBLEM\tdemo 1 of 2 skipped: the demo stopped playing",
+        "BATCH_PROBLEM\tdemo 2 of 5 skipped: the demo stopped playing",
+        "DEMO_START 3 5 1",
+    ] {
+        hear(&mut session, line);
+        assert!(session.has_active_block(), "{line}");
+    }
 }
 
 /// OBS gone for good at a clip's end may record on, which the batch's last
@@ -649,4 +683,30 @@ fn obs_lost_at_a_clips_end_may_still_be_recording() {
     session.begin_block();
     assert!(session.is_dead());
     assert!(!session.lost_reason().contains("still be recording"));
+}
+
+/// The same for an OBS that goes away when asked to start, and not for one
+/// gone before it was asked.
+#[test]
+fn obs_lost_as_a_clip_starts_may_still_be_recording() {
+    for (gone_at, may_record) in [("StartRecord", true), ("SetRecordDirectory", false)] {
+        let root = scratch(&format!("lost_at_{gone_at}"));
+        let gone = std::sync::atomic::AtomicBool::new(false);
+        let obs = super::super::fake_obs::serve_all(move |kind, _| {
+            if kind == gone_at {
+                gone.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            (!gone.load(std::sync::atomic::Ordering::SeqCst))
+                .then(|| Reply::ok(serde_json::json!({ "outputActive": false })))
+        });
+        let mut session = ObsSession::planned_for_test(vec![vec![root.join("b0")]]);
+        session.client = Arc::new(Mutex::new(Some(ObsClient::connect(&obs.url, "").unwrap())));
+        session.begin_block();
+        assert!(session.is_dead(), "{gone_at}");
+        assert_eq!(
+            session.lost_reason().contains("still be recording"),
+            may_record,
+            "{gone_at}"
+        );
+    }
 }

@@ -23,8 +23,10 @@
 // watched batch does.
 
 use crate::capture_manager::{CaptureManifest, CutBy, Records, VerifiedBlock};
-use crate::clip_verdicts::{mark_cut_short, mark_one_cut_short, recording_block};
-use native::capture_engine::clip_verdict::{ClipFailure, demo_ordinals};
+use crate::clip_verdicts::{
+    mark_cut_by_demo_end, mark_cut_short, mark_one_cut_short, recording_block,
+};
+use native::capture_engine::clip_verdict::demo_ordinals;
 use native::log_markdown;
 use native::obs::take_state::{self, PartialTake};
 use native::obs::{Marker, MarkerKind};
@@ -277,9 +279,9 @@ pub(crate) fn apply_obs_not_recorded(
 }
 
 /// Marks each OBS take Studio never stopped, that OBS started late or whose
-/// demo stopped mid-clip, from
-/// the state the session kept beside it (`obs::take_state`), and each whose
-/// state can't be read. Returns how many it marked.
+/// demo stopped mid-clip, from the state the session kept beside it
+/// (`obs::take_state`), and each whose state can't be read. Returns how many
+/// it marked.
 pub(crate) fn apply_obs_take_states(
     manifest: &CaptureManifest,
     blocks: &mut [VerifiedBlock],
@@ -306,11 +308,7 @@ pub(crate) fn apply_obs_take_states(
             continue;
         };
         if !state.recording && state.started_late_ms.is_none() {
-            if state.cut_by_demo_end {
-                // A watched batch says the same of it, from the game's summary.
-                crate::clip_verdicts::mark_clip_failed(v, ClipFailure::NoStop);
-                marked += 1;
-            }
+            marked += usize::from(mark_cut_by_demo_end(v, &state));
             continue;
         }
         v.captured = false;
@@ -340,7 +338,7 @@ pub(crate) fn apply_obs_take_states(
 mod tests {
     use super::*;
     use crate::test_support::Scratch;
-    use native::capture_engine::clip_verdict::ClipVerdict;
+    use native::capture_engine::clip_verdict::{ClipFailure, ClipVerdict};
     use native::obs::take_state::ObsTakeState;
     use native::patch::CaptureBlock;
 

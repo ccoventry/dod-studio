@@ -14,6 +14,10 @@
 //! - The game recorded a clip shorter than planned, or without one of its
 //!   planned kills (#1401): captured, since the take may still be usable,
 //!   but flagged on Last Batch, in a toast and in the activity log.
+//! - A clip's demo stopped while OBS recorded it: not the whole clip, so it
+//!   isn't captured. The session wrote that beside the take; the game's own
+//!   summary says it too, but not of a clip that had yet to start, nor with no
+//!   events pipe to bring it.
 //! - The game skipped a clip's demo (#2025): no take, with the hook's reason
 //!   on Last Batch.
 //! - The game froze while an OBS clip recorded (#2388): OBS records the
@@ -33,6 +37,7 @@ use native::capture_engine::clip_verdict::{
 };
 use native::hlcr::take_plan::TakePlan;
 use native::log_markdown;
+use native::obs::take_state::{self, ObsTakeState};
 
 use crate::capture_manager::{CaptureManifest, CutBy, Records, VerifiedBlock};
 
@@ -158,19 +163,28 @@ pub(crate) fn plan_to_record(
     plan: Option<TakePlan>,
     verdict: Option<ClipVerdict>,
 ) -> Option<TakePlan> {
-    plan.map(|mut plan| {
+    plan.map(|plan| {
         if verdict.is_some() {
-            plan.kills.clear();
+            without_kills(plan)
+        } else {
+            plan
         }
-        plan
     })
 }
 
+fn without_kills(mut plan: TakePlan) -> TakePlan {
+    plan.kills.clear();
+    plan
+}
+
 /// [`plan_to_record`] for the take at `folder` while its batch still runs,
-/// from the hook's summaries so far.
+/// from the hook's summaries so far. `frozen`: the game froze while it
+/// recorded, which the take's own state only says at the batch's end
+/// ([`mark_frozen`]).
 pub(crate) fn plan_so_far(
     manifest: &CaptureManifest,
     reports: &[ClipSummary],
+    frozen: bool,
     folder: &Path,
 ) -> Option<TakePlan> {
     let verdicts = clip_verdict::verdicts(&manifest.blocks, reports, video_fps(manifest));
@@ -179,7 +193,17 @@ pub(crate) fn plan_so_far(
         .iter()
         .zip(verdicts)
         .find(|(block, _)| block.take_folder == folder)?;
-    plan_to_record(block.plan.clone(), verdict)
+    let plan = plan_to_record(block.plan.clone(), verdict)?;
+    Some(if frozen { without_kills(plan) } else { plan })
+}
+
+/// The take folder a game freeze leaves a still picture in, when a clip was
+/// recording as it began and its take holds one ([`holds_still_pictures`]).
+pub(crate) fn frozen_take(manifest: &CaptureManifest, records: Records) -> Option<&Path> {
+    if !holds_still_pictures(manifest) {
+        return None;
+    }
+    recording_block(manifest, records).map(|i| manifest.blocks[i].take_folder.as_path())
 }
 
 /// Marks each take OBS started recording after its clip's first frame
@@ -293,6 +317,18 @@ pub(crate) fn mark_clip_failed(block: &mut VerifiedBlock, why: ClipFailure) {
         why,
         &block.take_folder,
     ));
+}
+
+/// Marks a captured take whose demo stopped while OBS recorded it, by the
+/// state the session kept beside it, as the clip that never ended which it is.
+/// For the batch's own take check and the catch-up's alike. Returns whether it
+/// did.
+pub(crate) fn mark_cut_by_demo_end(block: &mut VerifiedBlock, state: &ObsTakeState) -> bool {
+    let cut = state.cut_by_demo_end && block.captured && !block.rendered;
+    if cut {
+        mark_clip_failed(block, ClipFailure::NoStop);
+    }
+    cut
 }
 
 /// Puts the game's reason on each clip without a take whose demo the hook's
@@ -441,6 +477,13 @@ pub(crate) fn apply(
     crate::salvaged_obs_takes::mark_reported_salvaged(verified, &evidence.salvaged);
     mark_not_recorded(verified, &evidence.not_recorded);
     let short = mark_verdicts(manifest, verified, &evidence.reports);
+    if manifest.capture_mode == native::patch::CaptureMode::Obs.to_str_id() {
+        for (block, planned) in verified.iter_mut().zip(&manifest.blocks) {
+            if let Some(state) = take_state::read(&planned.take_folder) {
+                mark_cut_by_demo_end(block, &state);
+            }
+        }
+    }
     mark_skipped_demos(manifest, verified, &evidence.skipped_demos);
     // Last, once every reason a take isn't captured is on it.
     mark_frozen(manifest, verified, &evidence.freezes);
@@ -921,6 +964,34 @@ mod tests {
         assert!(blocks[..2].iter().all(|b| b.freeze_secs.is_empty()));
     }
 
+    /// The demo stopped while OBS recorded, and no summary of the clip came:
+    /// it had yet to start, or there is no events pipe. The session's word
+    /// beside the take is enough, so its highlights stay to capture again.
+    #[test]
+    fn a_clip_whose_demo_stopped_is_not_captured_without_the_games_word() {
+        let scratch = crate::test_support::Scratch::new("clip_verdicts_demo_stopped");
+        let mut m = manifest("obs", &[None, None]);
+        for block in &mut m.blocks {
+            block.take_folder = scratch.path().join(&block.take_folder);
+            std::fs::create_dir_all(&block.take_folder).unwrap();
+        }
+        take_state::save(
+            &m.blocks[0].take_folder,
+            ObsTakeState {
+                cut_by_demo_end: true,
+                ..ObsTakeState::default()
+            },
+        );
+        let mut blocks = on_disk(&m);
+        apply(&m, &mut blocks, &ClipEvidence::default());
+        assert!(!blocks[0].captured && !blocks[0].renderable);
+        assert_eq!(
+            blocks[0].clip_verdict,
+            Some(ClipVerdict::Failed(ClipFailure::NoStop))
+        );
+        assert!(blocks[1].captured && blocks[1].clip_verdict.is_none());
+    }
+
     /// The Render tab's take checks have only the disk, so the freeze is in
     /// the take's own state, for a take that isn't captured too.
     #[test]
@@ -1054,11 +1125,24 @@ mod tests {
             report(2, "start=22 stop=30 markers=START_RECORD,STOP_RECORD"),
         ];
         let kills = |reports: &[ClipSummary], folder: &str| {
-            plan_so_far(&batch, reports, Path::new(folder)).map(|plan| plan.kills.len())
+            plan_so_far(&batch, reports, false, Path::new(folder)).map(|plan| plan.kills.len())
         };
         assert_eq!(kills(&reports, "a_b0"), Some(1), "whole");
         assert_eq!(kills(&reports, "a_b1"), Some(0), "short");
         assert_eq!(kills(&[], "a_b1"), Some(1), "not reported yet");
         assert_eq!(kills(&reports, "elsewhere"), None);
+        let frozen = plan_so_far(&batch, &reports, true, Path::new("a_b0")).unwrap();
+        assert!(frozen.kills.is_empty(), "the game froze in it");
+    }
+
+    /// The take a freeze makes longer, known as it begins: a render that
+    /// starts before the batch's end gives that one no kill times.
+    #[test]
+    fn a_freeze_names_the_take_it_leaves_a_still_picture_in() {
+        let m = freeze_manifest("obs");
+        assert_eq!(frozen_take(&m, recording_clip(2)), Some(Path::new("a_b1")));
+        assert_eq!(frozen_take(&m, after_clip(2)), None, "between two clips");
+        let hlae = freeze_manifest("frame_sequence");
+        assert_eq!(frozen_take(&hlae, recording_clip(2)), None);
     }
 }

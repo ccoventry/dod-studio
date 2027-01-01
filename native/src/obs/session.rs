@@ -123,7 +123,9 @@ pub struct ObsSession {
     /// `SetRecordDirectory`, add a line to `skipped`, and the run would end
     /// looking successful with an empty take for every block.
     dead: bool,
-    /// The clip whose stop found OBS gone may still be recording there.
+    /// OBS was asked to record the clip it went away in, and never answered
+    /// that or the clip's stop: it may still be recording. Means something
+    /// only once `dead`.
     left_recording: bool,
     /// Why OBS refused to record, when it did (`client::START_REFUSED`), or
     /// couldn't be set up again. Ends the batch like `dead`, with this as the
@@ -279,17 +281,17 @@ impl ObsSession {
     /// custom-command echoes cost nothing. Returns the clip OBS started
     /// recording late, at that clip's `START_RECORD`.
     pub fn on_marker(&mut self, marker: &Marker) -> Option<LateStart> {
+        // The demo stopped mid-clip, so no `STOP_RECORD` comes: without this
+        // OBS records the menu and the next demo's load and fast-forward until
+        // the next clip's trigger.
+        if self.take_folders.says_demo_over(marker) {
+            self.end_block(BlockEnd::DemoStopped);
+        }
         self.take_folders.on_marker(marker);
         match marker.kind {
             k if k == TRIGGER_MARKER => self.begin_block(),
             k if k == STOP_MARKER => self.end_block(BlockEnd::Stop),
             MarkerKind::BatchComplete => self.end_block(BlockEnd::Stop),
-            // The demo stopped mid-clip, so no `STOP_RECORD` comes: without
-            // this OBS records the menu and the next demo's load until the
-            // next clip's trigger.
-            MarkerKind::Other if self.take_folders.says_demo_skipped(marker) => {
-                self.end_block(BlockEnd::DemoStopped);
-            }
             MarkerKind::StartRecord => return self.check_start(marker.at),
             _ => {}
         }
@@ -334,13 +336,18 @@ impl ObsSession {
 
     fn begin_block(&mut self) {
         if self.active.is_some() {
-            // A second trigger with a recording already running means the last
-            // clip's STOP_RECORD never came: its demo stopped mid-clip, and no
-            // word of that came either (a patched batch has none). Closing the
-            // current one first is the only way the next block gets its own
-            // file rather than being appended to its predecessor.
+            // A second trigger with a recording already running means a
+            // STOP_RECORD never came. Closing the current one first is the only
+            // way the next block gets its own file rather than being appended
+            // to its predecessor. A trigger of the next demo can be the first
+            // word of it: a kill in a demo's first seconds puts its clip's
+            // trigger ahead of the demo's own markers.
             log_markdown(crate::messages::OBS_BLOCK_STARTED_WHILE_RECORDING);
-            self.end_block(BlockEnd::DemoStopped);
+            self.end_block(if self.take_folders.next_is_in_another_demo() {
+                BlockEnd::DemoStopped
+            } else {
+                BlockEnd::Stop
+            });
         }
         // The batch is ending: the game may be gone already, and the clip
         // reads as not reached.
@@ -459,7 +466,10 @@ impl ObsSession {
         // does, once OBS's last recording has finished) is what makes the
         // later move a rename rather than a cross-drive copy, and it is what
         // keeps blocks routed across the export pool.
-        client.start_record(&dest.to_string_lossy(), &self.cancel)
+        let started = client.start_record(&dest.to_string_lossy(), &self.cancel);
+        // Only read once the connection is gone for good.
+        self.left_recording = started.is_err() && client.start_sent;
+        started
     }
 
     /// Sets OBS up again when the connection has dropped since it was last
@@ -710,8 +720,7 @@ impl ObsSession {
         self.dead || self.refused.is_some()
     }
 
-    /// The batch's last word when OBS is gone for good. Gone with a clip's
-    /// recording running, its stop never answered, OBS may record on.
+    /// The batch's last word when OBS is gone for good.
     pub fn lost_reason(&self) -> &'static str {
         if self.left_recording {
             crate::messages::OBS_LOST_WHILE_RECORDING_REASON
@@ -746,32 +755,14 @@ impl ObsSession {
     }
 
     /// A session whose OBS went away and couldn't be reached again, for the
-    /// capture engine's tests of how a batch ends on that.
+    /// capture engine's tests of how a batch ends on that. `left_recording`: in
+    /// the middle of a clip.
     #[cfg(test)]
-    pub(crate) fn lost_for_tests() -> Self {
+    pub(crate) fn lost_for_tests(left_recording: bool) -> Self {
         Self {
-            client: Arc::new(Mutex::new(None)),
-            cfg: ObsConfig::default(),
-            size: (1280, 720, 120),
-            set_up_due: false,
-            reconnect_within: Duration::ZERO,
-            cancel: Arc::new(AtomicBool::new(false)),
             dead: true,
-            left_recording: false,
-            refused: None,
-            take_folders: TakeFolders::default(),
-            active: None,
-            active_since: None,
-            obs_started: None,
-            active_late_ms: None,
-            active_lead_ms: None,
-            active_lead_prompt: false,
-            loan: None,
-            frame_stats_baseline: None,
-            recorded: Vec::new(),
-            skipped: Vec::new(),
-            salvaged: Vec::new(),
-            unrecorded: Vec::new(),
+            left_recording,
+            ..Self::planned_for_test(Vec::new())
         }
     }
 

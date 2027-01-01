@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 /// real parallelism here.
 const PATCH_CONCURRENCY: usize = 4;
 
-use native::capture_engine::{EngineEvent, spawn_capture_engine};
+use native::capture_engine::{EngineEvent, GameFreeze, spawn_capture_engine};
 use native::log_markdown;
 use native::patch::{
     CaptureBlock, CaptureStreak, CommandRelation, CustomCommand, PatcherConfig, StreamPatcher,
@@ -811,8 +811,7 @@ fn obs_drop_rate_payload(report: &native::obs::ObsDropReport) -> serde_json::Val
 /// A freeze the hook reported, or its end, as the `capture_game_freeze`
 /// event (#2388): whether the game is frozen now, and the seconds without a
 /// frame to one decimal (`freeze_warning.js`).
-fn freeze_payload(freeze: native::capture_engine::GameFreeze) -> serde_json::Value {
-    use native::capture_engine::GameFreeze;
+fn freeze_payload(freeze: GameFreeze) -> serde_json::Value {
     let (frozen, stalled) = match freeze {
         GameFreeze::Frozen(stalled) => (true, stalled),
         GameFreeze::Resumed(stalled) => (false, stalled),
@@ -2099,6 +2098,9 @@ pub async fn start_capture_batch_impl(
                         // throttle. A warning only (freeze_warning.js).
                         EngineEvent::GameFreeze(freeze) => {
                             clip_evidence.note_freeze(freeze, records);
+                            if let (GameFreeze::Frozen(_), Some(room)) = (freeze, &room) {
+                                room.game_froze(records);
+                            }
                             let _ = app_emitter.emit("capture_game_freeze", freeze_payload(freeze));
                         }
                         // Once, before the game starts (#1547): each line a
