@@ -886,18 +886,29 @@ pub fn record_render_start(take_folder: &Path, attempt: &RenderAttempt) -> std::
 
 /// Records how an attempt ended: `ended` takes the place of the one
 /// [`record_render_start`] wrote (same start, same stream), and keeps the take
-/// and the recorded time that one was saved with.
+/// and the recorded time that one was saved with. One whose start couldn't be
+/// saved is added as it ends, so the render still counts.
 pub fn record_render_end(take_folder: &Path, ended: &RenderAttempt) -> std::io::Result<()> {
     update_history(take_folder, |renders, take| {
-        // Takes beside each other can start in the same millisecond (#2316).
-        if let Some(attempt) = renders.iter_mut().rev().find(|a| {
+        // Renders an older build started at once can share a start (#2316).
+        let started = renders.iter_mut().rev().find(|a| {
             a.started_unix_ms == ended.started_unix_ms && a.stream == ended.stream && take.owns(a)
-        }) {
-            *attempt = RenderAttempt {
-                take: attempt.take.take(),
-                take_recorded_unix_ms: attempt.take_recorded_unix_ms,
+        });
+        match started {
+            Some(attempt) => {
+                *attempt = RenderAttempt {
+                    take: attempt.take.take(),
+                    take_recorded_unix_ms: attempt.take_recorded_unix_ms,
+                    ..ended.clone()
+                };
+            }
+            None => renders.push(RenderAttempt {
+                take: take.tag().map(str::to_string),
+                take_recorded_unix_ms: ended
+                    .take_recorded_unix_ms
+                    .or_else(|| super::take_recorded::recorded_unix_ms(take_folder)),
                 ..ended.clone()
-            };
+            }),
         }
     })
 }

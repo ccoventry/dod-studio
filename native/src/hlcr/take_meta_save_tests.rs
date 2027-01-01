@@ -275,6 +275,28 @@ fn the_batchs_end_waits_for_a_program_that_lets_nobody_read() {
     });
 }
 
+/// A render whose start couldn't be saved, say because another program held
+/// the file: its end is then all there is to keep.
+#[test]
+fn a_render_whose_start_could_not_be_saved_is_recorded_as_it_ends() {
+    let (_root, block, take) = block_with_take("end_alone");
+    let wav = take.join("sound.wav");
+    std::fs::write(&wav, b"x").unwrap();
+    filetime::set_file_mtime(&wav, filetime::FileTime::from_unix_time(3, 0)).unwrap();
+    write(&block, &SessionMeta::new("session_x", 120)).expect("write");
+    let ended = RenderAttempt {
+        outcome: RenderOutcome::Finished,
+        ..attempt_at(5_000, "all")
+    };
+    record_render_end(&take, &ended).expect("end");
+    let expected = RenderAttempt {
+        take: Some("take0000".to_string()),
+        take_recorded_unix_ms: Some(3_000),
+        ..ended
+    };
+    assert_eq!(read_history(&take), [expected]);
+}
+
 /// Puts a link to itself where `file` is, so nothing can read it, and the
 /// file beside it under the name returned.
 #[cfg(unix)]
