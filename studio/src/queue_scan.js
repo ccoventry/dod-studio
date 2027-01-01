@@ -13,12 +13,12 @@ import { refreshMapWarnings } from './map_warnings.js';
 import { refreshTeamsPane } from './teams_pane.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { scanIsCurrent } from './scan_version.js';
-import { fillFileTails, keepWhatItHeld, noteWhatTheyHold, queuedDemo } from './demo_identity.js';
+import { fillFileTails, keepWhatItHeld, noteWhatTheyHold, queuedDemos } from './demo_identity.js';
 import { applyRescanWork, matchRescanHighlights, rescanReport } from './rescan_carry.js';
 import { keepSetAside } from './set_aside.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { splitIdenticalCopies, splitKeptOriginals, withoutRemoved, rowsByPath, keepRowsPath } from './demo_copies.js';
-import { fileNameOf, namesApart, pathKey, samePath } from './path_display.js';
+import { fileNameOf, namesApart, samePath } from './path_display.js';
 import { SCAN_HOLDS_PROJECT_LINE } from './project_log.js';
 import { parseClock, timeLeftText, scanEndLogLine, scanFailedLogLine } from './scan_progress.js';
 import { learnFromScan } from './rescan_estimate.js';
@@ -303,11 +303,9 @@ export function createQueueScan({
       // re-parsed; ones an older Studio scanned (older highlight detection,
       // or a field a scan now fills missing: scan_version.js) are scanned,
       // past the analyzer cache when their file is another one now. One with
-      // no key goes too, so its file is never taken for a new one's copy. Of two
-      // rows for one file, either one outdated has it read.
+      // no key goes too, so its file is never taken for a new one's copy.
       const beside = () => getDemos().filter((d) => !(besides && samePath(d.path, besides.path)));
-      const outdated = new Set(beside().filter((d) => !scanIsCurrent(d)).map((d) => pathKey(d.path)));
-      const known = beside().map((d) => queuedDemo(d, outdated.has(pathKey(d.path))));
+      const known = queuedDemos(beside(), scanIsCurrent);
       const outcome = await scanDirectory(mine.id, pathsToScan, known, readScanWorkers(), { includeSubfolders: includeSubfolders(), gamePath: gamePath() });
       const { unchanged, copies: unparsedCopies = [], cancelled = false } = outcome;
       // A swap's scan (`besides`) asked for its pieces itself, whatever their rows did.
