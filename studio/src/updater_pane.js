@@ -1,6 +1,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { checkForUpdate, downloadUpdate, installUpdate, restartApp, getAppVersion, isDebugBuild, localGitBranch } from './ipc_bridge.js';
+import { projectLeft } from './batch_marks.js';
 import { notify } from './os_notifications.js';
 import { STRINGS } from './strings.js';
 import { isSavingProject } from './project_file_writes.js';
@@ -230,6 +231,7 @@ async function beginDownloadAndInstall({ isAtWindow, readyToInstall }) {
       stopped(STRINGS.UPDATE_MODAL.STATUS_DOWNLOADED_NOT_INSTALLED);
       return;
     }
+    await projectLeft(); // as a close does, once nothing more is asked
     await installUpdate();
     // Still here only where the install doesn't close Studio: update_ready has
     // put Restart to Apply in this button's place.
@@ -324,6 +326,7 @@ export async function initUpdater({ settings, persistSettings, batchGuard, prepa
     // The restart tears the webview down as a close does (#2012); a restart
     // that fails leaves Studio open, so its errors show again.
     setClosing(true);
+    await projectLeft(); // as a close does, once nothing more is asked
     try {
       await restartApp();
     } catch (err) {
