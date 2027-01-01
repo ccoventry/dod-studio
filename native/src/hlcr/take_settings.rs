@@ -18,13 +18,27 @@
 //! another scheme reads as "can't tell", never as "different". A take with
 //! no settings recorded (every take captured before this) has no hash and is
 //! never compared.
+//!
+//! **Passwords are hidden.** A take's file and a project file get shared, so a
+//! command that sets a password is recorded without its value
+//! (`rcon_password <hidden>`), by the logs' rule
+//! ([`crate::game_config::command_mask`]). The hash is taken after that, so
+//! nobody can test guesses of a password against it, and two takes that
+//! differ only in a password were captured the same way. The batch itself runs
+//! its `PatcherConfig`, which this never changes, and nothing turns a record
+//! back into commands to run.
 
+use crate::game_config::command_mask::masked;
 use crate::patch::types::{KillGapMode, KillGaps};
 use crate::patch::{CaptureMode, CommandRelation, CustomCommand, PatcherConfig};
+use std::borrow::Cow;
 use std::path::Path;
 
 /// The scheme of [`CaptureSettings::hash`]. Raise it when the text hashed
-/// changes, so hashes from the old scheme never match the new ones.
+/// changes, so hashes from the old scheme never match the new ones. Leaving
+/// passwords out (#2450) didn't raise it: a take whose commands have nothing
+/// hidden keeps its hash, and one with a hidden password no longer matches a
+/// take captured before.
 pub const HASH_VERSION: u32 = 1;
 
 /// What [`CaptureSettings::hook`] says when the launch used the DLL that
@@ -82,9 +96,9 @@ pub struct CaptureSettings {
     /// [`HOOK_BUNDLED`], an override DLL as `<its folder>/<file name>`, or
     /// empty when no hook DLL was found.
     pub hook: String,
-    /// Initial Commands, in the order they ran.
+    /// Initial Commands, in the order they ran, passwords hidden.
     pub lines: Vec<String>,
-    /// Scheduled Commands, in the order they were listed.
+    /// Scheduled Commands, in the order they were listed, passwords hidden.
     pub commands: Vec<ScheduledCommand>,
     /// Seconds recorded before the first kill and after the last.
     pub before: f32,
@@ -97,8 +111,11 @@ pub struct CaptureSettings {
 }
 
 impl CaptureSettings {
-    /// The settings `config` captures with, hash filled in. Reads the game's
-    /// configs (cached) when Initial Commands don't state the field of view.
+    /// The settings `config` captures with, hash filled in and passwords
+    /// hidden. Reads the game's configs when Initial Commands don't state the
+    /// field of view (the start-up configs cached; a config an Initial `exec`
+    /// runs read once while a batch holds it, else fresh:
+    /// `hold_followed_execs`).
     pub fn from_config(config: &PatcherConfig, app_version: &str) -> Self {
         let mut settings = Self {
             hash: String::new(),
@@ -131,8 +148,28 @@ impl CaptureSettings {
             decal_flush: config.decal_flush,
             app_version: app_version.to_string(),
         };
+        settings.hide_passwords();
         settings.hash = settings.hash_of();
         settings
+    }
+
+    /// Hides the value of every password the commands set, comments included,
+    /// and takes the hash again when there was one, since the saved hash may
+    /// be over the password. Settings already hidden stay as they are. For a
+    /// record read back from a build that saved them as typed;
+    /// [`Self::from_config`] hides its own.
+    pub fn hide_passwords(&mut self) {
+        let commands = self.commands.iter_mut().map(|c| &mut c.command);
+        let mut hid_one = false;
+        for command in self.lines.iter_mut().chain(commands) {
+            if let Cow::Owned(hidden) = masked(command) {
+                *command = hidden;
+                hid_one = true;
+            }
+        }
+        if hid_one {
+            self.hash = self.hash_of();
+        }
     }
 
     /// The hash these settings have: FNV-1a 64 over [`Self::hashed_text`].
@@ -140,7 +177,7 @@ impl CaptureSettings {
     pub fn hash_of(&self) -> String {
         format!(
             "v{HASH_VERSION}-{:016x}",
-            fnv1a64(self.hashed_text().as_bytes())
+            analysis::fnv1a::fnv1a_hash(self.hashed_text().as_bytes())
         )
     }
 
@@ -233,14 +270,6 @@ fn hook_label(config: &PatcherConfig) -> String {
         (None, Some(file)) => file,
         _ => dll.display().to_string(),
     }
-}
-
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const PRIME: u64 = 0x0000_0100_0000_01b3;
-    bytes
-        .iter()
-        .fold(OFFSET, |hash, &b| (hash ^ u64::from(b)).wrapping_mul(PRIME))
 }
 
 #[cfg(test)]
@@ -357,6 +386,65 @@ mod tests {
         assert!(s.codec.is_empty());
         assert_eq!(s.app_version, "9.9.9");
         assert_eq!(s.hash, s.hash_of());
+    }
+
+    /// A config whose Initial and one Scheduled Command are `initial` and
+    /// `scheduled`.
+    fn config_running(initial: &str, scheduled: &str) -> PatcherConfig {
+        PatcherConfig {
+            init_commands: vec!["mirv_fov 105".into(), initial.into()],
+            custom_commands: vec![CustomCommand {
+                command: scheduled.into(),
+                offset: 0.5,
+                relation: CommandRelation::After,
+            }],
+            ..PatcherConfig::default()
+        }
+    }
+
+    #[test]
+    fn a_password_in_the_commands_is_not_recorded() {
+        let config = config_running(
+            "echo hi; rcon_password madeup1",
+            "alias go \"setinfo _pw madeup2\"",
+        );
+        let s = CaptureSettings::from_config(&config, "9.9.9");
+        assert_eq!(s.lines, ["mirv_fov 105", "echo hi; rcon_password <hidden>"]);
+        assert_eq!(s.commands[0].command, "alias go \"setinfo _pw <hidden>\"");
+        let saved = serde_json::to_string(&s).unwrap();
+        assert!(!saved.contains("madeup"), "{saved}");
+    }
+
+    #[test]
+    fn a_password_in_a_commented_out_command_is_not_recorded() {
+        let config = config_running("// rcon_password madeup1", "slowmo // sv_password madeup2");
+        let s = CaptureSettings::from_config(&config, "9.9.9");
+        assert_eq!(s.lines[1], "// rcon_password <hidden>");
+        assert_eq!(s.commands[0].command, "slowmo // sv_password <hidden>");
+    }
+
+    #[test]
+    fn takes_that_differ_only_in_a_password_have_one_hash() {
+        let hash_with = |initial: &str, scheduled: &str| {
+            CaptureSettings::from_config(&config_running(initial, scheduled), "9.9.9").hash
+        };
+        let hash = hash_with("rcon_password madeup1", "sv_password madeup2");
+        assert_eq!(
+            hash,
+            hash_with("rcon_password madeup3", "sv_password madeup4")
+        );
+        assert_ne!(
+            hash,
+            hash_with("rcon_address madeup1", "sv_password madeup2")
+        );
+    }
+
+    #[test]
+    fn hiding_leaves_the_hash_of_commands_with_no_password_alone() {
+        let mut s = settings();
+        s.hash = "v1-saved".into();
+        s.hide_passwords();
+        assert_eq!(s.hash, "v1-saved");
     }
 
     #[test]

@@ -16,6 +16,11 @@
 //! into the DLL says which build (`sys::hook_build`, #1143). The game loads a
 //! copy (`sys::hook_copy`, #1146), so the file beside the copy names the one
 //! the user picked, and builds are compared by id rather than by path.
+//!
+//! The hook's data folder is the other exception: it is passed in the
+//! game's environment (`HOOK_DATA_DIR_ENV`, #1923), and read back from the
+//! running game's environment, which `sysinfo` reads for the 32-bit
+//! `hl.exe` too (seen on both installs, through both launch routes).
 
 use serde::Serialize;
 use std::path::PathBuf;
@@ -37,6 +42,11 @@ pub struct LaunchSettings {
     /// DoD Studio's hook DLL, when one is found: the file Studio ships or the
     /// user picked. The second `-hookDllPath` is a copy of it (#1146).
     pub goldsrc_hooks_dll: Option<PathBuf>,
+    /// The hook's data folder, passed in the environment variable
+    /// `HOOK_DATA_DIR_ENV` rather than on the command line: this Studio's
+    /// own app data folder (#1923). Read back from the running game's
+    /// environment ([`hook_data_dir_in`]).
+    pub hook_data_dir: PathBuf,
 }
 
 /// A DoD Studio hook DLL: its path and the build id baked into it
@@ -76,6 +86,9 @@ pub enum LaunchDifference {
     HookBuild,
     /// Which hook DLL it has could not be read (#1143).
     HookUnreadable,
+    /// Its hook keeps its files in another data folder: it was started by
+    /// another Studio, a test Studio's or the user's (#1923).
+    DataFolder,
 }
 
 /// One side of a mismatch, as the frontend words it.
@@ -97,6 +110,8 @@ pub struct GameLaunch {
     pub hook_label: Option<String>,
     /// The hook DLL's build id, `None` for a build from before ids.
     pub hook_build: Option<String>,
+    /// The hook's data folder, when it can be read (#1923).
+    pub data_folder: Option<String>,
 }
 
 /// Whether a game is running, and whether it was started with the launch
@@ -129,6 +144,34 @@ pub struct RunningGame {
     pub cmd: Vec<String>,
     /// The hook DLL it has loaded; read only when Studio launches with one.
     pub hook: LoadedHook,
+    /// The data folder its hook uses, from its environment
+    /// ([`hook_data_dir_in`]); `None` when that couldn't be read.
+    pub data_dir: Option<String>,
+}
+
+/// The data folder a running game's hook uses, from the game's environment
+/// (`name=value` entries, as `sysinfo` gives them): `HOOK_DATA_DIR_ENV` when
+/// it holds a full path, else `%APPDATA%\dod-studio`, as
+/// `goldsrc-hooks/src/data_folder.rs` resolves it (#1923). `None` when the
+/// environment is empty (it couldn't be read) or names neither.
+pub fn hook_data_dir_in(environ: &[std::ffi::OsString]) -> Option<String> {
+    let value = |name: &str| {
+        environ.iter().find_map(|entry| {
+            let entry = entry.to_string_lossy();
+            let (key, value) = entry.split_once('=')?;
+            (key.eq_ignore_ascii_case(name) && !value.is_empty()).then(|| value.to_string())
+        })
+    };
+    value(crate::shared::paths::HOOK_DATA_DIR_ENV)
+        .filter(|dir| std::path::Path::new(dir).is_absolute())
+        .or_else(|| {
+            value("APPDATA").map(|appdata| {
+                PathBuf::from(appdata)
+                    .join(crate::shared::paths::APPDATA_DIR_NAME)
+                    .display()
+                    .to_string()
+            })
+        })
 }
 
 /// Whether a game is running now, and whether it was started with `want`.
@@ -224,6 +267,7 @@ pub fn compare(
         afx_hook_dll: _,
         // Compared through `want_hook`, which carries its build as well.
         goldsrc_hooks_dll: _,
+        hook_data_dir,
     } = want;
 
     let mut differs = Vec::new();
@@ -249,6 +293,13 @@ pub fn compare(
     }
     if let Some(difference) = hook_difference(want_hook, &game.hook) {
         differs.push(difference);
+    }
+    // A game whose environment couldn't be read is not counted, as above.
+    let wanted_data = hook_data_dir.display().to_string();
+    if let Some(running_data) = &game.data_dir
+        && normalise_path(running_data) != normalise_path(&wanted_data)
+    {
+        differs.push(LaunchDifference::DataFolder);
     }
 
     if differs.is_empty() {
@@ -283,6 +334,7 @@ pub fn compare(
             hook_dll: running_hook.map(path_text),
             hook_label: running_hook_label,
             hook_build: running_hook.and_then(|d| d.build.clone()),
+            data_folder: game.data_dir.as_deref().map(clean_path),
         }),
         wanted: Box::new(GameLaunch {
             install: wanted_install,
@@ -293,6 +345,7 @@ pub fn compare(
             hook_dll: want_hook.map(path_text),
             hook_label: wanted_hook_label,
             hook_build: want_hook.and_then(|d| d.build.clone()),
+            data_folder: Some(clean_path(&wanted_data)),
         }),
         differs,
     }
@@ -431,6 +484,7 @@ mod tests {
 
     const PRE: &str = r"C:\Games\Half-Life - PRE-Anniversary for Movies\hl.exe";
     const POST: &str = r"C:\Games\Half-Life - POST-Anniversary for Movies\hl.exe";
+    const DATA: &str = r"C:\Users\x\AppData\Roaming\dod-studio";
 
     fn want(game_path: &str, width: i32, height: i32) -> LaunchSettings {
         LaunchSettings {
@@ -440,6 +494,7 @@ mod tests {
             height,
             afx_hook_dll: PathBuf::from(r"C:\HLAE\AfxHookGoldSrc.dll"),
             goldsrc_hooks_dll: None,
+            hook_data_dir: PathBuf::from(DATA),
         }
     }
 
@@ -457,6 +512,7 @@ mod tests {
             exe: Some(exe.to_string()),
             cmd,
             hook: LoadedHook::Absent,
+            data_dir: None,
         }
     }
 
@@ -625,6 +681,7 @@ mod tests {
             exe: Some(PRE.to_string()),
             cmd: vec![PRE.to_string(), "-game".into(), "dod".into()],
             hook: LoadedHook::Absent,
+            data_dir: None,
         };
         assert_eq!(
             compare(&want(PRE, 1920, 1080), None, &steam_started),
@@ -667,6 +724,73 @@ mod tests {
         ));
     }
 
+    /// #1923: a game started by another Studio keeps the hook's files in
+    /// that Studio's folder, so it is not reused; the same folder, spelled in
+    /// another case, is.
+    #[test]
+    fn a_game_whose_hook_uses_another_data_folder_is_a_mismatch() {
+        let other = RunningGame {
+            data_dir: Some(r"G:\live\dod-studio".to_string()),
+            ..game(6, PRE, 1920, 1080)
+        };
+        match compare(&want(PRE, 1920, 1080), None, &other) {
+            RunningGameCheck::Mismatch {
+                differs,
+                running,
+                wanted,
+                ..
+            } => {
+                assert_eq!(differs, [LaunchDifference::DataFolder]);
+                assert_eq!(running.data_folder.as_deref(), Some(r"G:\live\dod-studio"));
+                assert_eq!(wanted.data_folder.as_deref(), Some(DATA));
+            }
+            check => panic!("expected a mismatch, got {check:?}"),
+        }
+        let same = RunningGame {
+            data_dir: Some(DATA.to_uppercase()),
+            ..game(6, PRE, 1920, 1080)
+        };
+        assert_eq!(
+            compare(&want(PRE, 1920, 1080), None, &same),
+            RunningGameCheck::Match { pid: 6 }
+        );
+    }
+
+    fn environ(entries: &[&str]) -> Vec<std::ffi::OsString> {
+        entries.iter().map(std::ffi::OsString::from).collect()
+    }
+
+    #[test]
+    fn the_running_games_data_folder_is_the_passed_one_else_appdata() {
+        let appdata = r"APPDATA=C:\Users\x\AppData\Roaming";
+        assert_eq!(
+            hook_data_dir_in(&environ(&[
+                appdata,
+                r"DOD_STUDIO_DATA_DIR=G:\live\dod-studio"
+            ])),
+            Some(r"G:\live\dod-studio".to_string())
+        );
+        // Names compare without case, as Windows' do.
+        assert_eq!(
+            hook_data_dir_in(&environ(&[r"dod_studio_data_dir=G:\live"])),
+            Some(r"G:\live".to_string())
+        );
+        // Not a full path, or empty: the hook ignores it and uses %APPDATA%.
+        for passed in ["DOD_STUDIO_DATA_DIR=live", "DOD_STUDIO_DATA_DIR="] {
+            assert_eq!(
+                hook_data_dir_in(&environ(&[passed, appdata])),
+                Some(DATA.to_string()),
+                "{passed}"
+            );
+        }
+        // Unreadable (empty) or neither variable: not known.
+        assert_eq!(hook_data_dir_in(&[]), None);
+        assert_eq!(
+            hook_data_dir_in(&environ(&["=C:=C:\\", "PATH=C:\\x"])),
+            None
+        );
+    }
+
     /// The check reads back what `build_hlae_process` writes: a game started
     /// with a config's own command line matches that config.
     #[test]
@@ -683,12 +807,27 @@ mod tests {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         let at = args.iter().position(|a| a == "-cmdLine").unwrap();
+        // The environment the launch adds, as the game's would read.
+        let environ: Vec<std::ffi::OsString> = cmd
+            .get_envs()
+            .filter_map(|(name, value)| {
+                let mut entry = name.to_os_string();
+                entry.push("=");
+                entry.push(value?);
+                Some(entry)
+            })
+            .collect();
         let running = RunningGame {
             pid: 9,
             exe: Some(PRE.to_string()),
             cmd: vec![PRE.to_string(), args[at + 1].clone()],
             hook: LoadedHook::Absent,
+            data_dir: hook_data_dir_in(&environ),
         };
+        assert!(
+            running.data_dir.is_some(),
+            "the launch passes a data folder"
+        );
         assert_eq!(
             compare(&cfg.launch_settings(), None, &running),
             RunningGameCheck::Match { pid: 9 }

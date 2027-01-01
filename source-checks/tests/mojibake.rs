@@ -24,9 +24,7 @@
 
 mod source_tree;
 
-use source_tree::{read, relative, workspace_root};
-use std::path::PathBuf;
-use std::process::Command;
+use source_tree::{read, relative, tracked_files};
 
 /// `(file, reason)` pairs whose hits are deliberate. Keep it short.
 const ALLOWED: &[(&str, &str)] = &[];
@@ -93,22 +91,6 @@ fn find_hits(text: &str) -> Vec<usize> {
         }
     }
     hits
-}
-
-fn tracked_files() -> Vec<PathBuf> {
-    let out = Command::new("git")
-        .args(["ls-files", "-z"])
-        .current_dir(workspace_root())
-        .output()
-        .expect("running git ls-files");
-    assert!(out.status.success(), "git ls-files failed");
-    String::from_utf8_lossy(&out.stdout)
-        .split('\0')
-        .filter(|p| !p.is_empty())
-        .filter(|p| !p.starts_with("local/"))
-        .filter(|p| !p.ends_with(".lock") && !p.ends_with("package-lock.json"))
-        .map(|p| workspace_root().join(p))
-        .collect()
 }
 
 #[test]

@@ -1,10 +1,13 @@
 //! Serves Studio's analysis pipe (#565) without the app, for testing the
 //! game's Highlights tab against it:
 //!
-//!     set DOD_STUDIO_LOG_DIR=<scratch dir>
 //!     cargo run -p native --release --example analysis_server_probe -- [seconds]
 //!
-//! (`DOD_STUDIO_LOG_DIR` keeps its log lines out of your real activity log.)
+//! (Examples log to a temp folder by themselves; `DOD_STUDIO_LOG_DIR` only picks where.)
+//! They keep their analyses in a temp folder too (`native::analyzer_cache_root`,
+//! #2030), where the game doesn't look: it gets the progress and the answer
+//! over the pipe, then finds no result in its own cache and analyses the demo
+//! itself.
 //! Exits after `seconds` (default 300).
 
 fn main() {

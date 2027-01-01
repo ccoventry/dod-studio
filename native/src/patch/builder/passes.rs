@@ -9,12 +9,14 @@
 //! highlights share a take. `build_batch_queue` can't be asked for that
 //! itself: it deletes the last batch's cfgs and makes folders.
 //!
-//! Today a batch has one pass per demo and player. Variants (step 11) and
+//! Today a batch has one pass per demo and player, and on an HLTV demo per
+//! slot that player was in (`group_highlights`). Variants (step 11) and
 //! load-only settings (step 13) will add to what tells two passes apart;
 //! whether a variant records in its clip's pass, by seeking back, or in a
 //! pass of its own is still open (Q5), so nothing here assumes either.
 
 use super::*;
+use crate::patch::viewdemo_clock::{Clock, clock_for};
 
 /// One load of a demo for one player: its highlights, and the recording
 /// blocks they are cut into.
@@ -35,7 +37,7 @@ pub(super) struct Pass<'a> {
 const FALLBACK_DEMO_FPS: f32 = 30.0;
 
 /// Plans a batch of `highlights` (as dispatched, so block sources index into
-/// it): one [`Pass`] per demo and player, in the order their first
+/// it): one [`Pass`] per group ([`group_highlights`]), in the order their first
 /// highlights start, each cut into blocks at the pass's demo rate.
 pub(super) fn plan_batch<'a>(
     highlights: &'a [CaptureStreak],
@@ -43,16 +45,29 @@ pub(super) fn plan_batch<'a>(
 ) -> Vec<Pass<'a>> {
     group_highlights(highlights)
         .into_iter()
-        .map(|group| plan_pass(group, config))
+        .map(|group| {
+            // The clock `runtime_batch` places the batch's lines on, from the
+            // same highlights.
+            let clock = config
+                .hook_runs_batch
+                .then(|| clock_for(group.source_demo, highlights).ok())
+                .flatten();
+            plan_pass(group, config, clock.as_ref())
+        })
         .collect()
 }
 
-/// Cuts one demo and player's highlights into blocks and prices each block.
-fn plan_pass<'a>(group: HighlightGroup<'a>, config: &PatcherConfig) -> Pass<'a> {
+/// Cuts one pass's highlights into blocks, on `clock` too when the hook runs
+/// the batch ([`cut_blocks`]), and prices each block.
+fn plan_pass<'a>(
+    group: HighlightGroup<'a>,
+    config: &PatcherConfig,
+    clock: Option<&Clock>,
+) -> Pass<'a> {
     let demo_fps = Some(group.first().demo_fps)
         .filter(|&fps| fps > 0.0)
         .unwrap_or(FALLBACK_DEMO_FPS);
-    let blocks = cut_blocks(&group.highlights, config, demo_fps);
+    let blocks = cut_blocks(&group.highlights, config, demo_fps, clock);
     let block_bytes = blocks
         .streaks
         .iter()
@@ -96,6 +111,7 @@ mod tests {
             steam_id: None,
             recorded_this_demo: false,
             status: Default::default(),
+            headshots: Vec::new(),
         }
     }
 

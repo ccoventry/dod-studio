@@ -521,8 +521,8 @@ pub fn build_until(
         .flat_map(|&f| level.faces[f].points.iter().map(|p| [p[0], p[1]]))
         .chain(pieces.iter().flat_map(|(_, _, cut)| cut.iter().copied()))
         .collect();
-    let mut transform =
-        Transform::fit(&drawn, 24.0).ok_or("nothing is reachable from the spawns")?;
+    let mut transform = Transform::fit(&drawn, 24.0)
+        .ok_or_else(crate::messages::overview::nothing_reachable_from_spawns)?;
     let mut zs: Vec<f32> = (0..reach.cell.len())
         .filter(|&k| reach.reached[k])
         .map(|k| reach.z[k])

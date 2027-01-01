@@ -4,6 +4,7 @@
 // Pure, so it can be tested on its own; capture_summary_ui.js draws it.
 
 import { STRINGS } from './strings.js';
+import { finishNeedsSetting } from './finish_needs.js';
 
 /**
  * The strip's parts, in order: `{ key, text, tab, field, blocking }`, where
@@ -14,8 +15,8 @@ import { STRINGS } from './strings.js';
  * `setup`: `{ mode, codecLabel, obsFps, agrFps, width, height, fps,
  * commandProfile, scheduledCount, bannedCount, decalFlush, finish,
  * destinations }`, where `commandProfile` is `{ name, edited }` (name empty
- * when the lists are on no profile) and `finish` is `{ enabled, codecLabel }`
- * for the "When a batch finishes" step.
+ * when the lists are on no profile) and `finish` is `{ enabled, codecLabel,
+ * needs }` for the "When a batch finishes" step (`finishSummary`).
  */
 export function summaryParts(setup) {
   const s = STRINGS.CAPTURE_SUMMARY;
@@ -70,12 +71,7 @@ export function summaryParts(setup) {
   // nothing the finish step could render, so the part is left out there.
   if (mode !== 'agr') {
     const finish = setup.finish || {};
-    parts.push({
-      key: 'finish',
-      text: finish.enabled ? s.finish(finish.codecLabel || '') : s.FINISH_OFF,
-      tab: 'tab-render-output',
-      field: finish.enabled ? finishCodecField(mode) : '#config-finish-clips',
-    });
+    parts.push({ key: 'finish', ...finishPart(finish, mode) });
   }
   if (!setup.destinations) {
     parts.push({
@@ -87,6 +83,15 @@ export function summaryParts(setup) {
     });
   }
   return parts;
+}
+
+/** The finish step's text and the setting it links to: what is missing first
+ *  (FFmpeg, then the export folder), else the codec it saves clips with. */
+function finishPart({ enabled, codecLabel, needs }, mode) {
+  const s = STRINGS.CAPTURE_SUMMARY;
+  if (!enabled) return { text: s.FINISH_OFF, tab: 'tab-render-output', field: '#config-finish-clips' };
+  if (!needs) return { text: s.finish(codecLabel || ''), tab: 'tab-render-output', field: finishCodecField(mode) };
+  return { text: STRINGS.FINISH_NEEDS.stripPart(needs), ...finishNeedsSetting(needs) };
 }
 
 /** The finish codec select that applies to `mode` (finish_clips.js reads the same one). */

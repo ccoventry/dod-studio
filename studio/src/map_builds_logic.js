@@ -20,23 +20,19 @@ export function buildKey(mapName, checksum) {
 }
 
 /** Records in `uses` (key -> { key, mapName, checksum, demos }) that
- *  `demoName` plays on build `checksum` of `mapName` from the library. */
-export function addLibraryUse(uses, mapName, checksum, demoName) {
+ *  `demoName` plays on build `checksum` of `mapName` from the library. With
+ *  `demoPath`, the use also keeps it in `demoPaths`, so the banner can follow
+ *  the queue by path rather than by a name another folder may share (#2007
+ *  review). */
+export function addLibraryUse(uses, mapName, checksum, demoName, demoPath) {
   const key = buildKey(mapName, checksum);
   const use = uses.get(key) ?? { key, mapName, checksum, demos: [] };
   if (!use.demos.includes(demoName)) use.demos.push(demoName);
-  uses.set(key, use);
-}
-
-/** Map-check rows that play on a library build, grouped by map and build:
- *  [{ key, mapName, checksum, demos: [names] }], in the order first seen. */
-export function libraryUses(rows) {
-  const uses = new Map();
-  for (const row of Array.isArray(rows) ? rows : []) {
-    if (row?.state !== 'fromLibrary' || !row.mapName) continue;
-    addLibraryUse(uses, row.mapName, row.expectedChecksum, row.demoName);
+  if (demoPath) {
+    use.demoPaths ??= [];
+    if (!use.demoPaths.includes(demoPath)) use.demoPaths.push(demoPath);
   }
-  return [...uses.values()];
+  uses.set(key, use);
 }
 
 /** What adding a build did for demos that want `wanted`: 'matches' when it

@@ -56,7 +56,8 @@ export function createReviewMissingDemos({
 }) {
   async function removeRow(demo) {
     if (isDemoTracked(demo) && !(await confirmTrackedRemove(demo))) return false;
-    // False only when the row had already left the queue: dropped either way.
+    // False when the row had already left the queue, or a Split or Repair of
+    // it runs (#2137, said in a toast): the review goes on without it either way.
     removeDemo(demo);
     return true;
   }

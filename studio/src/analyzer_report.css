@@ -1,0 +1,423 @@
+/* analyzer_report.css: how analyzer_report.js's tabs look. Shared like base.css,
+   which holds the colours and helpers it uses: a class the report draws gets its
+   rule here, or it has no style on the web analyzer (#238). */
+
+/* ── Demo Analyzer ─────────────────────────────────────────────────────────── */
+
+.analyzer-subtabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 6px;
+  margin-bottom: 10px;
+  flex-shrink: 0;
+}
+
+.analyzer-subtab-btn {
+  background: var(--surface-control);
+  color: var(--text-subtle);
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+  padding: 4px 12px;
+}
+
+.analyzer-subtab-btn.active {
+  background: var(--primary-accent);
+  color: var(--text-strong);
+  border-color: var(--accent-line);
+}
+
+/* Same button:hover:not(:disabled) specificity override as the other
+   .active:hover tab-button rules in styles.css. */
+.analyzer-subtab-btn.active:hover {
+  background: var(--primary-accent);
+  color: var(--text-strong);
+  border-color: var(--accent-line);
+}
+
+.analyzer-tab-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 2px;
+}
+
+.analyzer-empty {
+  color: var(--text-muted);
+  padding: 24px;
+  text-align: center;
+}
+
+.analyzer-heading {
+  font-size: 15px;
+  color: var(--text-strong);
+  margin-bottom: 10px;
+}
+
+.analyzer-section {
+  margin-bottom: 14px;
+}
+
+.analyzer-section-title {
+  font-size: 12px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 4px;
+  margin-bottom: 6px;
+}
+
+.analyzer-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+.analyzer-kv-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.analyzer-kv-table .kv-label {
+  color: var(--text-muted);
+  padding: 3px 10px 3px 0;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.analyzer-kv-table .kv-value {
+  /* A file name with no spaces would run under the next column (#46). */
+  overflow-wrap: break-word;
+  padding: 3px 0;
+  color: var(--text-emphasis);
+}
+
+.analyzer-kv-table thead th {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 11px;
+}
+
+.analyzer-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 12px;
+}
+
+.analyzer-table th {
+  background: var(--surface-control);
+  color: var(--text-subtle);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-color);
+  font-weight: 600;
+  position: sticky;
+  top: 0;
+}
+
+.analyzer-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border-faint);
+}
+
+.scoreboard-group-header td {
+  padding-top: 10px;
+  font-weight: 700;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.scoreboard-spacer-row td {
+  padding: 2px;
+  border-bottom: none;
+}
+
+.scoreboard-player-row:hover {
+  background: var(--wash-05);
+}
+
+.analyzer-total-row td {
+  border-top: 1px solid var(--border-color);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.analyzer-warning-banner {
+  background: var(--warn-gold-wash-12);
+  border: 1px solid var(--warn-gold-line);
+  color: var(--warn-gold);
+  border-radius: 3px;
+  padding: 8px 12px;
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+
+.analyzer-toolbar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.analyzer-hero-card {
+  border: 1.5px solid var(--border-color);
+  border-radius: 4px;
+  padding: 12px;
+  background: var(--bg-card);
+  margin-bottom: 12px;
+}
+
+.analyzer-hero-name {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.analyzer-hero-sub {
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  margin-top: 2px;
+}
+
+.analyzer-hero-links a {
+  color: var(--link);
+  text-decoration: underline;
+}
+
+.analyzer-hero-status {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* #192: the Flags tab. */
+.analyzer-team-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: baseline;
+}
+
+.analyzer-flag-cards {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.analyzer-steam-ids {
+  display: flex;
+  gap: 6px 16px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.analyzer-copy-btn {
+  padding: 1px 6px;
+  font-size: 10px;
+  margin-left: 4px;
+}
+
+.analyzer-stat-cards {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.analyzer-stat-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  padding: 10px;
+}
+
+.stat-title {
+  font-size: 10px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.stat-value {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-strong);
+  margin-top: 4px;
+}
+
+.stat-badge {
+  font-size: 10.5px;
+  margin-top: 2px;
+}
+
+/* Was a 2-column grid (Weapon Breakdown next to Kill Streaks) — squeezed
+   Kill Streaks into half-width on anything narrower than an ultrawide
+   monitor (#148). Stacked full-width instead; Kill Streaks especially
+   needed the room. */
+.analyzer-stacked-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.analyzer-progress {
+  display: inline-block;
+  width: 60px;
+  height: 6px;
+  background: var(--surface-raised);
+  border-radius: 2px;
+  overflow: hidden;
+  vertical-align: middle;
+}
+
+.analyzer-progress-fill {
+  height: 100%;
+  background: var(--primary-accent);
+}
+
+.analyzer-progress-label {
+  font-size: 10.5px;
+  color: var(--text-quiet);
+  margin-left: 4px;
+}
+
+.killstreak-subrow td {
+  color: var(--text-quiet);
+  border-bottom: none;
+}
+
+.analyzer-collapsible {
+  margin-bottom: 10px;
+}
+
+.analyzer-collapsible summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 6px 0;
+}
+
+.analyzer-timeline-legend {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.analyzer-timeline-tooltip {
+  position: absolute;
+  pointer-events: none;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  padding: 4px 8px;
+  font-size: 11px;
+  white-space: nowrap;
+  z-index: 5;
+}
+
+/* Kill Map tab (#448): the overview image with an SVG of death markers laid
+   exactly over it, both scaled together. */
+.analyzer-killmap {
+  position: relative;
+  max-width: 1024px;
+  margin-bottom: 8px;
+}
+
+.analyzer-killmap img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+}
+
+.analyzer-killmap svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.analyzer-killmap circle {
+  stroke: var(--surface-black);
+  stroke-width: 1.5;
+  cursor: default;
+}
+
+.analyzer-killmap circle:hover {
+  stroke: var(--text-strong);
+  stroke-width: 2.5;
+}
+
+.analyzer-note {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+
+.analyzer-weapon-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+  font-size: 11px;
+}
+
+.weapon-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.weapon-filter-toggle-all {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+}
+
+.weapon-filter-group label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.legend-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+.analyzer-chat-log {
+  max-height: 60vh;
+  overflow-y: auto;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+  padding: 6px 10px;
+}
+
+.analyzer-chat-row {
+  font-size: 12px;
+  padding: 2px 0;
+  line-height: 1.5;
+}
+
+.chat-timestamp {
+  color: var(--text-faint);
+  font-family: monospace;
+  margin-right: 4px;
+}

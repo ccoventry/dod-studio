@@ -3,5 +3,4 @@
 //! ```no_run
 //! use dem::prelude::*;
 //! ```
-#[allow(unused)]
 pub use crate::bit::BitSliceCast;

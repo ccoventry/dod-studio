@@ -14,10 +14,23 @@ use dem::types::{
 use super::join_state::{ClientState, JoinState};
 use super::joins::Join;
 
-/// A join's `incoming_sequence` gap is ramped over at most this many frames.
-/// Real holes (gaps of 582 to 2,658) ramp whole; the cap keeps a splice
-/// artefact with a gap of 100,000+ from becoming a 100,000-frame ramp.
-const MAX_RAMP_FRAMES: usize = 3000;
+/// A join's `incoming_sequence` gap is ramped over at most this many frames,
+/// or over [`RAMP_FRAMES_PER_SEC`] for the time the hole took when that is
+/// more. The cap keeps a gap of 100,000+ from one flipped bit from becoming a
+/// 100,000-frame ramp.
+const MIN_RAMP_CAP: usize = 3000;
+/// The most frames any ramp has.
+const MAX_RAMP_CAP: usize = 30_000;
+/// More packets a second than a recording has (about 100), so that a real
+/// hole is ramped whole, one packet at a time.
+const RAMP_FRAMES_PER_SEC: f32 = 200.0;
+/// The last frames of a capped ramp, one packet apart whatever its gap: as
+/// many as the client's ring of snapshots holds, so every packet right after
+/// the join that builds on one from the ramp finds it.
+const RAMP_END_FRAMES: usize = 64;
+/// A packet this many or more past the one it builds on is thrown away by the
+/// engine (`CL_FlushEntityPacket`).
+const FLUSH_DISTANCE: i64 = 63;
 /// The widest index gap increment/difference encoding can carry (6 bits).
 const MAX_INDEX_DIFFERENCE: u32 = 63;
 
@@ -87,6 +100,63 @@ struct RampSpan<'a> {
     client: &'a ClientState,
 }
 
+/// The most frames the ramp of a hole of `secs` seconds has.
+fn ramp_cap(secs: f32) -> usize {
+    // A damaged time (negative, not a number) saturates to 0.
+    ((secs * RAMP_FRAMES_PER_SEC) as usize).clamp(MIN_RAMP_CAP, MAX_RAMP_CAP)
+}
+
+/// How far past the last packet before a hole each frame of its ramp is, for a
+/// hole of `gap` packets: 1, 2, 3 and so on up to the join, or, when that is
+/// more than `max_frames`, evenly spread with the last [`RAMP_END_FRAMES`]
+/// still one apart. A gap of 0 or less (the damage reached the sequence of a
+/// packet on either side) gives `max_frames` of the last packet's own: the
+/// sequence stands still, and only the time crosses the hole.
+fn ramp_advances(gap: i64, max_frames: usize) -> Vec<i64> {
+    if gap <= 0 {
+        return vec![0; max_frames];
+    }
+    if gap <= max_frames as i64 + 1 {
+        return (1..gap).collect();
+    }
+    let spread_over = (max_frames - RAMP_END_FRAMES) as i64;
+    let end_from = gap - RAMP_END_FRAMES as i64;
+    (1..=spread_over)
+        .map(|i| (i as f64 / (spread_over + 1) as f64 * end_from as f64).round() as i64)
+        .chain(end_from..gap)
+        .collect()
+}
+
+/// Which packet each frame of a ramp builds on, counted as `advances` is (0 is
+/// the last packet before the hole, less is before that). The recording's own
+/// distance (`behind`, how far the last delta before the hole reached back)
+/// where the packet that far back is one the file has, else the frame before,
+/// unless that is so far back that the engine would throw the packet away.
+///
+/// A packet built on one that isn't in the file has the engine decode it from
+/// whatever its ring of 64 snapshots still holds there. A ramp that skipped
+/// packets and kept the distance did that for about half its frames in
+/// `m3_h1-1`'s third hole, where `viewdemo` stops with "Server disconnected":
+/// the likely cause.
+fn ramp_bases(advances: &[i64], behind: i64) -> Vec<i64> {
+    advances
+        .iter()
+        .enumerate()
+        .map(|(i, advance)| {
+            let kept_distance = advance - behind;
+            if kept_distance <= 0 || advances[..i].binary_search(&kept_distance).is_ok() {
+                return kept_distance;
+            }
+            let before = i.checked_sub(1).map_or(0, |before| advances[before]);
+            if (advance - before) & 0xff < FLUSH_DISTANCE {
+                before
+            } else {
+                kept_distance
+            }
+        })
+        .collect()
+}
+
 /// The no-op frames between the last frame before a hole and the first after.
 ///
 /// An instant jump of thousands in `incoming_sequence` and tens of seconds in
@@ -100,8 +170,15 @@ fn ramp(span: RampSpan) -> Vec<Frame> {
     };
     let start_sequence = span.join.sequence_before;
     let end_sequence = template.1.sequence_info.incoming_sequence;
-    let sequence_gap = (end_sequence as i64 - start_sequence as i64).max(0);
-    let steps = (sequence_gap.saturating_sub(1) as usize).min(MAX_RAMP_FRAMES);
+    let sequence_gap = i64::from(end_sequence) - i64::from(start_sequence);
+    let start_time = span.join.time_before;
+    let end_time = span.template.time;
+    let advances = ramp_advances(sequence_gap, ramp_cap(end_time - start_time));
+    let steps = advances.len();
+    // Only the low byte of a base is in the file.
+    let behind =
+        (i64::from(start_sequence) - i64::from(span.join.delta_sequence_before)).rem_euclid(256);
+    let bases = ramp_bases(&advances, behind);
     // Every ramp frame carries `svc_clientdata`: HLTV's `Core.dll` keeps a
     // per-player client-data ring keyed by frame number, and starving it is
     // `World::ParseClientData: couldn't uncompress delta frame`. The structure
@@ -116,8 +193,6 @@ fn ramp(span: RampSpan) -> Vec<Frame> {
         }),
         _ => None,
     };
-    let start_time = span.join.time_before;
-    let end_time = span.template.time;
     let server_time_after = match &template.1.messages {
         MessageData::Parsed(msgs) => msgs.iter().find_map(|m| match m {
             NetMessage::EngineMessage(em) => match &**em {
@@ -128,12 +203,18 @@ fn ramp(span: RampSpan) -> Vec<Frame> {
         }),
         _ => None,
     };
-    (1..=steps)
-        .map(|i| {
-            let fraction = i as f64 / (steps + 1) as f64;
-            let advance = (fraction * sequence_gap as f64).round() as i64;
+    advances
+        .into_iter()
+        .zip(bases)
+        .enumerate()
+        .map(|(i, (advance, base))| {
+            let fraction = if sequence_gap > 0 {
+                advance as f64 / sequence_gap as f64
+            } else {
+                (i + 1) as f64 / (steps + 1) as f64
+            };
             let time = start_time + (end_time - start_time) * fraction as f32;
-            let delta_sequence = (span.join.delta_sequence_before as i64 + advance) as u32 & 0xff;
+            let delta_sequence = (i64::from(start_sequence) + base) as u32 & 0xff;
             let mut sequence_info = template.1.sequence_info.clone();
             sequence_info.incoming_sequence = (start_sequence as i64 + advance) as i32;
             let server_time = ramp_server_time(
@@ -146,7 +227,7 @@ fn ramp(span: RampSpan) -> Vec<Frame> {
             let mut msgs = vec![NetMessage::EngineMessage(Box::new(EngineMessage::SvcTime(
                 SvcTime { time: server_time },
             )))];
-            let first = i == 1;
+            let first = i == 0;
             if let Some(cd) = &clientdata_template {
                 msgs.push(ramp_client_data(cd, span.client, first));
             }
@@ -170,7 +251,7 @@ fn ramp(span: RampSpan) -> Vec<Frame> {
                 time,
                 // Unique and increasing: the client-data ring above is keyed
                 // by it, and a shared ordinal collides in it.
-                frame: span.template.frame.wrapping_add(i as i32),
+                frame: span.template.frame.wrapping_add(i as i32 + 1),
                 frame_data: FrameData::NetworkMessage(Box::new((
                     template.0.clone(),
                     NetworkMessage {
@@ -359,6 +440,62 @@ mod tests {
         ];
         assert_eq!(ramp_position(&frames, Some(25.0)), 2);
         assert_eq!(ramp_position(&frames, None), 4);
+    }
+
+    #[test]
+    fn a_ramp_walks_a_real_hole_one_packet_at_a_time() {
+        assert_eq!(ramp_advances(4, 100), [1, 2, 3]);
+        assert_eq!(ramp_advances(101, 100).len(), 100);
+        assert!(ramp_advances(1, 100).is_empty());
+        // The distance the recording's own packets keep, into the packets
+        // before the hole at first.
+        assert_eq!(ramp_bases(&ramp_advances(6, 100), 2), [-1, 0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn a_capped_ramp_builds_every_frame_on_one_it_has() {
+        for gap in [102, 150, 250, 1_000, 2_000] {
+            let advances = ramp_advances(gap, 100);
+            assert_eq!(advances.len(), 100, "{gap}");
+            assert!(advances.windows(2).all(|w| w[0] < w[1]), "{gap}");
+            // The end: one apart, up to the join.
+            let end: Vec<i64> = (gap - RAMP_END_FRAMES as i64..gap).collect();
+            assert_eq!(advances[100 - RAMP_END_FRAMES..], end[..], "{gap}");
+            for behind in [1, 2, 5] {
+                let bases = ramp_bases(&advances, behind);
+                for (i, base) in bases.iter().enumerate() {
+                    let has_it = *base <= 0 || advances[..i].contains(base);
+                    assert!(has_it, "{gap}, {behind} back: frame {i} on {base}");
+                    let kept = (advances[i] - base) & 0xff < FLUSH_DISTANCE;
+                    assert!(kept, "{gap}, {behind} back: frame {i} thrown away");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_ramp_of_far_apart_packets_keeps_a_distance_the_engine_takes() {
+        // 2^21 packets, from one flipped bit: 699 apart.
+        let advances = ramp_advances(1 << 21, MIN_RAMP_CAP);
+        for (advance, base) in advances.iter().zip(ramp_bases(&advances, 2)) {
+            assert!((advance - base) & 0xff < FLUSH_DISTANCE, "{advance} {base}");
+        }
+    }
+
+    #[test]
+    fn a_ramp_to_a_lower_sequence_stands_still_and_crosses_the_time() {
+        assert_eq!(ramp_advances(0, 3), [0, 0, 0]);
+        assert_eq!(ramp_advances(-500, 3), [0, 0, 0]);
+        assert_eq!(ramp_bases(&[0, 0, 0], 2), [-2, -2, -2]);
+    }
+
+    #[test]
+    fn only_a_hole_that_took_the_time_gets_a_long_ramp() {
+        assert_eq!(ramp_cap(0.01), MIN_RAMP_CAP);
+        assert_eq!(ramp_cap(60.0), 12_000);
+        assert_eq!(ramp_cap(1e9), MAX_RAMP_CAP);
+        assert_eq!(ramp_cap(-5.0), MIN_RAMP_CAP);
+        assert_eq!(ramp_cap(f32::NAN), MIN_RAMP_CAP);
     }
 
     #[test]

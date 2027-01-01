@@ -22,9 +22,13 @@
 //!   fill is the only code that passes it -- gets this module's listing of the
 //!   current folder instead: `../`, each subfolder as `name/`, then the demos.
 //!   Every row is a full path from `dod/`, so a demo row is already what
-//!   `viewdemo` needs; one with a space is wrapped in quotes, which the
-//!   demo bar passes through unchanged. Every other call goes straight to the
-//!   file system.
+//!   `viewdemo` needs; one with a space or a `:` is wrapped in quotes, which
+//!   the demo bar passes through unchanged. A demo whose path has a `;` is
+//!   left out of the game's window (its own folders and Studio's analysed
+//!   demos alike): the movie builds' bar cuts the line there even inside
+//!   quotes, and the 2017 build's bar would run the rest as a second
+//!   command, so that build refuses the row. The Demos tab still lists and
+//!   loads it (#2148). Every other call goes straight to the file system.
 //! - **The window's `OnCommand`** (slot 87). `load` on a row ending in `/`
 //!   makes that folder current and runs the fill again, which re-reads the
 //!   list; any other row, and any other command, goes to the window's own
@@ -45,7 +49,7 @@
 //! `viewdemo` takes with the hook DLL (`demo_other_drives`, #776). The
 //! folders visited are kept for the Demos tab's Back and Forward, the
 //! folder shown is remembered between sessions
-//! (`%APPDATA%\dod-studio\goldsrc_hooks_demos.txt`), and the tab's Go to
+//! (`goldsrc_hooks_demos.txt` in the data folder, `data_folder`), and the tab's Go to
 //! dropdown offers the game folder, Studio's analysed demos (every demo in
 //! its analyzer cache as one list, the `studio:/` place), each drive,
 //! Studio's demo folders (read out of its settings.json) and the folders
@@ -63,9 +67,10 @@
 //! would run past the buffer, and one with a `;` would run a second command,
 //! so on that build such a row is not loaded ([`GameUiBuild::bar_line`]).
 
-// The addresses are only used by the 32-bit build; a host build compiles
-// them for the tests alone.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit code uses the addresses")
+)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -344,8 +349,7 @@ fn state_path() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    let appdata = std::env::var_os("APPDATA")?;
-    let dir = PathBuf::from(appdata).join("dod-studio");
+    let dir = crate::data_folder::data_dir()?;
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir.join("goldsrc_hooks_demos.txt"))
 }
@@ -451,7 +455,9 @@ pub fn drives_rows(drives: &[char], up_row: bool) -> Vec<String> {
 
 /// Studio's analysed demos as rows: the up row when `up_row`, then each
 /// demo that is still on disk, as a quoted full path the way the drive
-/// listings spell theirs, sorted by name.
+/// listings spell theirs, sorted by name. The game's window (`up_row`)
+/// leaves out a demo whose path has a `;`, as [`rows`] does: its demo bar
+/// can't load one (#2148).
 pub fn studio_rows(
     paths: impl IntoIterator<Item = String>,
     on_disk: impl Fn(&str) -> bool,
@@ -460,6 +466,7 @@ pub fn studio_rows(
     let mut demos: Vec<String> = paths
         .into_iter()
         .map(|path| path.trim().replace('\\', "/"))
+        .filter(|path| !(up_row && path.contains(';')))
         .filter(|path| is_drive_path(path) && on_disk(path))
         .map(|path| format!("\"{path}\""))
         .collect();
@@ -594,12 +601,10 @@ fn short_folder(folder: &str) -> String {
 /// (`demo_folder_history`, what its + Add Folder button grows, #533), as listing paths,
 /// each once, those still on disk.
 pub fn studio_folders() -> Vec<String> {
-    let Some(appdata) = std::env::var_os("APPDATA") else {
+    let Some(dir) = crate::data_folder::data_dir() else {
         return Vec::new();
     };
-    let path = PathBuf::from(appdata)
-        .join("dod-studio")
-        .join("settings.json");
+    let path = dir.join("settings.json");
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
@@ -746,7 +751,6 @@ const BAR_LINE_EXTRA: usize = "viewdemo \n".len() + 1;
 /// `viewdemo <row>` as one whole command: always where it bounds and cuts the
 /// line itself (0); on the 2017 build only a row that fits its buffer and
 /// has no `;` or newline to split it.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 fn bar_takes(bar_line: usize, row: &str) -> bool {
     bar_line == 0 || (row.len() + BAR_LINE_EXTRA <= bar_line && !row.contains([';', '\n']))
 }
@@ -754,7 +758,6 @@ fn bar_takes(bar_line: usize, row: &str) -> bool {
 /// Whether `load` on `name` must be refused: it would reach the demo bar
 /// ([`bar_takes`]) and the bar can't take it. A folder row goes to the
 /// bar too while the folders are off, since only the hook opens one.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 fn refuse_load(bar_line: usize, name: &str, folders_on: bool) -> bool {
     let opened_here = folders_on && name.ends_with('/');
     !opened_here && !bar_takes(bar_line, name)
@@ -763,7 +766,6 @@ fn refuse_load(bar_line: usize, name: &str, folders_on: bool) -> bool {
 /// Whether `ui` fits the GameUI image (`image`, loaded at `base`): its
 /// wildcard reads "*.dem" and the Load Demo window's OnCommand slot holds
 /// code inside the image.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 fn table_fits(image: &[u8], base: usize, ui: &GameUiBuild) -> Result<(), String> {
     if image.get(ui.wildcard..ui.wildcard + 6) != Some(&b"*.dem\0"[..]) {
         return Err(format!(
@@ -871,6 +873,17 @@ fn rows(
             out.push(format!("{folder}{name}/"));
         } else if name.to_ascii_lowercase().ends_with(".dem") {
             let path = format!("{folder}{name}");
+            // The game's window (the one with the up row) hands a demo row to
+            // its demo bar. The movie builds' bar cuts `viewdemo <row>` at
+            // the first `;`, quoted or not, and so opens a file that is not
+            // there; the 2017 build's bar doesn't cut, so the rest would run
+            // as a second command, and `refuse_load` refuses the row. Either
+            // way it can't load from there: such a demo is left out of that
+            // window and loads from the Demos tab, which runs its own quoted
+            // line (#2148).
+            if up_row && path.contains(';') {
+                continue;
+            }
             // The demo bar runs `viewdemo <row>` unquoted, and the console
             // splits an unquoted `D:/...` at the `:`.
             demos.push(if path.contains(' ') || path.contains(':') {
@@ -1354,10 +1367,10 @@ mod hook {
                 && super::refuse_load(bar_line, &name, enabled())
             {
                 let line = format!(
-                    "demo_list_folders: {name} not loaded -- this game's demo bar can't take a name that long or with a `;` (its {bar_line}-byte viewdemo line is unchecked); rename the file or move it to a shorter path"
+                    "{name} not loaded -- this game's demo bar can't take a name that long or with a `;` (its {bar_line}-byte viewdemo line is unchecked); rename the file or move it to a shorter path"
                 );
-                crate::debug::report(&line);
-                crate::commands::console_print(&format!("{line}\n"));
+                crate::debug::report(&format!("demo_list_folders: {line}"));
+                crate::commands::console_notice(&format!("{line}\n"));
                 return;
             }
             if load {

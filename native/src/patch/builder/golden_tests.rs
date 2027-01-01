@@ -71,6 +71,7 @@ pub(super) fn highlight(
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     }
 }
 
@@ -213,6 +214,7 @@ pub(super) fn build_golden_batch(
         config,
         &std::collections::HashMap::new(),
         |_| Some(CAPTURE_DRIVE_FREE),
+        RouteLinks::Make(OtherBatches::NoneRunning),
     )
     .expect("the golden batch builds")
 }
@@ -307,4 +309,189 @@ fn the_disk_estimate_bills_the_blocks_the_batch_records() {
         .collect();
     assert_eq!(billed.len(), 7);
     assert_eq!(estimate_batch_capture_blocks(&streaks, &config), billed);
+}
+
+/// #1497: every block carries the figure the planner routed it to its drive
+/// by, for Render While Capturing's room checks: a merged block its merged
+/// estimate (not the sum of its highlights'), and a 30 fps demo's block its
+/// estimate at 30 fps. The running batch used to split the batch total by
+/// record span, which put the merged block at 1.10x and the 30 fps block at
+/// 0.55x of these.
+#[test]
+fn each_block_carries_the_bytes_the_plan_routed_it_by() {
+    let root = Scratch::new("batch_golden_planned_bytes");
+    let config = config(&root, CaptureMode::DirectToVideo);
+    let mut streaks = payload();
+    for streak in streaks
+        .iter_mut()
+        .filter(|s| s.source_demo.contains("charlie"))
+    {
+        streak.demo_fps = 30.0;
+    }
+    let (jobs, _headroom) = build_golden_batch(&streaks, &config);
+    let blocks: Vec<&crate::patch::types::CaptureBlock> =
+        jobs.iter().flat_map(|job| job.blocks.iter()).collect();
+    let planned: Vec<Option<u64>> = plan_batch(&streaks, &config)
+        .iter()
+        .zip(&jobs)
+        .flat_map(|(pass, job)| {
+            job.blocks
+                .iter()
+                .map(|b| Some(pass.block_bytes[b.block_index]))
+        })
+        .collect();
+    assert_eq!(
+        blocks.iter().map(|b| b.planned_bytes).collect::<Vec<_>>(),
+        planned
+    );
+    let merged = blocks
+        .iter()
+        .find(|b| b.source_streak_indices.len() > 1)
+        .expect("the payload merges two highlights");
+    let sum_of_parts: u64 = merged
+        .source_streak_indices
+        .iter()
+        .map(|&i| block_byte_estimate(&config, &streaks[i], FPS))
+        .sum();
+    assert!(
+        merged
+            .planned_bytes
+            .is_some_and(|b| b > 0 && b < sum_of_parts)
+    );
+    let slow = blocks
+        .iter()
+        .find(|b| b.source_streak_indices == [7])
+        .expect("charlie's block");
+    assert_eq!(
+        slow.planned_bytes,
+        Some(block_byte_estimate(&config, &streaks[7], 30.0))
+    );
+    assert_ne!(
+        slow.planned_bytes,
+        Some(block_byte_estimate(&config, &streaks[7], FPS))
+    );
+}
+
+/// Watch in Game (#2113) plans the capture's batch on a drive that has no
+/// room for its takes, since it records none, and leaves no route junction
+/// behind it.
+#[test]
+fn a_watch_plans_the_captures_batch_without_room_and_leaves_no_junction() {
+    let root = Scratch::new("batch_watch_plan");
+    let mut config = config(&root, CaptureMode::FrameSequence);
+    // A capture drive that can't exist: a real capture is refused room.
+    config.capture_directories = vec![root.join("no_room")];
+    let streaks = payload();
+    let refused = build_batch_queue_with(
+        streaks.clone(),
+        &config,
+        &std::collections::HashMap::new(),
+        |_| Some(0),
+        RouteLinks::Make(OtherBatches::NoneRunning),
+    );
+    assert!(refused.is_err(), "a capture with no room is refused");
+    let session = |folder: &std::path::Path| folder.join(&config.session_id);
+    let media = config.primary_media_dir.as_deref().unwrap();
+    assert!(!session(media).exists(), "and leaves no empty folder");
+
+    let jobs = build_watch_queue(streaks.clone(), &config).expect("a watch needs no room");
+    let (captured, _) = build_golden_batch(&streaks, &config);
+    let file = |jobs: &[PatchJob]| {
+        crate::patch::runtime_batch::batch_file_playing(
+            jobs,
+            &streaks,
+            config.decal_flush,
+            &std::collections::HashMap::new(),
+            false,
+        )
+        .unwrap()
+    };
+    assert_eq!(file(&jobs), file(&captured), "the same plan as a capture");
+    // The capture planned just above made its junction (a capture batch's
+    // guard unlinks it at the batch's end); a watch makes none of its own.
+    let route = root.join("game").join(drive_route(0));
+    crate::sys::junction::remove(&route).unwrap();
+    build_watch_queue(streaks, &config).unwrap();
+    assert!(!route.exists());
+}
+
+/// #2350: Watch in Game records nothing, so it makes no capture link, and
+/// a real folder with drive 0's link name and a file in it and an empty one
+/// with drive 1's are neither used nor touched. (It used to be refused with a capture
+/// batch's message, and its clean-up deleted the empty folder.)
+#[test]
+fn a_watch_plans_past_a_real_route_folder_and_leaves_it() {
+    let root = Scratch::new("batch_watch_real_route");
+    let mut config = config(&root, CaptureMode::FrameSequence);
+    config.capture_directories = vec![root.join("takes"), root.join("takes_2")];
+    let full = root.join("game").join(drive_route(0));
+    std::fs::create_dir_all(&full).unwrap();
+    let take = full.join("take.avi");
+    std::fs::write(&take, b"take").unwrap();
+    let empty = root.join("game").join(drive_route(1));
+    std::fs::create_dir_all(&empty).unwrap();
+
+    build_watch_queue(payload(), &config).expect("a watch plans past the folders");
+
+    assert_eq!(std::fs::read(&take).unwrap(), b"take");
+    assert!(!crate::sys::junction::is_junction(&full));
+    assert!(empty.is_dir(), "an empty real folder stays too");
+}
+
+/// #2350: an OBS-mode batch records through no capture link (the game only
+/// echoes a marker, and OBS writes its own file), so a real folder with
+/// drive 0's link name and a file in it stays as it was.
+#[test]
+fn an_obs_batch_builds_past_a_real_route_folder_and_leaves_it() {
+    let root = Scratch::new("batch_obs_real_route");
+    let config = config(&root, CaptureMode::Obs);
+    let route = root.join("game").join(drive_route(0));
+    std::fs::create_dir_all(&route).unwrap();
+    let take = route.join("take.avi");
+    std::fs::write(&take, b"take").unwrap();
+
+    build_golden_batch(&payload(), &config);
+
+    assert_eq!(std::fs::read(&take).unwrap(), b"take");
+    assert!(!crate::sys::junction::is_junction(&route));
+}
+
+/// #2350: with a real folder holding a take at drive 0's link name, a
+/// capture batch's helper cfg records every clip through the next name,
+/// which links to the drive's session folder, and the folder and its take
+/// stay as they were.
+#[test]
+fn a_batch_records_through_the_next_name_past_a_real_folder() {
+    let root = Scratch::new("batch_next_link_name");
+    let config = config(&root, CaptureMode::DirectToVideo);
+    let real = root.join("game").join(drive_route(0));
+    std::fs::create_dir_all(&real).unwrap();
+    let take = real.join("take.avi");
+    std::fs::write(&take, b"take").unwrap();
+
+    let (jobs, _) = build_golden_batch(&payload(), &config);
+
+    let next = super::route_links::capture_link_name(0, 2);
+    let cfg = std::fs::read_to_string(root.join("game").join("dod").join("dodstudio_helper.cfg"))
+        .unwrap();
+    for block in jobs.iter().flat_map(|j| j.blocks.iter()) {
+        assert!(
+            cfg.contains(&format!(
+                "mirv_movie_filename {next}/{}_b{}\"",
+                block.demo_name, block.block_index
+            )),
+            "{cfg}"
+        );
+    }
+    assert!(!cfg.contains(&format!("{}/", drive_route(0))), "{cfg}");
+    let link = root.join("game").join(&next);
+    let session = root.join("takes").join("session_golden");
+    std::fs::write(session.join("probe"), b"x").unwrap();
+    assert!(
+        link.join("probe").is_file(),
+        "the next name links to the session"
+    );
+    assert_eq!(std::fs::read(&take).unwrap(), b"take");
+    assert!(!crate::sys::junction::is_junction(&real));
+    crate::sys::junction::remove(&link).unwrap();
 }

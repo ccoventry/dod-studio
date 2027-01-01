@@ -1,9 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import { fileNameOf, folderOf, shortFolder, samePath } from './path_display.js';
+import { fileNameOf, folderOf, shortFolder, samePath, driveLabel, namesApart } from './path_display.js';
 
 const post = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life - POST-Anniversary for Movies\\dod\\test stuff\\subfolder';
 
 describe('path_display', () => {
+  it('names the drive of a Windows path and the share of a UNC path', () => {
+    expect(driveLabel('d:\\DoD Studio\\captures')).toBe('D:');
+    expect(driveLabel('\\\\nas\\media\\captures')).toBe('\\\\nas\\media');
+    expect(driveLabel('//nas/media')).toBe('\\\\nas\\media');
+    expect(driveLabel('captures')).toBe('');
+    expect(driveLabel('')).toBe('');
+  });
+
   it('splits a path into folder and file name', () => {
     expect(fileNameOf(`${post}\\a.dem`)).toBe('a.dem');
     expect(folderOf(`${post}\\a.dem`)).toBe(post);
@@ -37,5 +45,12 @@ describe('samePath', () => {
   it('is false when either side is missing', () => {
     expect(samePath(null, 'C:\\a.dem')).toBe(false);
     expect(samePath('C:\\a.dem', '')).toBe(false);
+  });
+});
+
+describe('namesApart', () => {
+  it('gives file names, and every folder as well when two are the same in any case', () => {
+    expect(namesApart(['C:\\demos\\a.dem', 'D:\\usb\\b.dem'])).toEqual(['a.dem', 'b.dem']);
+    expect(namesApart(['C:\\demos\\a.dem', 'D:\\usb\\A.dem'])).toEqual(['a.dem (C:\\demos)', 'A.dem (D:\\usb)']);
   });
 });

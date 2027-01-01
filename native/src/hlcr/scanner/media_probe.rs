@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+mod audio_track;
+
 /// How much of an AVI to read looking for its header. The `hdrl` list sits at
 /// the very front of the file, so this never has to grow — and it must not, as
 /// the videos themselves run to gigabytes.
@@ -91,12 +93,48 @@ pub(super) fn avi_frame_count(path: &Path) -> Option<usize> {
     Some(frames as usize)
 }
 
+/// Whether an AVI's writer finished it: its `RIFF` chunks run to the end of
+/// the file. The size of the one being written is filled in only as it ends.
+/// The frame counts can't tell: FFmpeg fills them in at every 1 GiB, where it
+/// starts another `RIFF`, so a long take has them while it still records.
+/// `false` when the file can't be read. A few bytes per GiB are read.
+pub(super) fn avi_is_whole(path: &Path) -> bool {
+    riffs_run_to_the_end(path).unwrap_or(false)
+}
+
+fn riffs_run_to_the_end(path: &Path) -> std::io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = std::fs::File::open(path)?;
+    let file_len = file.metadata()?.len();
+    let mut at = 0u64;
+    while at < file_len {
+        let mut head = [0u8; 8];
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut head)?;
+        let size = u64::from(u32::from_le_bytes([head[4], head[5], head[6], head[7]]));
+        let end = at + 8 + size;
+        if &head[..4] != b"RIFF" || end > file_len {
+            return Ok(false);
+        }
+        // Word-aligned, as in `avi_frame_count`.
+        at = end + (size & 1);
+    }
+    Ok(file_len > 0)
+}
+
 /// An AVI's frame resolution, read from the video stream's `strf`
 /// (`BITMAPINFOHEADER`) chunk — a separate chunk walk from `avi_frame_count`
 /// rather than folding into it, so that function's existing return shape and
-/// tests stay untouched. `biHeight` is signed and negative for a top-down
-/// bitmap, hence the `.abs()`.
+/// tests stay untouched.
 pub(super) fn avi_dimensions(path: &Path) -> Option<(u32, u32)> {
+    let (width, height) = avi_stored_dimensions(path)?;
+    Some((width, height.unsigned_abs()))
+}
+
+/// An AVI's width and height as its header gives them: the height is positive
+/// for a picture stored bottom row first, and negative for top row first.
+pub(super) fn avi_stored_dimensions(path: &Path) -> Option<(u32, i32)> {
     use std::io::Read;
 
     let mut file = std::fs::File::open(path).ok()?;
@@ -137,7 +175,7 @@ pub(super) fn avi_dimensions(path: &Path) -> Option<(u32, u32)> {
             }
             b"strf" if awaiting_video_strf => {
                 let width = u32_at(&buf, body + 4)?;
-                let height = i32_at(&buf, body + 8)?.unsigned_abs();
+                let height = i32_at(&buf, body + 8)?;
                 return Some((width, height));
             }
             _ => {}
@@ -200,7 +238,7 @@ pub(super) fn avi_frame_rate(path: &Path) -> Option<(u32, u32)> {
 pub(super) fn read_bmp_dimensions(folder: &Path) -> Option<(u32, u32)> {
     use std::io::Read;
 
-    let mut file = std::fs::File::open(folder.join("00000.bmp")).ok()?;
+    let mut file = std::fs::File::open(folder.join(super::FIRST_FRAME)).ok()?;
     let mut buf = [0u8; 54];
     file.read_exact(&mut buf).ok()?;
 
@@ -222,17 +260,25 @@ pub(super) fn read_bmp_dimensions(folder: &Path) -> Option<(u32, u32)> {
 /// finds both without reading a multi-gigabyte file.
 pub(super) const AUDIO_SCAN_BYTES: usize = 512 * 1024;
 
+/// The EBML element id every Matroska file (`.mkv`, `.webm`) starts with.
+const EBML_MAGIC: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
+
 /// Whether a video file carries an audio stream.
 ///
-/// Deliberately a byte scan rather than an FFprobe call. This runs inside the
+/// Deliberately a few reads rather than an FFprobe call. This runs inside the
 /// scanner, which walks every folder the user has pointed Render Studio at, and
 /// spawning a process per candidate take would make a library scan unusable.
 ///
-/// Signature per container:
+/// An MKV, MP4 or MOV is asked for its own track list
+/// ([`audio_track::lists_audio`]). An AVI, and any of those whose list can't be
+/// read (cut off, damaged), is searched at both ends for a mark instead:
 ///
 /// - **AVI** — a stream header (`strh`) whose `fccType` is `auds`.
 /// - **MP4/MOV** — a handler box (`hdlr`) declaring the `soun` handler type.
 /// - **MKV** — the Matroska `TrackType` element (`0x83`) with value 2, audio.
+///   Only looked for in a file that starts with [`EBML_MAGIC`]: it is three
+///   bytes long, and a silent AVI's picture data holds them by chance often
+///   enough to pass for sound (#2300).
 ///
 /// A false negative means a take is reported unrenderable and the user is told
 /// why; a false positive means a silent clip renders as if fine. So when the
@@ -246,10 +292,18 @@ pub(super) fn video_has_audio(path: &Path) -> bool {
     let Ok(len) = file.metadata().map(|m| m.len()) else {
         return false;
     };
+    if let Some(listed) = audio_track::lists_audio(&mut file) {
+        return listed;
+    }
+    if file.rewind().is_err() {
+        return false;
+    }
 
     let mut windows: Vec<Vec<u8>> = Vec::new();
+    let mut is_matroska = false;
     let mut head = vec![0u8; AUDIO_SCAN_BYTES.min(len as usize)];
     if file.read_exact(&mut head).is_ok() {
+        is_matroska = head.starts_with(&EBML_MAGIC);
         windows.push(head);
     }
     if len > AUDIO_SCAN_BYTES as u64 {
@@ -269,7 +323,7 @@ pub(super) fn video_has_audio(path: &Path) -> bool {
     windows.iter().any(|w| {
         contains_pair(w, b"strh", b"auds")
             || contains_pair(w, b"hdlr", b"soun")
-            || contains_mkv_audio_track(w)
+            || (is_matroska && contains_mkv_audio_track(w))
     })
 }
 

@@ -27,7 +27,7 @@ const BUNDLED_URL = '/release_notes.md';
 
 /** Draws `markdown` (a release body) into `container`, replacing what was
  *  there. Returns false, leaving `emptyText`, when the body has no notes. */
-export function renderNotesInto(container, markdown, emptyText = STRINGS.WHATS_NEW.NO_NOTES) {
+function renderNotesInto(container, markdown, emptyText = STRINGS.WHATS_NEW.NO_NOTES) {
   container.replaceChildren();
   const { blocks, more } = parseReleaseNotes(markdown);
   if (blocks.length === 0 && !more) {
@@ -39,7 +39,7 @@ export function renderNotesInto(container, markdown, emptyText = STRINGS.WHATS_N
   }
   for (const block of blocks) {
     if (block.type === 'heading') {
-      // The window has its own title; the body's ## and ### sit under it.
+      // The notes' own headings lead in both windows (the What's New window has its title above them).
       const h = document.createElement(block.level <= 2 ? 'h4' : 'h5');
       appendSpans(h, block.text);
       container.appendChild(h);
@@ -122,7 +122,7 @@ function writeSeen(version) {
  * `getVersion()`, `getChannel()`, `canReadGitHub()` (update checks on),
  * `loadBundled()` (this build's notes or null), `loadHistory(offline)`.
  */
-export function createWhatsNew(deps) {
+function createWhatsNew(deps) {
   const modal = document.querySelector('#whats-new-modal');
   const S = STRINGS.WHATS_NEW;
   let history = null; // { releases, from_cache, error } once read this session

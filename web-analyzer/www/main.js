@@ -1,12 +1,17 @@
+// The report tabs are Studio's own modules, not a copy; Vite bundles them into
+// the site (studio/vite.config.web.js, #238).
+import { startAnalyzerReport, initReportTabs, renderActiveTab, showReport } from '../../studio/src/analyzer_report.js';
+import { escapeHtml } from '../../studio/src/html.js';
+import { firstMapKills, multiMapList } from '../../studio/src/several_maps.js';
 import { createAnalyzerClient } from './analyzer_client.js';
 import { STRINGS } from './strings.js';
-import { setReport, initSubtabs, renderActiveTab } from './render.js';
 import { selectDemoFiles, buildExportEntry, toJson, jsonFileNameFor, batchFileName } from './export.js';
 
 const dropzone = document.querySelector('#dropzone');
 const fileInput = document.querySelector('#file-input');
 const fileIndicator = document.querySelector('#current-file');
 const tabContent = document.querySelector('#analyzer-tab-content');
+const severalMapsNotice = document.querySelector('#several-maps-notice');
 const batchPanel = document.querySelector('#batch-panel');
 const batchSummary = document.querySelector('#batch-summary');
 const batchList = document.querySelector('#batch-list');
@@ -29,8 +34,17 @@ function setFileIndicator(text) {
   if (fileIndicator) fileIndicator.textContent = text || STRINGS.ANALYZER.NO_DEMO_LOADED;
 }
 
-function showReport(file, analysis) {
-  setReport({
+/** Says above every tab that `report` covers only the first of its demo's
+ *  maps; hidden for a demo of one map and with no `report` (clearReport). */
+function showSeveralMaps(report) {
+  const maps = multiMapList(report);
+  severalMapsNotice.hidden = !maps;
+  severalMapsNotice.textContent = maps ? STRINGS.severalMaps(maps, firstMapKills(report) === 0) : '';
+}
+
+function showDemoReport(file, analysis) {
+  showSeveralMaps(analysis);
+  showReport({
     file_name: file.name,
     file_size_mb: file.size / 1_048_576,
     file_created_unix_secs: file.lastModified ? Math.floor(file.lastModified / 1000) : 0,
@@ -38,10 +52,17 @@ function showReport(file, analysis) {
     state: analysis.state,
   });
   setFileIndicator(file.name);
-  renderActiveTab();
+}
+
+/** Drops the report on show, its notice too: without it a tab's click would
+ *  draw the last demo's again. The caller then writes what shows instead. */
+function clearReport() {
+  showSeveralMaps(null);
+  showReport(null);
 }
 
 function showAnalyzing(pct) {
+  clearReport();
   if (!tabContent) return;
   tabContent.innerHTML = pct == null
     ? `<p class="analyzer-empty">${STRINGS.ANALYZER.ANALYZING_DEMO_ELLIPSIS}</p>`
@@ -49,8 +70,9 @@ function showAnalyzing(pct) {
 }
 
 function showFailed(err) {
+  clearReport();
   if (tabContent) {
-    tabContent.innerHTML = `<p class="analyzer-empty" style="color:#f44336;">${STRINGS.ANALYZER.analyzeFailed(String(err))}</p>`;
+    tabContent.innerHTML = `<p class="analyzer-empty" style="color:#f44336;">${STRINGS.ANALYZER.analyzeFailed(escapeHtml(err))}</p>`;
   }
 }
 
@@ -86,7 +108,7 @@ async function loadDemoFile(file) {
       showAnalyzing(pct);
     });
     if (gen !== generation) return;
-    showReport(file, analysis);
+    showDemoReport(file, analysis);
   } catch (err) {
     if (gen !== generation) return;
     console.error('Failed to analyze demo:', err);
@@ -130,7 +152,7 @@ function viewBatchItem(index) {
   if (!item || item.status !== 'done') return;
   viewedIndex = index;
   batch.forEach(updateRow);
-  showReport(item.file, item.analysis);
+  showDemoReport(item.file, item.analysis);
 }
 
 function exportEntry(item) {
@@ -228,6 +250,7 @@ function handleFiles(fileList) {
     generation++;
     batch = [];
     if (batchPanel) batchPanel.hidden = true;
+    clearReport();
     if (tabContent) tabContent.innerHTML = `<p class="analyzer-empty">${STRINGS.BATCH.NO_DEMO_FILES}</p>`;
     setFileIndicator('');
     return;
@@ -268,6 +291,9 @@ dropzone?.addEventListener('drop', (e) => {
   handleFiles(e.dataTransfer?.files);
 });
 
-initSubtabs();
+// No backend here, so the report keeps its defaults for the rest: weapon names
+// as the parser spells them, and no map overview (the page has no Kill Map tab).
+startAnalyzerReport({ emptyText: STRINGS.EMPTY_DROP_DEMO });
+initReportTabs();
 setFileIndicator('');
 renderActiveTab();

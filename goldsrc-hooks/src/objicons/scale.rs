@@ -105,9 +105,10 @@
 //! (`+0x304a8`) and the picture-in-picture layout reads to sit below the row
 //! while `spec_pip` is on (`+0x30899`), stays the unscaled bottom.
 
-// The patching runs only in the 32-bit DLL; a host build (workspace clippy,
-// tests) keeps the layout helpers for the unit tests alone.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the patching is 32-bit only")
+)]
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -470,8 +471,6 @@ mod hook {
     /// The `"%d/%d"` player count under a flag: its top-left corner where
     /// the row's zoom puts it, on a whole pixel, and the text `count_scale`
     /// times its size from there (see the module's "The player count").
-    // A detour: must match the engine function's signature.
-    #[allow(clippy::too_many_arguments)]
     unsafe extern "thiscall" fn row_text(
         this: *mut c_void,
         x: i32,

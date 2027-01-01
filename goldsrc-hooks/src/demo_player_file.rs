@@ -13,15 +13,16 @@
 //! (7561) was never checked for it, so there the name is unknown and a review
 //! loads its demo as before.
 
-// Only the 32-bit build has the demo player; a host build compiles the rest
-// for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the demo player is 32-bit only")
+)]
 
 /// `IDemoPlayer::GetFileName`, HL SDK order.
 const SLOT_GET_FILE_NAME: usize = 39;
 /// Where `GetFileName`'s string lives in the player (`lea eax, [ecx +
 /// 0x278]`). Only the verify script reads it: the hook goes through the slot.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "only the verify script reads it")]
 const FIELD_FILE_NAME: usize = 0x278;
 /// The `demo_seek::BUILDS` whose `GetFileName` the verify script checked.
 const CHECKED_BUILDS: [&str; 2] = ["pre-Anniversary", "25th Anniversary"];
@@ -37,7 +38,7 @@ pub(crate) fn name() -> Result<String, String> {
     #[cfg(target_arch = "x86")]
     {
         use std::ffi::{CStr, c_char, c_void};
-        let (player, build) = crate::demo_seek::player::find()?;
+        let (player, build) = crate::demo_seek::player_and_build()?;
         if !checked(build.name) {
             return Err(format!(
                 "the {} demo player was never checked for its file name",

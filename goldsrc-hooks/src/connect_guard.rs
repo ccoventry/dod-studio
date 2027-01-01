@@ -49,9 +49,6 @@
 //! `GOLDSRC_HOOKS_ALLOW_CONNECT=1` leaves all four commands as the engine has
 //! them, for someone who knowingly tests on their own server.
 
-// Only the 32-bit build installs anything; a host check still compiles it.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::ffi::{CStr, CString};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
@@ -108,6 +105,8 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
 struct Check {
     command: Command,
     address: String,
+    /// What the log and the console show of it ([`shown_argument`]).
+    shown: String,
     answer: Option<Result<ServerInfo, QueryError>>,
 }
 
@@ -148,10 +147,10 @@ pub fn poll() {
     if try_wrap() {
         RETRIES_LEFT.store(0, Ordering::Relaxed);
     } else if RETRIES_LEFT.fetch_sub(1, Ordering::Relaxed) == 1 {
-        let why = "connect_guard: no connect command in the engine's command list -- \
+        let why = "No connect command in the engine's command list -- \
                    joining a server is NOT blocked, so don't";
-        unsafe { crate::debug::report(why) };
-        crate::commands::console_print(&format!("{why}\n"));
+        unsafe { crate::debug::report(&format!("connect_guard: {why}")) };
+        crate::commands::console_notice(&format!("{why}\n"));
     }
 }
 
@@ -296,25 +295,31 @@ fn is_local(server: &str) -> bool {
 
 /// Wraps `real`: refuses, starts a check, or remembers and hands on.
 unsafe fn guard(command: Command, real: &AtomicUsize) {
-    let argument = command_argument();
+    let tokens = command_tokens();
+    let argument = join_tokens(&tokens);
+    let shown = shown_argument(&tokens);
     let approved = take_approval(command, argument.as_deref());
     match decide(
         command,
         argument.as_deref(),
         approved,
         Session::current(),
-        playing_demo(),
+        engine::playing_demo(),
     ) {
         Action::Refuse => {
             refuse(
                 command,
-                argument.as_deref(),
+                shown.as_deref(),
                 "the game isn't on its own map or an HLTV proxy",
             );
             return;
         }
         Action::Check => {
-            start_check(command, argument.unwrap_or_default());
+            start_check(
+                command,
+                argument.unwrap_or_default(),
+                shown.unwrap_or_default(),
+            );
             return;
         }
         Action::Allow => {}
@@ -343,43 +348,59 @@ fn take_approval(command: Command, argument: Option<&str>) -> bool {
 }
 
 /// Asks `address` what it is on another thread; `poll` acts on the answer.
-fn start_check(command: Command, address: String) {
+/// `shown` is what the log and the console show of it ([`shown_argument`]).
+fn start_check(command: Command, address: String, shown: String) {
     if !is_plain_address(&address) {
         refuse(
             command,
-            Some(&address),
+            Some(&shown),
             "that isn't a plain host:port address",
         );
         return;
     }
-    let line = format!("{} {address}", command.name());
+    let line = format!("{} {shown}", command.name());
     let Ok(mut check) = CHECK.lock() else {
         return;
     };
     if check.is_some() {
-        crate::commands::console_print(&format!(
-            "DoD Studio is still checking the last server; try `{line}` again in a moment.\n"
+        crate::commands::console_notice(&format!(
+            "Still checking the last server; try `{line}` again in a moment.\n"
         ));
         return;
     }
     *check = Some(Check {
         command,
         address: address.clone(),
+        shown: shown.clone(),
         answer: None,
     });
     drop(check);
-    crate::commands::console_print(&format!(
-        "DoD Studio is checking whether {address} is an HLTV proxy before joining...\n"
+    crate::commands::console_notice(&format!(
+        "Checking whether {shown} is an HLTV proxy before joining...\n"
     ));
     unsafe { crate::debug::report(&format!("connect_guard: checking `{line}`")) };
-    std::thread::spawn(move || {
-        let answer = server_query::query(&address, QUERY_TIMEOUT);
+    let asked = address.clone();
+    let spawned = crate::threads::spawn("ds_connect_check", move || {
+        let answer = server_query::query(&asked, QUERY_TIMEOUT);
         if let Ok(mut check) = CHECK.lock()
             && let Some(check) = check.as_mut()
         {
             check.answer = Some(answer);
         }
     });
+    if let Err(e) = spawned {
+        // An unchecked server is refused, as any failed check is, and the
+        // slot is freed: no answer would ever come to clear it, and every
+        // later connect would be told a check is still running.
+        if let Ok(mut check) = CHECK.lock() {
+            *check = None;
+        }
+        refuse(
+            command,
+            Some(&shown),
+            &format!("DoD Studio could not start the check ({e})"),
+        );
+    }
 }
 
 /// Acts on a finished check: reissues the command, approved, or refuses it.
@@ -393,23 +414,24 @@ fn finish_check() {
     let Some(Check {
         command,
         address,
+        shown,
         answer: Some(answer),
     }) = slot.take()
     else {
         return;
     };
     drop(slot);
-    let line = format!("{} {address}", command.name());
+    let line = format!("{} {shown}", command.name());
     match verdict(&answer) {
         Ok(()) => {
-            let Ok(cmd) = CString::new(format!("{line}\n")) else {
+            let Ok(cmd) = CString::new(format!("{} {address}\n", command.name())) else {
                 return;
             };
             if let Ok(mut approved) = APPROVED.lock() {
                 *approved = Some((command, address.clone()));
             }
-            crate::commands::console_print(&format!(
-                "DoD Studio: {address} is an HLTV proxy with VAC off. Joining.\n"
+            crate::commands::console_notice(&format!(
+                "{shown} is an HLTV proxy with VAC off. Joining.\n"
             ));
             unsafe {
                 crate::debug::report(&format!(
@@ -418,16 +440,18 @@ fn finish_check() {
             };
             engine::client_cmd(&cmd);
         }
-        Err(why) => refuse(command, Some(&address), why),
+        Err(why) => refuse(command, Some(&shown), why),
     }
 }
 
+/// `argument` is what the log and the console show of the command's
+/// argument ([`shown_argument`]).
 fn refuse(command: Command, argument: Option<&str>, why: &str) {
     let line = match argument {
         Some(argument) => format!("{} {argument}", command.name()),
         None => command.name().to_string(),
     };
-    crate::commands::console_print(&refusal_message(&line, why));
+    crate::commands::console_notice(&refusal_message(&line, why));
     unsafe { crate::debug::report(&format!("connect_guard: refused `{line}`: {why}")) };
 }
 
@@ -437,28 +461,60 @@ fn refuse(command: Command, argument: Option<&str>, why: &str) {
 /// not something to offer every player who hits this.
 fn refusal_message(line: &str, why: &str) -> String {
     format!(
-        "DoD Studio refused `{line}`: {why}. With DoD Studio's hook DLL loaded, the game only \
+        "Refused `{line}`: {why}. With DoD Studio's hook DLL loaded, the game only \
          joins HLTV proxies that say VAC is off; joining a game server risks a VAC ban. To play \
          online, close the game and start Day of Defeat from Steam, without DoD Studio.\n"
     )
 }
 
-/// The command's argument, as the engine's own `connect` reads it: the rest
-/// of the line (`Cmd_Args`), which `cl_enginefunc_t` doesn't offer. GoldSrc's
+/// The tokens of the command's argument, which [`join_tokens`] makes into the
+/// argument as the engine's own `connect` reads it: the rest of the line
+/// (`Cmd_Args`), which `cl_enginefunc_t` doesn't offer. GoldSrc's
 /// tokenizer makes `:` a token of its own, so `connect 1.2.3.4:27020` arrives
 /// as `1.2.3.4`, `:`, `27020`; [`join_tokens`] puts them back together. Taking
 /// only the first token loses the port (found live, 2026-10-05).
-fn command_argument() -> Option<String> {
-    let engfuncs = engine::engfuncs()?;
-    let tokens: Vec<String> = unsafe {
+fn command_tokens() -> Vec<String> {
+    let Some(engfuncs) = engine::engfuncs() else {
+        return Vec::new();
+    };
+    unsafe {
         (1..(engfuncs.cmd_argc)())
             .filter_map(|i| {
                 let arg = (engfuncs.cmd_argv)(i);
                 (!arg.is_null()).then(|| CStr::from_ptr(arg).to_string_lossy().into_owned())
             })
             .collect()
-    };
-    join_tokens(&tokens)
+    }
+}
+
+/// What the log and the console show of the tokens after the command name:
+/// the address alone (`host`, or `host:port` as the tokenizer splits it),
+/// then [`HIDDEN`](crate::command_mask::HIDDEN) for anything typed after it.
+/// A person can type more than the address (`connect 1.2.3.4:27015 password
+/// x`), and [`join_tokens`] glues it all on with nothing between, where no
+/// mask can find it (#1955). A quoted argument is one token, spaces and all
+/// (`connect "1.2.3.4:27015 password x"`): its first word is the address.
+/// None when there are no tokens.
+fn shown_argument<S: AsRef<str>>(tokens: &[S]) -> Option<String> {
+    let tokens: Vec<&str> = tokens.iter().map(AsRef::as_ref).collect();
+    let (host, mut rest) = tokens.split_first()?;
+    let mut words = host.split_whitespace();
+    let mut shown = words.next().unwrap_or_default().to_string();
+    let typed_after = words.next().is_some();
+    if !typed_after
+        && let [":", port, after @ ..] = rest
+        && !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
+    {
+        shown.push(':');
+        shown.push_str(port);
+        rest = after;
+    }
+    if typed_after || !rest.is_empty() {
+        shown.push(' ');
+        shown.push_str(crate::command_mask::HIDDEN);
+    }
+    Some(shown)
 }
 
 /// The tokens after the command name, joined with nothing between them, as
@@ -466,13 +522,6 @@ fn command_argument() -> Option<String> {
 fn join_tokens<S: AsRef<str>>(tokens: &[S]) -> Option<String> {
     let joined: String = tokens.iter().map(AsRef::as_ref).collect();
     (!joined.is_empty()).then_some(joined)
-}
-
-fn playing_demo() -> bool {
-    engine::engfuncs().is_some_and(|engfuncs| {
-        let api = engfuncs.p_demo_api;
-        !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
-    })
 }
 
 unsafe extern "C" fn wrapped_connect() {
@@ -615,6 +664,36 @@ mod tests {
         assert_eq!(join_tokens::<&str>(&[]), None);
     }
 
+    /// The log and the console show the address and nothing typed after
+    /// it, which could be a password (#1955).
+    #[test]
+    fn what_is_shown_of_the_argument_is_the_address_alone() {
+        assert_eq!(
+            shown_argument(&["1.2.3.4", ":", "27015", "password", "hunter2"]).as_deref(),
+            Some("1.2.3.4:27015 <hidden>")
+        );
+        assert_eq!(
+            shown_argument(&["1.2.3.4", "hunter2"]).as_deref(),
+            Some("1.2.3.4 <hidden>")
+        );
+        assert_eq!(
+            shown_argument(&["74.91.112.242", ":", "27020"]).as_deref(),
+            Some("74.91.112.242:27020")
+        );
+        // A `:` followed by no port number is not part of the address.
+        assert_eq!(
+            shown_argument(&["1.2.3.4", ":", "hunter2"]).as_deref(),
+            Some("1.2.3.4 <hidden>")
+        );
+        assert_eq!(shown_argument(&["local"]).as_deref(), Some("local"));
+        assert_eq!(shown_argument::<&str>(&[]), None);
+        // A quoted argument arrives as one token, `:` and spaces included.
+        assert_eq!(
+            shown_argument(&["1.2.3.4:27015 password x"]).as_deref(),
+            Some("1.2.3.4:27015 <hidden>")
+        );
+    }
+
     #[test]
     fn only_a_plain_address_is_put_back_on_a_command_line() {
         for ok in ["1.2.3.4:27020", "hltv.example.com", "my-proxy_1:27020"] {
@@ -664,5 +743,29 @@ mod tests {
         // The developer's env var stays out of a player's console.
         assert!(!message.contains(ALLOW_ENV));
         assert!(message.ends_with('\n'));
+        assert!(
+            crate::commands::notice_line(&message)
+                .starts_with("[DoD Studio] Refused `connect 1.2.3.4:27015`")
+        );
+    }
+
+    /// A check whose thread didn't start refuses the server, as any failed
+    /// check does, and frees the slot (#2168): the next connect starts a
+    /// check of its own instead of being told one is still running.
+    #[test]
+    fn a_check_whose_thread_did_not_start_frees_the_slot() {
+        let check = || {
+            start_check(
+                Command::Connect,
+                "127.0.0.1:27020".to_string(),
+                "127.0.0.1:27020".to_string(),
+            )
+        };
+        let ((), refused) = crate::threads::failing(check);
+        assert_eq!(refused, 1);
+        assert!(CHECK.lock().unwrap().is_none());
+        let ((), refused) = crate::threads::failing(check);
+        assert_eq!(refused, 1, "the next connect started a check");
+        assert!(CHECK.lock().unwrap().is_none());
     }
 }

@@ -60,13 +60,14 @@ export function renderingLine(rows, seconds) {
 /// (render_scan_summary.js says the same in the toast).
 export function scanEndLine(summary, ms) {
   const R = STRINGS.RENDER;
-  const { total = 0, added = 0, refreshed = 0, gone = 0, gone_queued: goneQueued = 0 } = summary || {};
+  const { total = 0, added = 0, refreshed = 0, gone = 0, gone_queued: goneQueued = 0, recording = 0 } = summary || {};
   const seconds = durationTextMs(ms);
-  if (total === 0 && gone === 0) return R.noTakesFoundIn(seconds);
+  if (total === 0 && gone === 0 && recording === 0) return R.noTakesFoundIn(seconds);
   const parts = [];
   if (added > 0) parts.push(R.scanNewShort(added));
   if (refreshed > 0) parts.push(R.scanRefreshed(refreshed));
   if (gone > 0) parts.push(R.scanGone(gone, goneQueued));
+  if (recording > 0) parts.push(R.scanStillRecordingShort(recording));
   return R.foundTakesIn(total, parts.length ? parts.join(', ') : R.SCAN_NONE_NEW, seconds);
 }
 
@@ -78,17 +79,25 @@ export function scanEndLine(summary, ms) {
 export function createRenderBatch({ redraw = () => {}, log = () => {}, now = () => Date.now() } = {}) {
   const current = new Set();
   let last = new Set();
+  // The last status seen for each row of the batch, so the end line can still
+  // count a row Clear Queue removed before the batch's end arrived (#2009).
+  const seen = new Map();
   const clock = createClock({ redraw, now });
   return {
     add(ids) {
       for (const id of ids) {
         if (current.size === 0) {
           last = new Set();
+          seen.clear();
           clock.start();
           log(STRINGS.RENDER.batchStartLog());
         }
         current.add(id);
       }
+    },
+    /// Notes each batch row's status from a jobs snapshot.
+    observe(jobs) {
+      for (const j of rowsOf(jobs, current)) seen.set(j.id, j.status);
     },
     running: () => current.size > 0,
     ids: () => current,
@@ -109,7 +118,19 @@ export function createRenderBatch({ redraw = () => {}, log = () => {}, now = () 
       last = new Set(current);
       current.clear();
       const rows = rowsOf(jobs, last);
-      const count = (status) => rows.filter((j) => j.status === status).length;
+      const live = new Set(rows.map((j) => j.id));
+      // A row gone from the list (Clear Queue) counts as it stood last: one
+      // that had not finished was stopped or never ran, so it is cancelled.
+      // That counts rows that never started, which the scheduler's own end
+      // line (renders that ended) leaves out, so the two lines can differ
+      // in `cancelled` (#2009).
+      const statuses = rows.map((j) => j.status);
+      for (const id of last) {
+        if (live.has(id) || !seen.has(id)) continue;
+        const status = seen.get(id);
+        statuses.push(status === JOB_STATUS.FINISHED || status === JOB_STATUS.ERROR ? status : JOB_STATUS.CANCELLED);
+      }
+      const count = (status) => statuses.filter((s) => s === status).length;
       const result = {
         rows,
         ms,

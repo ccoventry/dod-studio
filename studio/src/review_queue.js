@@ -15,6 +15,7 @@
 //    unticks.
 // Status is left alone: it records what the pipeline did, not the user's call.
 
+import { fitsLikely } from './likely_keeps.js';
 import { listedStreaks } from './queue_filters.js';
 import { streakUid, setCuration, CURATION } from './take_index.js';
 import { updateStreakVisuals } from './streak_visuals.js';
@@ -27,6 +28,8 @@ const MARK_FOR_ANSWER = { yes: CURATION.KEEP, maybe: CURATION.MAYBE, no: CURATIO
 export const REVIEW_COVERS = {
   ALL: 'all',
   UNMARKED: 'unmarked',
+  // The unmarked ones of the kinds ticked for it (likely_keeps.js); the rest wait for Unmarked.
+  LIKELY: 'likely',
   KEEP: 'keep',
   MAYBE: 'maybe',
   SKIP: 'skip',
@@ -46,12 +49,18 @@ export function reviewDemoPaths(checkedPaths, shownPaths) {
   return checkedPaths?.length ? checkedPaths : shownPaths || [];
 }
 
-/** True when a review covering `covers` includes this highlight. */
-export function coveredByReview(streak, covers = REVIEW_COVERS.ALL) {
-  if (covers === REVIEW_COVERS.UNMARKED) return !streak.curation;
+/** A highlight's own Review mark: what a review's box reads by default. */
+const ownMark = (streak) => streak.curation;
+
+/** True when a review covering `covers` includes this highlight. `markOf`
+ *  gives its Review mark: its own, or (#1584) the answer shown on it from
+ *  another copy of the recording. `likely`: Likely Keeps' ticks, the starting ones by default. */
+export function coveredByReview(streak, covers = REVIEW_COVERS.ALL, markOf = ownMark, likely = undefined) {
+  if (covers === REVIEW_COVERS.LIKELY) return !markOf(streak) && fitsLikely(streak, likely);
+  if (covers === REVIEW_COVERS.UNMARKED) return !markOf(streak);
   if (covers === REVIEW_COVERS.TICKED) return !!streak.selected;
   const mark = MARK_FOR_COVERS[covers];
-  return mark ? streak.curation === mark : true;
+  return mark ? markOf(streak) === mark : true;
 }
 
 /** An HLTV demo's highlight: the camera follows no one by itself (#822).
@@ -84,7 +93,7 @@ export const HLTV_PLAYERS = { MISSING: 'missing', RECORDERS: 'recorders', ALL: '
  * hasn't placed can't say who recorded that half, so it gets every
  * recorder rather than none.
  */
-export function playersMissingThisHalf(hltvDemo, demos, recorders, recorderOf) {
+function playersMissingThisHalf(hltvDemo, demos, recorders, recorderOf) {
   const info = hltvDemo?.match_info;
   if (!info || info.half === null || info.half === undefined) return recorders;
   const recordedHere = new Set(
@@ -124,7 +133,7 @@ const byTime = (a, b) => a.kill_times[0] - b.kill_times[0];
 /** Sorts one demo's review rows: by first kill, two at the same moment by
  *  player A to Z; or by player, each player's by first kill. The game
  *  seeks to each highlight, backwards as readily as forwards. */
-export function sortReviewRows(rows, order = REVIEW_ORDER.TIME) {
+function sortReviewRows(rows, order = REVIEW_ORDER.TIME) {
   return rows.sort(order === REVIEW_ORDER.PLAYER
     ? (a, b) => byName(a, b) || byTime(a, b)
     : (a, b) => byTime(a, b) || byName(a, b));
@@ -141,46 +150,114 @@ export function reviewKills(streak) {
 }
 
 /**
- * The highlights to review, in queue order: each ticked demo's highlights
+ * Takes the repeats out of a built review (#1584). `skips` maps a repeat's
+ * key to its kept highlight's key (queue_same_highlights.js's reviewSkips);
+ * a repeat is left out only when that kept highlight is in this review's own
+ * list, so it is played in the repeat's place. A repeat whose kept highlight
+ * isn't (its demo not in the review, another mark than the Review box takes,
+ * an HLTV player the box didn't pick, a missing demo skipped) is played.
+ * Returns buildReviewQueue's result with them gone and counted in `repeats`.
+ */
+export function dropRepeats(built, skips) {
+  const played = withoutRepeats(built.highlights, (h) => h.key, skips);
+  return { ...built, highlights: played, repeats: built.highlights.length - played.length };
+}
+
+/** dropRepeats' rule on any list; `keyOf(item)` is its highlight's key. */
+function withoutRepeats(list, keyOf, skips) {
+  if (!skips?.size) return list;
+  const listed = new Set(list.map(keyOf));
+  return list.filter((item) => !listed.has(skips.get(keyOf(item))));
+}
+
+/** A highlight the game can find in its demo: it has a demo-player time for every kill. */
+function hasDemoTimes(streak) {
+  const times = streak.viewdemo_times || [];
+  return times.length > 0 && times.length === (streak.kills || []).length;
+}
+
+/**
+ * What a review of `checkedPaths`' demos plays, demo by demo: `taken`, `[{ demo,
+ * streaks }]`, and what it leaves out (`skipped`, `notChosen`, as buildReviewQueue
+ * gives them, with its `covers`, `hltvPlayers` and `likely`).
+ */
+function takeForReview(demos, checkedPaths, { covers, hltvPlayers, markOf, likely }) {
+  const byPath = new Map((demos || []).map((d) => [d.path, d]));
+  const taken = [];
+  let skipped = 0;
+  // HLTV highlights the HLTV box left out, so an empty review can say why.
+  let notChosen = 0;
+  for (const path of new Set(checkedPaths)) {
+    const demo = byPath.get(path);
+    if (!demo) continue;
+    const players = typeof hltvPlayers === 'function' ? hltvPlayers(demo) : hltvPlayers;
+    const streaks = listedStreaks(demo).filter((s) => {
+      if (!coveredByReview(s, covers, markOf, likely)) return false;
+      if (isHltvHighlight(demo, s) && !hltvPlayerChosen(s, players)) {
+        notChosen += 1;
+        return false;
+      }
+      if (!hasDemoTimes(s)) {
+        skipped += 1;
+        return false;
+      }
+      return true;
+    });
+    taken.push({ demo, streaks });
+  }
+  return { taken, skipped, notChosen };
+}
+
+/**
+ * How many highlights a review plays: the length of what buildReviewQueue and
+ * dropRepeats give for the same demos, boxes and `skips`, without making the
+ * rows the game is sent, so it can follow every draw of a long queue.
+ */
+export function countForReview(demos, checkedPaths, { covers = REVIEW_COVERS.ALL, hltvPlayers = null, markOf = ownMark, likely, skips } = {}) {
+  const { taken } = takeForReview(demos, checkedPaths, { covers, hltvPlayers, markOf, likely });
+  if (!skips?.size) return taken.reduce((sum, { streaks }) => sum + streaks.length, 0);
+  const keys = taken.flatMap(({ demo, streaks }) => streaks.map((s) => streakUid(demo.path, s)));
+  return withoutRepeats(keys, (key) => key, skips).length;
+}
+
+/**
+ * The highlights to review, demo by demo as `checkedPaths` lists them (the
+ * queue's order when Review was clicked, #1741): each of those demos' highlights
  * with a Review mark `covers` takes in, in `order` (sortReviewRows); in an HLTV demo, only `hltvPlayers`' (#822: a
  * list, a function of the demo giving one, or null = everyone's), each with
  * the player the game's camera goes on. A highlight with no demo-player
  * times (a project saved before they existed) can't be found in the demo,
- * so it is counted in `skipped` instead.
+ * so it is counted in `skipped` instead. `how` is the order, or
+ * `{ order, markOf, likely }` when the Review box reads marks through `markOf`
+ * or plays Likely Keeps by `likely`'s ticks (coveredByReview).
  */
-export function buildReviewQueue(demos, checkedPaths, covers = REVIEW_COVERS.ALL, hltvPlayers = null, order = REVIEW_ORDER.TIME) {
-  const checked = new Set(checkedPaths);
+export function buildReviewQueue(demos, checkedPaths, covers = REVIEW_COVERS.ALL, hltvPlayers = null, how = REVIEW_ORDER.TIME) {
+  const { order = REVIEW_ORDER.TIME, markOf = ownMark, likely } = typeof how === 'object' && how ? how : { order: how };
+  const { taken, skipped, notChosen } = takeForReview(demos, checkedPaths, { covers, hltvPlayers, markOf, likely });
   const highlights = [];
-  let skipped = 0;
-  // HLTV highlights the HLTV box left out, so an empty review can say why.
-  let notChosen = 0;
-  for (const demo of demos || []) {
-    if (!checked.has(demo.path)) continue;
-    const players = typeof hltvPlayers === 'function' ? hltvPlayers(demo) : hltvPlayers;
-    const streaks = listedStreaks(demo)
-      .filter((s) => coveredByReview(s, covers))
-      .filter((s) => {
-        const keep = !isHltvHighlight(demo, s) || hltvPlayerChosen(s, players);
-        if (!keep) notChosen += 1;
-        return keep;
-      });
+  for (const { demo, streaks } of taken) {
     const rows = [];
     for (const streak of streaks) {
-      const times = streak.viewdemo_times || [];
-      const kills = streak.kills || [];
-      if (times.length === 0 || times.length !== kills.length) {
-        skipped += 1;
-        continue;
-      }
+      const times = streak.viewdemo_times;
+      const kills = streak.kills;
       const last = times.length - 1;
       const to = Math.min(streak.end_index ?? last, last);
       const from = Math.min(streak.start_index ?? 0, to);
       const hltv = isHltvHighlight(demo, streak);
+      // Each kill's time in the recording, which Highlight Details' Dur.
+      // column measures with, so the game's box says the same (#1601). None
+      // unless every kill has a number: a missing time would reach Rust as null
+      // and fail the whole queue, and a null one would count as 0; none lets
+      // the game use its own clock.
+      const seconds = kills.map((kill) => kill?.[1]);
       rows.push({
         demo: demo.path,
         key: streakUid(demo.path, streak),
-        player: hltv ? streak.target_player || '' : '',
+        // The game's box names whose highlight it is (#1601): the scan's
+        // player, or a POV demo's recorder for a highlight saved without one.
+        player: streak.target_player || (hltv ? '' : demo.recorder_name || ''),
         kill_times: times,
+        kill_seconds: seconds.every(Number.isFinite) ? seconds : [],
         from: from + 1,
         to: to + 1,
         answered: ANSWER_FOR_MARK[streak.curation] ?? null,
@@ -217,7 +294,10 @@ export function applyReviewEdit(demos, edit) {
   // The derived fields (ticks, count, duration, timeline) follow the range,
   // as for every other range edit (#1396).
   if (moved) updateStreakVisuals(streak);
-  streak.notes = edit.note || '';
+  // Clearing a note writes '', but a row that never had one stays without the
+  // field: an `undefined` turned into '' is a change nobody made (#1590).
+  const note = edit.note || '';
+  if (note || streak.notes !== undefined) streak.notes = note;
   return streak;
 }
 

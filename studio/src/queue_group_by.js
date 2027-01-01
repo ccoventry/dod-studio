@@ -2,10 +2,11 @@
 // The Master Demo Queue's Group by dropdown (#823, grew out of #685's Group by
 // match checkbox): None, Match, Player, Map, Folder, Date or Demo type, each
 // group under a `.queue-match-header` line with its counts. Grouping only
-// orders the shown demos: which demos are shown is the filters' job
-// (master_pane.js's getVisibleDemos), and Review highlights and the bulk
-// actions read that, so a grouping can never change what they act on. The
-// pure parts come first, so they can be tested on their own.
+// orders the shown demos, and those of a review with them (#1741): which demos
+// are shown is the filters' job (master_pane.js's getVisibleDemos), and Review
+// highlights and the bulk actions read that, so a grouping can never change
+// which demos they act on. The pure parts come first, so they can be tested on
+// their own.
 
 import { groupedQueue, matchHeaderText } from './queue_match_groups.js';
 import { groupPlayers } from './player_filter.js';
@@ -25,7 +26,7 @@ export const GROUP_BY = {
 };
 
 /** Where the choice is kept: a per-install view preference, not project data. */
-export const GROUP_BY_STORE_KEY = 'dodstudio.queueGroupBy';
+const GROUP_BY_STORE_KEY = 'dodstudio.queueGroupBy';
 
 /** A stored or picked value as a GROUP_BY value; anything unknown is None. */
 export function parseGroupBy(value) {
@@ -56,7 +57,11 @@ function groupByKey(demos, keyOf, sortKey = (g) => g.label) {
     .filter((g) => !g.last)
     .sort((a, b) => sortKey(a).localeCompare(sortKey(b), undefined, { sensitivity: 'base', numeric: true }));
   const last = all.filter((g) => g.last).sort((a, b) => a.last - b.last);
-  return [...named, ...last].map((g) => ({ text: countedHeader(g.label, g.demos), title: g.title || '', demos: g.demos }));
+  return [...named, ...last].map((g) => {
+    const text = countedHeader(g.label, g.demos);
+    // A header that cuts its label short has the whole of it in the tooltip.
+    return { text, title: g.title || (text.includes(g.label) ? '' : g.label), demos: g.demos };
+  });
 }
 
 /**

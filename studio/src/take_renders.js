@@ -6,19 +6,20 @@
 // Same pattern as take_record.js (#439): the project file's `takeIndex` stays
 // `take_key -> uid[]`, and the renders live in a sibling `takeRenders` key,
 // `take_key -> [{ started_unix_ms, stream, codec, custom_codec_args?, fps,
-// output_path, output_size_bytes?, content_hash?, moved_from? }]`, oldest first: one entry per finished
-// render, in the shape of the take folder's own history (#438), so the render
-// history's line builder reads both. Older builds ignore the key (and drop it
+// output_path, output_size_bytes?, stops_short?, content_hash?, moved_from?,
+// forgotten? }]`, oldest first: one entry per finished render, in the shape of
+// the take folder's own history (#438), so the render history's line builder
+// reads both. Older builds ignore the key (and drop it
 // when they save). In memory the map rides on the take index as a
 // non-enumerable property, so JSON.stringify of the index never includes it.
 
 import { capturedAtOf } from './take_record.js';
-import { samePath } from './path_display.js';
+import { pathKey, samePath } from './path_display.js';
 
 const RENDERS = 'takeRenders';
 
 /** The fields a recorded render keeps. */
-const RENDER_FIELDS = ['started_unix_ms', 'stream', 'codec', 'custom_codec_args', 'fps', 'output_path', 'output_size_bytes', 'content_hash'];
+const RENDER_FIELDS = ['started_unix_ms', 'stream', 'codec', 'custom_codec_args', 'fps', 'output_path', 'output_size_bytes', 'stops_short', 'content_hash'];
 
 /** The index's render map, made on first use. */
 function renderMapOf(takeIndex) {
@@ -32,6 +33,17 @@ function renderMapOf(takeIndex) {
 export function rendersOf(takeIndex, takeKey) {
   return takeIndex?.[RENDERS]?.[takeKey] || [];
 }
+
+/**
+ * How a recorded render's `stream` starts when it was a HUD-only pass. The project
+ * records the take folder's history (`attempt_stream` in native's take_cleanup.rs:
+ * `hud:<folder>`), not the render list's job label (vegas_edl.js's `HUD_STREAM`).
+ */
+const HUD_STREAM_PREFIX = 'hud:';
+
+/** Whether a recorded render is the HUD's own video of a Separate HUD take, not the
+ *  picture's. */
+export const isHudRender = (render) => String(render?.stream || '').startsWith(HUD_STREAM_PREFIX);
 
 const sameRender = (a, b) => a.started_unix_ms === b.started_unix_ms && a.stream === b.stream;
 
@@ -101,6 +113,31 @@ export function relocateRender(takeIndex, takeKey, render, found) {
   return changed;
 }
 
+/**
+ * Forgets a recorded render whose video was deleted on purpose (#1866):
+ * marks it `forgotten`, so `projectRenderedVideos` leaves it out and Find
+ * Moved Videos and the project's VEGAS export stop counting it. The entry
+ * stays, so the take folder's history (`recordTakeFolderRenders`) doesn't
+ * add it back; older builds keep the field as it is. `render` is matched by
+ * start and stream, as in `relocateRender`. Returns true when the record
+ * changed.
+ */
+export function forgetRender(takeIndex, takeKey, render) {
+  const known = rendersOf(takeIndex, takeKey).find((entry) => sameRender(entry, render));
+  if (!known || known.forgotten === true) return false;
+  known.forgotten = true;
+  return true;
+}
+
+/** Takes back `forgetRender` (its toast's Undo): the render is listed and
+ *  looked for again. Returns true when the record changed. */
+export function unforgetRender(takeIndex, takeKey, render) {
+  const known = rendersOf(takeIndex, takeKey).find((entry) => sameRender(entry, render));
+  if (!known || known.forgotten !== true) return false;
+  delete known.forgotten;
+  return true;
+}
+
 /** Records every finished render in a take folder's history (#438). Returns
  *  how many were new to the project. */
 export function recordTakeFolderRenders(takeIndex, takeKey, history) {
@@ -137,7 +174,8 @@ export function rendersToSave(takeIndex) {
  * Every video recorded for the project, in movie order: takes by when they
  * were captured (a take with no recorded time ordered by the time in its folder's
  * name, one with neither last, then by key), each take's renders
- * oldest first. Each is `{ takeKey, uids, ...render }`. Pure: whether a file
+ * oldest first, the forgotten ones (`forgetRender`) left out. Each is
+ * `{ takeKey, uids, ...render }`. Pure: whether a file
  * is still there is the caller's question (`locateRenderedVideos`). The list
  * a whole-project VEGAS export starts from (#1264 part 2).
  */
@@ -153,7 +191,46 @@ export function projectRenderedVideos(takeIndex) {
     return a.localeCompare(b);
   });
   return keys.flatMap((takeKey) => rendersOf(takeIndex, takeKey)
+    .filter((render) => render.forgotten !== true)
     .map((render) => ({ takeKey, uids: takeIndex[takeKey], ...render })));
+}
+
+/**
+ * `videos` (`projectRenderedVideos`) told apart where several had one file name.
+ * A render only gets a free name, so the older video was moved or deleted
+ * before. An older one of the same take and stream was rendered again, so it is
+ * left out; one of another take stays, marked `name_taken`: the file is the
+ * newest render's unless its tag says it is that older one, moved back.
+ */
+export function withoutTakenNames(videos) {
+  const newestBy = (keyOf) => {
+    const newest = new Map();
+    videos.forEach((video) => {
+      const known = newest.get(keyOf(video));
+      if (!known || video.started_unix_ms > known.started_unix_ms) newest.set(keyOf(video), video);
+    });
+    return (video) => newest.get(keyOf(video)) === video;
+  };
+  const isNewestThere = newestBy((video) => pathKey(video.output_path));
+  const isTakesNewestThere = newestBy((video) => `${video.takeKey}|${video.stream}|${pathKey(video.output_path)}`);
+  return videos
+    .filter(isTakesNewestThere)
+    .map((video) => (isNewestThere(video) ? video : { ...video, name_taken: true }));
+}
+
+/**
+ * What `locateRenderedVideos` asks about a finished render: a file tagged as
+ * another render is never it. With `bySize`, nor is a file with no tag and
+ * another size than recorded.
+ */
+export function videoToLocate(render, { bySize = false } = {}) {
+  return {
+    path: render.output_path,
+    started_unix_ms: render.started_unix_ms ?? null,
+    stream: render.stream || '',
+    size_bytes: (bySize && render.output_size_bytes) || null,
+    name_taken: render.name_taken === true,
+  };
 }
 
 /** The videos of `videos` that `located` (same order, the path each is at

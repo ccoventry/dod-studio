@@ -1,6 +1,6 @@
 // capture_history.js
 //
-// A Highlight Details row's capture history (#439): a ▸ in the row that opens
+// A highlight card's capture history (#439): a ▸ on the card that opens
 // a list of every capture of the highlight, newest first, with its settings,
 // whether its take is still on disk, the highlights it was recorded with, and
 // the renders of that take, including the videos the project recorded for a
@@ -10,7 +10,7 @@
 
 import { STRINGS } from './strings.js';
 import { streakUid } from './take_index.js';
-import { capturesOf, folderList, describeCapture, videoPathList } from './capture_history_logic.js';
+import { capturesOf, folderList, describeCapture, videosToLocate } from './capture_history_logic.js';
 import { highlightStartSeconds } from './highlight_time.js';
 import { clockFloor } from './time_format.js';
 import { renderSizeText } from './byte_size.js';
@@ -49,7 +49,7 @@ function takeCell(line, reveal) {
   return cell;
 }
 
-function lineElement(line, reveal) {
+function lineElement(line, reveal, videoLabel) {
   const row = el('div', null, { className: 'capture-history-line' });
   row.dataset.takeKey = line.takeKey;
   row.dataset.takeStatus = line.status;
@@ -73,7 +73,7 @@ function lineElement(line, reveal) {
       item.dataset.videoMissing = 'true';
       item.style.opacity = GONE_OPACITY;
     }
-    if (render.videoPath) item.append(revealButton(STRINGS.CAPTURE_HISTORY.OPEN_VIDEO, STRINGS.CAPTURE_HISTORY.OPEN_VIDEO_TITLE, render.videoPath, reveal));
+    if (render.videoPath) item.append(revealButton(videoLabel, STRINGS.CAPTURE_HISTORY.OPEN_VIDEO_TITLE, render.videoPath, reveal));
     renders.append(item);
   });
   row.append(renders);
@@ -83,10 +83,10 @@ function lineElement(line, reveal) {
 /**
  * `getTakeIndex()` is the project's take index and `getDemos()` the queue (to
  * name the highlights a take is shared with). `fetchStates(folders)` is
- * `takeCaptureStates`, `locateVideos(paths)` is `locateRenderedVideos` and
- * `reveal(path)` is `revealInExplorer`.
+ * `takeCaptureStates`, `locateVideos(videos)` is `locateRenderedVideos` and
+ * `reveal(path)` is `revealInExplorer`. `videoLabel` is what a video's button says.
  */
-export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, locateVideos, reveal }) {
+export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, locateVideos, reveal, videoLabel = STRINGS.CAPTURE_HISTORY.OPEN_VIDEO }) {
   // Highlights whose list is open, kept across the pane's re-renders, and the
   // last answers from the disk so a re-render shows them while it asks again.
   const open = new Set();
@@ -102,74 +102,77 @@ export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, loca
     return (uid) => names.get(uid) || null;
   }
 
-  function draw(listCell, uid, captures, states, located) {
+  function draw(list, uid, captures, states, located) {
     const label = labelOfUid();
     const context = { labelOfUid: label, formatSize, located: located || new Map() };
-    listCell.replaceChildren(...captures.map((capture, i) =>
-      lineElement(describeCapture(capture, uid, states?.[i], context), reveal)));
+    list.replaceChildren(...captures.map((capture, i) =>
+      lineElement(describeCapture(capture, uid, states?.[i], context), reveal, videoLabel)));
   }
 
-  /** Where each finished video of the list is now: path -> current path or
+  /** Where each finished video of the list is now: its key -> current path or
    *  null (missing). Empty when the lookup failed: the lines then fall back
    *  to what the take folders said. */
   async function locate(captures, states) {
-    const paths = videoPathList(captures, states);
-    if (paths.length === 0) return new Map();
-    const answer = await locateVideos(paths);
-    return answer ? new Map(paths.map((path, i) => [path, answer[i] ?? null])) : new Map();
+    const videos = videosToLocate(captures, states);
+    if (videos.size === 0) return new Map();
+    const answer = await locateVideos([...videos.values()]);
+    return answer ? new Map([...videos.keys()].map((key, i) => [key, answer[i] ?? null])) : new Map();
   }
 
-  async function fill(listCell, uid, captures) {
-    draw(listCell, uid, captures, lastStates.get(uid), lastLocated.get(uid));
+  async function fill(list, uid, captures) {
+    draw(list, uid, captures, lastStates.get(uid), lastLocated.get(uid));
     const answer = await fetchStates(folderList(captures));
     // null = the check failed; each line says so rather than staying "checking".
     const states = answer ? answer.map((state, i) => (captures[i].record.take_folder ? state : undefined)) : captures.map(() => null);
     lastStates.set(uid, states);
     const located = await locate(captures, states);
     lastLocated.set(uid, located);
-    if (listCell.isConnected) draw(listCell, uid, captures, states, located);
+    if (list.isConnected) draw(list, uid, captures, states, located);
   }
 
-  function showList(tr, uid, captures) {
-    const row = document.createElement('tr');
-    row.className = 'capture-history-row';
-    const cell = document.createElement('td');
-    cell.colSpan = tr.children.length;
-    cell.style.cssText = 'padding:4px 8px 8px 32px;font-size:0.9em;background:var(--surface-subrow);';
-    row.append(cell);
-    tr.after(row);
-    fill(cell, uid, captures);
-    return row;
+  function showList(card, uid, captures) {
+    const list = el('div', null, { className: 'capture-history-list' });
+    card.append(list);
+    fill(list, uid, captures);
+    return list;
   }
 
-  /** Adds the ▸ to a highlight's row, when it was captured at least once. */
-  function attach(tr, demo, streak) {
+  /** Adds the ▸ to a highlight's card, before its Status, when it was
+   *  captured at least once. */
+  function attach(card, demo, streak) {
     const uid = streakUid(demo.path, streak);
     const captures = capturesOf(getTakeIndex?.(), uid);
     if (captures.length === 0) return;
 
     const toggle = el('button', null, { title: STRINGS.CAPTURE_HISTORY.TOGGLE_TITLE, className: 'capture-history-toggle' });
     toggle.type = 'button';
-    toggle.style.cssText = 'background:transparent;border:none;color:inherit;cursor:pointer;padding:0 4px 0 0;';
-    let listRow = null;
+    let list = null;
     const sync = () => { toggle.textContent = open.has(uid) ? '▾' : '▸'; };
     const set = (wantOpen) => {
       if (wantOpen) {
         open.add(uid);
-        listRow = showList(tr, uid, captures);
+        list = showList(card, uid, captures);
       } else {
         open.delete(uid);
-        listRow?.remove();
-        listRow = null;
+        list?.remove();
+        list = null;
       }
       sync();
     };
     toggle.addEventListener('click', () => set(!open.has(uid)));
-    tr.firstElementChild.prepend(toggle);
+    card.querySelector('.highlight-state').prepend(toggle);
     sync();
-    // The pane rebuilds its rows after every edit; an open list stays open.
-    if (open.has(uid)) listRow = showList(tr, uid, captures);
+    // The pane rebuilds its cards after every edit; an open list stays open.
+    if (open.has(uid)) list = showList(card, uid, captures);
   }
 
-  return { attach };
+  /** Adds the list itself, open, for a card that is only there while it is open
+   *  (the new look's clip_details.js). */
+  function show(card, demo, streak) {
+    const uid = streakUid(demo.path, streak);
+    const captures = capturesOf(getTakeIndex?.(), uid);
+    if (captures.length) showList(card, uid, captures);
+  }
+
+  return { attach, show };
 }

@@ -41,18 +41,30 @@
 //!
 //! `client.dll` is byte-identical in both movie installs, so one set of
 //! patterns covers both; `tools/verify_env_models_offsets.py` checks them.
-//! On by default; `GOLDSRC_HOOKS_ENV_MODELS=0` turns it off.
-
-// The call is a thiscall, which only the 32-bit build has; the host build
-// (clippy, tests) compiles the rest.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+//!
+//! Its own switch, [`NAME`], on by default: the map's own sandbags and
+//! banisters missing from a POV demo played as HLTV are a fault nobody would
+//! choose, not a look (#2042, docs/hook_setting_rules.md "Stock look by default").
+//! Turned on mid-demo, the models appear on the next frame. Turned off, the
+//! carrier already made stays until the next map load (the game's `InitHUD`
+//! drops it), so the models go only then. `GOLDSRC_HOOKS_ENV_MODELS=0` turns
+//! it off for the session, whatever the cvar says.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine;
+use crate::names::console_name;
 use crate::scan;
+use crate::setting::Setting;
 
-/// Whether to act at all -- `GOLDSRC_HOOKS_ENV_MODELS=0` turns it off.
+/// The switch: 1 draws the map's models in a POV demo played as HLTV.
+pub const NAME: &str = console_name!("map_fix_forcehltv_models");
+
+/// The cvar, or its default (on) when it could not be registered.
+pub static SETTING: Setting = Setting::new(NAME, true);
+
+/// Whether to act at all -- `GOLDSRC_HOOKS_ENV_MODELS=0` turns it off for the
+/// session, whatever [`SETTING`] says.
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// `Parse_env_model`'s call to `CClientEnvModel::AddEnvModel`:
@@ -206,19 +218,6 @@ fn needs_carrier(count: i32, carrier: usize) -> bool {
     carrier == 0 && (1..=MAX_MODELS).contains(&count)
 }
 
-/// Whether a demo is playing as HLTV (a real HLTV demo or a POV demo with
-/// `dem_forcehltv 1`).
-fn spectating_a_demo() -> bool {
-    let Some(engfuncs) = engine::engfuncs() else {
-        return false;
-    };
-    let api = engfuncs.p_demo_api;
-    // Safety: the engine's own functions, called on its thread.
-    unsafe {
-        (engfuncs.is_spectate_only)() != 0 && !api.is_null() && ((*api).is_playingback)() != 0
-    }
-}
-
 #[cfg(target_arch = "x86")]
 type ThinkFn = unsafe extern "thiscall" fn(*mut u8);
 
@@ -242,7 +241,11 @@ unsafe fn call_think(_code: Code) {}
 /// as HLTV left it missing. Runs once a frame from the command poll; only
 /// acts on the engine's thread (`HUD_Frame`), never the fallback timer.
 pub fn poll() {
-    if !ENABLED.load(Ordering::Relaxed) || !engine::hud_frame_driving() || !spectating_a_demo() {
+    if !ENABLED.load(Ordering::Relaxed)
+        || !SETTING.on()
+        || !engine::on_engine_thread()
+        || !engine::spectating_a_demo()
+    {
         return;
     }
     let Some(code) = locate() else {
@@ -361,6 +364,12 @@ mod tests {
         assert!(!needs_carrier(0, 0));
         assert!(!needs_carrier(-1, 0));
         assert!(!needs_carrier(MAX_MODELS + 1, 0));
+    }
+
+    /// A fault fix, on by default (#2042).
+    #[test]
+    fn on_by_default() {
+        assert!(SETTING.fallback.load(Ordering::Relaxed));
     }
 
     #[test]

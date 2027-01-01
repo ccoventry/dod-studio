@@ -280,23 +280,22 @@ fn is_utf16(bytes: &[u8]) -> bool {
 /// its bytes with the two controls added, no marker yet.
 fn built_from_game(game_dir: &Path, game_folder: &str) -> Result<(PathBuf, Vec<u8>), String> {
     let source = source_in(game_dir, game_folder).ok_or_else(|| {
-        format!(
-            "no {FILE_NAME} in {} or {}",
+        crate::messages::demo_bar_res::no_layout_file(
+            FILE_NAME,
             game_dir.join(game_folder).join("resource").display(),
-            game_dir.join("valve").join("resource").display()
+            game_dir.join("valve").join("resource").display(),
         )
     })?;
     let bytes =
-        std::fs::read(&source).map_err(|e| format!("could not read {}: {e}", source.display()))?;
+        std::fs::read(&source).map_err(|e| crate::messages::could_not_read(source.display(), e))?;
     if is_utf16(&bytes) {
-        return Err(format!(
-            "{} is UTF-16 text, which this can't add to",
-            source.display()
+        return Err(crate::messages::demo_bar_res::utf16_cannot_add(
+            source.display(),
         ));
     }
     let with_controls = with_loading_controls(&bytes_as_text(&bytes))
         .map(|text| text_as_bytes(&text))
-        .ok_or_else(|| format!("{} holds no layout to add to", source.display()))?;
+        .ok_or_else(|| crate::messages::demo_bar_res::holds_no_layout(source.display()))?;
     Ok((source, with_controls))
 }
 
@@ -305,9 +304,8 @@ fn built_from_game(game_dir: &Path, game_folder: &str) -> Result<(PathBuf, Vec<u
 /// worth keeping: the caller rebuilds it.
 fn keep_edit(target: &Path, now: &[u8]) -> Result<Option<Outcome>, String> {
     if is_utf16(now) {
-        return Err(format!(
-            "{} is UTF-16 text, which this can't add to; it was left as it is",
-            target.display()
+        return Err(crate::messages::demo_bar_res::utf16_left_as_it_is(
+            target.display(),
         ));
     }
     let Some(text) = with_loading_controls(&bytes_as_text(now)) else {
@@ -321,7 +319,7 @@ fn keep_edit(target: &Path, now: &[u8]) -> Result<Option<Outcome>, String> {
     }
     // No marker: it stays the user's on the next launch too.
     std::fs::write(target, &with_controls)
-        .map_err(|e| format!("could not write {}: {e}", target.display()))?;
+        .map_err(|e| crate::messages::could_not_write(target.display(), e))?;
     Ok(Some(Outcome::AddedToEdit {
         target: target.to_path_buf(),
     }))
@@ -349,10 +347,10 @@ pub fn install(game_dir: &Path, game_folder: &str) -> Result<Outcome, String> {
     }
     if let Some(dir) = target.parent() {
         std::fs::create_dir_all(dir)
-            .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+            .map_err(|e| crate::messages::could_not_create(dir.display(), e))?;
     }
     std::fs::write(&target, &with_marker)
-        .map_err(|e| format!("could not write {}: {e}", target.display()))?;
+        .map_err(|e| crate::messages::could_not_write(target.display(), e))?;
     Ok(Outcome::Written { source, target })
 }
 

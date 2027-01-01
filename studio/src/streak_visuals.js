@@ -7,9 +7,10 @@ import { clockRound } from './time_format.js';
 /**
  * Recomputes start_tick/end_tick/kill_count/duration_string/timeline_string
  * from streak.kills[start_index..=end_index]. Mirrors
- * `CaptureStreak::update_visuals` in native/src/patch/types.rs — must be
- * called after any mutation of start_index/end_index so the display and the
- * eventual capture payload (which is built from these same fields) agree.
+ * `CaptureStreak::update_visuals` in native/src/patch/types.rs, and both are
+ * tested on test-fixtures/streak_visuals.json (#2173) — must be called after
+ * any mutation of start_index/end_index so the display and the eventual
+ * capture payload (which is built from these same fields) agree.
  */
 export function updateStreakVisuals(streak) {
   if (!streak.kills || streak.kills.length === 0) return;

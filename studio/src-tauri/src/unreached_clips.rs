@@ -8,10 +8,11 @@
 //! should be on disk and isn't.
 //!
 //! Where the batch stopped comes from the hook's markers, as
-//! `capture_manager::mark_cut_short` reads them: the demo playing (the last
+//! `clip_verdicts::mark_cut_short` reads them: the demo playing (the last
 //! `DEMO_START`) and the last clip it started (`START_RECORD`'s demo and
 //! tick). Every clip of an earlier demo was reached, so a demo the hook's
-//! batch skipped (it sends no markers for it) stays missing, an error. In the
+//! batch skipped (it sends no markers for it) was reached and stays missing, an
+//! error, shown with the hook's reason (#2025). In the
 //! demo playing, the clips up to the last one started were reached. Anything
 //! on disk or reported by the game also counts as reached, wherever it is.
 //!
@@ -25,7 +26,9 @@ use native::capture_engine::clip_verdict::{demo_ordinals, recording_order};
 use crate::capture_manager::{CaptureManifest, Records, VerifiedBlock};
 
 /// Whether anything on disk or from the game shows the batch got to `block`.
-fn shows_it_was_reached(block: &VerifiedBlock) -> bool {
+/// A clip whose OBS recording did not start (#2271) was reached: the batch
+/// got to its start, which is what failed.
+pub(crate) fn shows_it_was_reached(block: &VerifiedBlock) -> bool {
     block.captured
         || block.rendered
         || block.cut_short
@@ -33,6 +36,10 @@ fn shows_it_was_reached(block: &VerifiedBlock) -> bool {
         || block.short_take.is_some()
         || block.started_late_ms.is_some()
         || block.clip_verdict.is_some()
+        || block.skipped_by_game.is_some()
+        || block.no_video
+        || block.obs_salvaged
+        || block.obs_not_recorded
 }
 
 /// The first position in recording order the batch did not reach, from its
@@ -124,12 +131,15 @@ mod tests {
                     record_stop_tick: 0,
                     ramped_gaps: 0,
                     plan: None,
+                    planned_bytes: None,
+                    route_link: None,
                 })
                 .collect(),
             capture_fps: 60,
             capture_mode: "frames".into(),
             agr_fps: 0,
             streak_uids: vec![],
+            one_alone: false,
             streak_sources: vec![],
             project_path: None,
             settings: None,
@@ -159,6 +169,11 @@ mod tests {
                 clip_verdict: None,
                 ramped_gaps: 0,
                 not_reached: false,
+                skipped_by_game: None,
+                no_video: false,
+                obs_salvaged: false,
+                obs_not_recorded: false,
+                freeze_secs: Vec::new(),
             })
             .collect()
     }
@@ -224,6 +239,17 @@ mod tests {
         assert_eq!(not_reached(&blocks), [true, true]);
     }
 
+    /// A demo the game skipped was reached: cancelled while the next demo
+    /// loads, its clips stay skipped, not also "not reached" (#2025).
+    #[test]
+    fn a_clip_the_game_skipped_is_reached() {
+        let m = manifest_of(&[1, 1]);
+        let mut blocks = verified(&m, 0);
+        blocks[0].skipped_by_game = Some("the demo did not load".into());
+        assert_eq!(mark_not_reached(&m, &mut blocks, &stopped_in(1, None)), 1);
+        assert_eq!(not_reached(&blocks), [false, true]);
+    }
+
     /// Demo 2 skipped by the hook (no markers), cancelled in demo 3's first
     /// clip: demo 2's clips were passed, so they stay missing (an error).
     #[test]
@@ -258,6 +284,26 @@ mod tests {
             not_reached(&blocks),
             [false, false, false, false, true, true]
         );
+    }
+
+    /// #2271: OBS refused clip 2's start, which ended the batch at its
+    /// trigger, before its `START_RECORD`. Clip 2 was reached and is
+    /// missing, as its not-recorded line says; only clip 3 was not reached.
+    #[test]
+    fn a_clip_whose_obs_start_ended_the_batch_was_reached() {
+        let m = manifest(3);
+        let mut blocks = verified(&m, 1);
+        let evidence = crate::clip_verdicts::ClipEvidence {
+            not_recorded: vec![m.blocks[1].take_folder.clone()],
+            ..Default::default()
+        };
+        crate::clip_verdicts::apply(&m, &mut blocks, &evidence);
+        assert_eq!(
+            mark_not_reached(&m, &mut blocks, &stopped_in(1, Some(100))),
+            1
+        );
+        assert_eq!(not_reached(&blocks), [false, false, true]);
+        assert!(!blocks[1].captured && blocks[1].obs_not_recorded);
     }
 
     /// No markers at all: only the clips after the last one with a take.

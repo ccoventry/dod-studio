@@ -9,6 +9,7 @@ import { pickPath } from './pick_path.js';
 import { blenderStatus, blenderSetExe, blenderRun, blenderCancel, revealInExplorer } from './ipc_bridge.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { durationText } from './time_format.js';
 import { blenderStartView, blenderFramesView } from './blender_progress.js';
 import { drawBar } from './step_bar.js';
@@ -106,7 +107,7 @@ export function initBlenderPane() {
   async function refresh() {
     const game = gamePath();
     if (!game) {
-      statusText.textContent = STRINGS.BLENDER.NEEDS_GAME_PATH;
+      statusText.textContent = placesNow(STRINGS.BLENDER.NEEDS_GAME_PATH);
       haveBlender = false;
       render();
       return;
@@ -235,7 +236,7 @@ export function initBlenderPane() {
     try {
       await blenderSetExe(null);
     } catch {
-      return;
+      return; // blenderSetExe already toasts the failure
     }
     refresh();
   });
@@ -282,7 +283,7 @@ export function initBlenderPane() {
   });
 
   openWorkBtn.addEventListener('click', () => {
-    if (agr) revealInExplorer(workDirFor(agr)).catch(() => {});
+    if (agr) revealInExplorer(workDirFor(agr)).catch(() => {}); // revealInExplorer already toasts and logs the failure
   });
 
   importBtn.addEventListener('click', () => runStep({ kind: 'import' }, STRINGS.BLENDER.IMPORT_LABEL));
@@ -304,7 +305,7 @@ export function initBlenderPane() {
 
   cancelBtn.addEventListener('click', () => {
     cancelBtn.disabled = true;
-    blenderCancel().catch(() => {});
+    blenderCancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
   });
 
   // First look when the page is opened, not at app start: finding Blender

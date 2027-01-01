@@ -18,6 +18,9 @@ pub fn not_goldsrc_version(version: impl Display, wanted: impl Display) -> Strin
     format!("BSP version {version} is not the GoldSrc version {wanted}")
 }
 
+/// The models lump (`LUMP_MODELS`) is longer than the file.
+pub const MODELS_LUMP_PAST_END: &str = "the models lump runs past the end of the file";
+
 pub fn could_not_read(path: impl Display, err: impl Display) -> String {
     format!("could not read {path}: {err}")
 }

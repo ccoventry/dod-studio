@@ -7,8 +7,7 @@
 pub fn split_needs_repair(at_clock: &str) -> String {
     format!(
         "the demo is damaged {at_clock} into the recording, so it can't be split. \
-         Repair it first (its Repair button, or the Demo Auditor's Damaged Demos tab), \
-         then split the repaired copy"
+         Repair it first (its Repair button), then split the repaired copy."
     )
 }
 

@@ -16,11 +16,14 @@
 // Everything above the page wiring is DOM-free so it can be unit tested
 // (render_while_capturing.test.js).
 import { listen } from '@tauri-apps/api/event';
-import { queueRenderBatch, startQueuedRender } from './ipc_bridge.js';
+import { queueRenderBatch } from './ipc_bridge.js';
 import { renderPayloadFor } from './finish_clips.js';
 import { markClipCaptured, showCaptureRoomLine } from './capture_pane.js';
 import { STRINGS } from './strings.js';
+import { getTakeCleanupSetting } from './take_cleanup.js';
 import { showToast } from './toast.js';
+import { isClearRefusal } from './render_clear_refusals.js';
+import { handOver, queueWhenFree } from './render_queue.js';
 import { renderSizeText } from './byte_size.js';
 
 /** The line under the setting, from it and "After a clip is finished". */
@@ -40,24 +43,35 @@ export function holdsForRoom({ enabled, captureMode, hookRunsBatch, takeChoice }
   return !!enabled && captureMode !== 'agr' && !!hookRunsBatch && takeChoice === 'delete';
 }
 
-/** Whether an error from `start_queued_render` only means it already runs. */
-export function alreadyRendering(err) {
-  return /already in progress/i.test(String(err?.message || err || ''));
-}
-
-/** Whether an error from `queue_render_batch` means another scan holds it. */
-export function scanBusy(err) {
-  return /scan for takes is already running/i.test(String(err?.message || err || ''));
+/**
+ * The toast for a clip whose render didn't start. Clear Queue taking it is a
+ * warning, since nothing is wrong (#1881), and one notice whichever side of
+ * the clip's Start the clear landed on: the batch stopping or the list
+ * already emptied (#2011). Any other error is an error. `show` is
+ * `showToast`.
+ */
+export function showClipRenderFailure(err, show = showToast) {
+  if (isClearRefusal(err)) {
+    show(STRINGS.RENDER_WHILE_CAPTURING.CLIP_RENDER_CLEARED, 'warning', 8000);
+    return;
+  }
+  show(STRINGS.RENDER_WHILE_CAPTURING.renderNotStarted(String(err?.message || err || '')), 'error', 8000);
 }
 
 /**
  * Queues each ready take's render, one at a time, and starts the Render tab
  * when it isn't running. A scan the user started holds the queue for a
- * moment: the take is tried again.
+ * moment: the take is tried again. Every other refusal is reported, Clear
+ * Queue stopping the batch included (#1881): the take is then not rendered.
  *
  * deps:
- *   queue(payload) -> Promise       queue_render_batch
- *   start() -> Promise              start_queued_render
+ *   queue(payload) -> Promise       queue_render_batch, resolving to its summary
+ *   start(summary) -> Promise       start_queued_render, told the summary's
+ *                                   `clears` so a Clear Queue in between is
+ *                                   refused in its own words (#2011), and its
+ *                                   `batches_ended` and `cancels` so a batch
+ *                                   that took the clip and ended first is no
+ *                                   failure (#2024)
  *   payloadFor(clip) -> { payload } | { skip }
  *   wait(ms) -> Promise             a pause before trying again
  *   onSkip(reason), onError(err)
@@ -71,24 +85,21 @@ export function createClipRenderQueue({ queue, start, payloadFor, wait, onSkip, 
       onSkip?.(built.skip);
       return;
     }
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        await queue(built.payload);
-        break;
-      } catch (err) {
-        if (scanBusy(err) && attempt < retries) {
-          await wait(500);
-          continue;
-        }
-        onError?.(err);
-        return;
-      }
+    let queued;
+    try {
+      queued = await queueWhenFree(built.payload, { queue, wait, retries });
+    } catch (err) {
+      onError?.(err);
+      return;
     }
     try {
-      await start();
+      await start(queued);
     } catch (err) {
-      // The running batch picks the new row up on its own.
-      if (!alreadyRendering(err)) onError?.(err);
+      // A hand-off to a running batch is a success (#1868), and one made
+      // while another Start is still checking FFmpeg waits for its outcome
+      // (#1881), so any error here means the clip won't render: Clear Queue
+      // stopping the batch, or this Start's own refusal.
+      onError?.(err);
     }
   }
 
@@ -139,13 +150,14 @@ function paint() {
   if (hint) hint.textContent = settingHint(enabled, choice);
 }
 
-/** `holdsForRoom` for the settings on the page. */
+/** `holdsForRoom` for the settings as they are: the box for what is done with a take
+ *  shows "delete" already while that is still being asked about. */
 export function rendersMakeRoom() {
   return holdsForRoom({
     enabled,
     captureMode: document.querySelector('#config-capture-mode')?.value,
     hookRunsBatch: document.querySelector('#config-hook-runs-batch')?.checked ?? true,
-    takeChoice: document.querySelector('#config-take-after-finish')?.value,
+    takeChoice: getTakeCleanupSetting().take_after_finish,
   });
 }
 
@@ -206,15 +218,15 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
 
   const renders = createClipRenderQueue({
     queue: queueRenderBatch,
-    start: startQueuedRender,
-    payloadFor: (clip) => renderPayloadFor([clip.take_folder], clip.capture_fps, clip.capture_mode),
+    start: (queued) => handOver(queued),
+    payloadFor: (clip) => renderPayloadFor([clip.take_folder], clip.capture_fps, clip.capture_mode, { sessionId: clip.session_id }),
     wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     onSkip: (reason) => showToast(
       reason === 'custom_args' ? STRINGS.FINISH.SKIPPED_CUSTOM_ARGS : STRINGS.FINISH.SKIPPED_NO_EXPORT_DIR,
       'warning',
       8000,
     ),
-    onError: (err) => showToast(STRINGS.RENDER_WHILE_CAPTURING.queueFailed(err), 'error', 8000),
+    onError: showClipRenderFailure,
   });
 
   // The backend only sends this with the setting on, for the batch it was
@@ -226,14 +238,18 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
     renders.clipReady(event.payload || {});
   }).catch((err) => console.error('Failed to register capture_clip_ready listener:', err));
 
+  // A take still changing two minutes after its clip stopped: nothing renders
+  // it. Its batch can have ended by then, and the next one have its own clip
+  // of that number.
+  listen('capture_clip_unsettled', (event) => {
+    const { clip, batch_ended: batchEnded } = event.payload ?? {};
+    showToast(STRINGS.RENDER_WHILE_CAPTURING.clipLeft(clip, batchEnded), 'warning', 12000);
+  }).catch((err) => console.error('Failed to register capture_clip_unsettled listener:', err));
+
   listen('capture_room_status', (event) => {
     // Through the footer's own line, which redraws every second: written
     // straight to it, the next redraw put "Capturing clip N" back.
     const line = roomStatusLine(event.payload, sizeText);
     showCaptureRoomLine(line ? { text: line, replaces: event.payload?.state === 'held' } : null);
   }).catch((err) => console.error('Failed to register capture_room_status listener:', err));
-
-  listen('capture_room_stopped', (event) => {
-    showToast(STRINGS.RENDER_WHILE_CAPTURING.stoppedToast(event.payload?.clip, event.payload?.reason), 'warning', 15000);
-  }).catch((err) => console.error('Failed to register capture_room_stopped listener:', err));
 }

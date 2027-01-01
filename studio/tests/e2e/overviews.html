@@ -170,9 +170,17 @@
         </section>
   <div id="footer-overviews-summary"></div>
   <div id="toast-container"></div>
+  <div id="themed-confirm-modal" class="modal" style="display: none;">
+    <h2 id="themed-confirm-title">Confirm</h2>
+    <p id="themed-confirm-message"></p>
+    <button id="themed-confirm-ok-btn">Confirm</button>
+    <button id="themed-confirm-cancel-btn">Cancel</button>
+  </div>
 
   <script type="module">
     import { initOverviewsPane } from '/src/overviews_pane.js';
+    import { initThemedConfirm } from '/src/themed_confirm.js';
+    initThemedConfirm();
     initOverviewsPane();
     document.querySelector('#pane-overviews').dispatchEvent(new CustomEvent('overviews-shown'));
     window.__harnessReady = true;

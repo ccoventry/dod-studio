@@ -6,7 +6,10 @@
 //! Tests that pin behaviour which looks wrong carry a `// BUG?` comment: they assert what the
 //! code does today, so a fix will turn them red on purpose.
 
-#![allow(deprecated)] // `UserMessage::AmmoPickup` / `UserMessage::WeapPickup`.
+#![expect(
+    deprecated,
+    reason = "tests the parsers of the deprecated `UserMessage::AmmoPickup` and `UserMessage::WeapPickup` too"
+)]
 
 use super::*;
 
@@ -430,6 +433,34 @@ fn weapon_is_grenade() {
         grenades,
         vec![Weapon::Mk2Grenade, Weapon::StickGrenade, Weapon::MillsBomb]
     );
+}
+
+#[test]
+fn weapon_fires_bullets() {
+    let others: Vec<Weapon> = (0..=43u8)
+        .map(|id| weapon(&[id]).unwrap().1)
+        .filter(|w| *w != Weapon::Unknown && !w.fires_bullets())
+        .collect();
+    assert_eq!(
+        others,
+        vec![
+            Weapon::Kabar,
+            Weapon::GermanKnife,
+            Weapon::Mk2Grenade,
+            Weapon::StickGrenade,
+            Weapon::Spade,
+            Weapon::Bazooka,
+            Weapon::Panzerschreck,
+            Weapon::Piat,
+            Weapon::Mortar,
+            Weapon::K98Bayonet,
+            Weapon::MillsBomb,
+            Weapon::BritishKnife,
+            Weapon::ButtStock,
+            Weapon::EnfieldBayonet,
+        ]
+    );
+    assert!(!Weapon::Unknown.fires_bullets());
 }
 
 #[test]

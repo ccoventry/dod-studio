@@ -5,11 +5,12 @@
 import { summaryParts } from './capture_summary.js';
 import { setCaptureDetailSubtab } from './nav.js';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 
 let getSetup = () => null;
 
 /** Opens Configuration on `tab` and focuses `field` there. */
-function openSetting(tab, field) {
+export function openSetting(tab, field) {
   setCaptureDetailSubtab('configuration');
   document.querySelector(`.config-tab-btn[data-tab="${tab}"]`)?.click();
   const el = document.querySelector(field);
@@ -32,7 +33,7 @@ export function renderCaptureSummary() {
     link.className = 'capture-summary-part';
     link.dataset.part = part.key;
     link.textContent = part.text;
-    link.title = STRINGS.CAPTURE_SUMMARY.LINK_TITLE;
+    link.title = placesNow(STRINGS.CAPTURE_SUMMARY.LINK_TITLE);
     if (part.blocking) link.style.color = 'var(--danger)';
     link.addEventListener('click', (e) => {
       e.preventDefault();

@@ -490,8 +490,9 @@ read overflow`); and the constant it used, `DRC_CMD_INEYE = 5`, is actually
 `DRC_CMD_TIMESCALE` — so even once the framing was fixed, the message being
 sent was not the one intended. Neither mattered in the end.
 
-`MESSAGE` (6) and `STUFFTEXT` (10), the two commands dod-studio injects for
-bookmarks, sit inside the handled range. That is why those work, and it
+`MESSAGE` (6) and `STUFFTEXT` (10), the two commands dod-studio injected for
+bookmarks (`MESSAGE` only in Launch Preview copies, before #2269), sit inside
+the handled range. That is why those work, and it
 corroborates the command numbering above.
 
 Anything that needs the camera on a particular player has to reach the

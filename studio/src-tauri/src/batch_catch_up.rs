@@ -18,7 +18,8 @@ use crate::capture_manager::{
     CaptureManifest, VerifiedBlock, record_capture_settings, verify_capture_takes_settling,
 };
 use crate::catch_up_takes::{
-    apply_console_log, apply_obs_take_states, apply_unfinished_takes, read_console_log,
+    apply_console_log, apply_obs_not_recorded, apply_obs_take_states, apply_unfinished_takes,
+    follow_moved_takes, read_console_log,
 };
 use native::log_markdown;
 use serde::Serialize;
@@ -47,6 +48,8 @@ pub struct CaughtUpBatch {
     /// `source_streak_indices` count.
     pub streak_uids: Vec<String>,
     pub streak_sources: Vec<String>,
+    /// One clip captured alone, whose tick is left as it is.
+    pub one_alone: bool,
     pub blocks: Vec<VerifiedBlock>,
     /// The manifest's mode and rates, which `batch_catch_up.js` records with
     /// each take as a watched batch does.
@@ -69,11 +72,13 @@ pub struct CatchUpStart {
 }
 
 /// Planned manifests in `dir` that can be mapped back to highlights. One
-/// written before the highlight ids existed cannot, and is left alone.
+/// written before the highlight ids existed cannot, and is left alone; a
+/// Test Capture's never marks a highlight or feeds its take back (#2113).
 fn catchable_in(dir: &Path) -> Vec<CaptureManifest> {
     crate::manifest_file::read_planned_in(dir)
         .into_iter()
         .filter(|m| !m.streak_uids.is_empty() && !m.blocks.is_empty())
+        .filter(|m| !crate::test_capture::is_test_session(&m.session_id))
         .collect()
 }
 
@@ -83,12 +88,19 @@ fn catchable_in(dir: &Path) -> Vec<CaptureManifest> {
 /// game was recording when it closed (`catch_up_takes`).
 fn catch_up_one(
     dir: &Path,
-    manifest: CaptureManifest,
+    mut manifest: CaptureManifest,
     log: Option<&str>,
     log_path: &Path,
 ) -> CaughtUpBatch {
+    // A build before #2450 planned the batch with passwords as typed.
+    if let Some(settings) = &mut manifest.settings {
+        settings.hide_passwords();
+    }
+    follow_moved_takes(&mut manifest);
     // The batch ended long ago: no take is still being flushed.
     let mut blocks = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    // Before the console log: a clip OBS did not record has no partial take.
+    apply_obs_not_recorded(&manifest, &mut blocks);
     apply_console_log(&manifest, &mut blocks, log, log_path);
     apply_unfinished_takes(&manifest, &mut blocks);
     apply_obs_take_states(&manifest, &mut blocks);
@@ -109,6 +121,7 @@ fn catch_up_one(
         project_path: manifest.project_path,
         streak_uids: manifest.streak_uids,
         streak_sources: manifest.streak_sources,
+        one_alone: manifest.one_alone,
         blocks,
         capture_mode: manifest.capture_mode,
         capture_fps: manifest.capture_fps,
@@ -144,7 +157,7 @@ fn console_log_of(app: &tauri::AppHandle) -> PathBuf {
 /// The running games that could be capturing a batch from before Studio
 /// closed: a game with no HLAE in it (started from Steam) can't be, so the
 /// catch-up doesn't wait for it, and Start Capture Batch isn't held up by it.
-fn games_that_may_be_capturing() -> Vec<u32> {
+pub(crate) fn games_that_may_be_capturing() -> Vec<u32> {
     crate::game_process_manager::running_game_pids()
         .into_iter()
         .filter(|&pid| {
@@ -229,6 +242,8 @@ mod tests {
             record_stop_tick: 100,
             ramped_gaps: 0,
             plan: None,
+            planned_bytes: None,
+            route_link: None,
         }
     }
 
@@ -246,6 +261,7 @@ mod tests {
             agr_fps: 0,
             streak_uids: uids.iter().map(|s| s.to_string()).collect(),
             streak_sources: uids.iter().map(|_| "a.dem".to_string()).collect(),
+            one_alone: false,
             project_path: Some("p.json".to_string()),
             settings: None,
         }
@@ -260,16 +276,18 @@ mod tests {
         std::fs::write(done.join("00000.tga"), b"x").unwrap();
         let missing = takes.path().join("b1");
 
-        let m = manifest(
+        let mut m = manifest(
             "session_a",
             vec![block(&done, 0, vec![0, 1]), block(&missing, 1, vec![2])],
             &["u0", "u1", "u2"],
         );
+        m.one_alone = true;
         crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
 
         let batches = catch_up_in(&manifests, None, &no_log());
         assert_eq!(batches.len(), 1);
         let b = &batches[0];
+        assert!(b.one_alone);
         assert_eq!(b.session_id, "session_a");
         assert_eq!(b.project_path.as_deref(), Some("p.json"));
         assert_eq!(b.streak_uids, vec!["u0", "u1", "u2"]);
@@ -278,6 +296,56 @@ mod tests {
 
         // Rewritten as unwatched, so the next start leaves it alone.
         assert!(catch_up_in(&manifests, None, &no_log()).is_empty());
+    }
+
+    #[test]
+    fn a_test_capture_is_never_caught_up() {
+        let manifests = Scratch::new("catch_up_test_capture");
+        let takes = Scratch::new("catch_up_test_capture_takes");
+        let done = takes.path().join("b0");
+        std::fs::create_dir_all(&done).unwrap();
+        std::fs::write(done.join("00000.tga"), b"x").unwrap();
+        let m = manifest(
+            "test_capture_20261217_100000",
+            vec![block(&done, 0, vec![0])],
+            &["u0"],
+        );
+        crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
+        assert!(catch_up_in(&manifests, None, &no_log()).is_empty());
+    }
+
+    /// A clip sent to another drive just before Studio closed: its manifest
+    /// file names the drive it left, and the catch-up finds its take where
+    /// it went, through its link (#1489).
+    #[test]
+    fn a_take_sent_to_another_drive_counts_as_captured() {
+        let manifests = Scratch::new("catch_up_moved_batch");
+        let takes = Scratch::new("catch_up_moved_batch_takes");
+        let (a, b) = (
+            takes.path().join("a").join("session_m"),
+            takes.path().join("b").join("session_m"),
+        );
+        for take in [a.join("b0"), b.join("b1")] {
+            std::fs::create_dir_all(&take).unwrap();
+            std::fs::write(take.join("00000.tga"), b"x").unwrap();
+        }
+        let mut blocks = vec![
+            block(&a.join("b0"), 0, vec![0]),
+            block(&a.join("b1"), 1, vec![1]),
+        ];
+        for block in &mut blocks {
+            block.route_link = Some(takes.path().join(format!("_take_m_{}", block.block_index)));
+        }
+        // Clip 1's link still points where Studio sent it.
+        let link = takes.path().join("_take_m_1");
+        native::sys::junction::create(&link, &b).unwrap();
+        let m = manifest("session_m", blocks, &["u0", "u1"]);
+        crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
+
+        let batches = catch_up_in(&manifests, None, &no_log());
+        let _ = native::sys::junction::remove(&link);
+        let captured: Vec<bool> = batches[0].blocks.iter().map(|v| v.captured).collect();
+        assert_eq!(captured, vec![true, true]);
     }
 
     #[test]
@@ -308,6 +376,34 @@ mod tests {
         );
         let beside = native::hlcr::take_meta::read_for_take(&done).expect("take file");
         assert_eq!(beside.settings, Some(settings));
+    }
+
+    #[test]
+    fn a_batch_planned_by_an_older_build_is_caught_up_without_its_password() {
+        let manifests = Scratch::new("catch_up_password");
+        let takes = Scratch::new("catch_up_password_takes");
+        let done = takes.path().join("b0");
+        std::fs::create_dir_all(&done).unwrap();
+        std::fs::write(done.join("00000.tga"), b"x").unwrap();
+        let mut m = manifest("session_p", vec![block(&done, 0, vec![0])], &["u0"]);
+        m.capture_fps = 120;
+        m.capture_mode = "frame_sequence".to_string();
+        let mut as_typed = native::hlcr::take_settings::CaptureSettings {
+            lines: vec!["rcon_password madeup1".to_string()],
+            ..Default::default()
+        };
+        as_typed.hash = as_typed.hash_of();
+        let old_hash = as_typed.hash.clone();
+        m.settings = Some(as_typed);
+        crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
+
+        let batches = catch_up_in(&manifests, None, &no_log());
+        let sent = batches[0].capture_settings.as_ref().expect("settings");
+        assert_eq!(sent.lines, ["rcon_password <hidden>"]);
+        assert_eq!(sent.hash, sent.hash_of());
+        assert_ne!(sent.hash, old_hash, "the old one was over the password");
+        let beside = native::hlcr::take_meta::read_for_take(&done).expect("take file");
+        assert_eq!(beside.settings.as_ref(), Some(sent));
     }
 
     #[test]

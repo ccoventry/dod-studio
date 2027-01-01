@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::demo_split::{header_protocol, quick_maps};
+use crate::demo_split_pieces::whole_piece;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DemoMaps {
@@ -27,8 +28,8 @@ pub struct DemoMaps {
     pub maps: Vec<String>,
     /// Where the answer came from: "cache", "analyzer" or "scan".
     pub source: String,
-    /// For each map, the file a split already wrote for it next to the
-    /// demo, if there is one (the name Split Maps gives it).
+    /// For each map, the whole file a split already wrote for it next to the
+    /// demo, if there is one ([`whole_split_files`]).
     #[serde(default)]
     pub split_files: Vec<Option<String>>,
 }
@@ -57,6 +58,18 @@ pub fn split_files(demo: &Path, maps: &[String]) -> Vec<Option<String>> {
             .map(|n| format!("{n}.dem"))
             .find(|name| dir.join(name).is_file())
         })
+        .collect()
+}
+
+/// [`split_files`] with only the pieces that are whole. One a split left cut
+/// short (an older build that failed while writing it) is written again by the
+/// next split, so its map is not split yet, unless the whole piece is beside
+/// it as `name (2).dem` ([`whole_piece`]).
+pub fn whole_split_files(demo: &Path, maps: &[String]) -> Vec<Option<String>> {
+    let dir = demo.parent().unwrap_or_else(|| Path::new(""));
+    split_files(demo, maps)
+        .into_iter()
+        .map(|found| found.and_then(|name| whole_piece(dir, name)))
         .collect()
 }
 
@@ -128,6 +141,17 @@ fn demos_in(folder: &Path, recursive: bool, out: &mut Vec<PathBuf>) {
     out.extend(crate::patch::protocol47_files::kept::without_kept_originals(demos).0);
 }
 
+/// The list's entry for the demo at `demo`, with the pieces next to it now.
+fn listed(demo: &Path, size_bytes: u64, maps: Vec<String>, source: &str) -> DemoMaps {
+    DemoMaps {
+        path: demo.to_string_lossy().to_string(),
+        size_bytes,
+        split_files: whole_split_files(demo, &maps),
+        maps,
+        source: source.to_string(),
+    }
+}
+
 /// Every demo under `folder` with more than one map. `progress(done, total,
 /// demo)` is called before each demo; `cancel` stops between demos.
 pub fn find_multi_map_demos(
@@ -169,7 +193,7 @@ pub fn find_multi_map_demos(
                     }
                 };
                 remembered.insert(
-                    key.clone(),
+                    key,
                     Remembered {
                         size_bytes: size,
                         modified,
@@ -181,13 +205,7 @@ pub fn find_multi_map_demos(
             }
         };
         if maps.len() > 1 {
-            found.push(DemoMaps {
-                split_files: split_files(demo, &maps),
-                path: key,
-                size_bytes: size,
-                maps,
-                source: source.to_string(),
-            });
+            found.push(listed(demo, size, maps, source));
         }
     }
     progress(demos.len(), demos.len(), folder);
@@ -239,6 +257,24 @@ mod tests {
             vec![None, Some("m_dod_flash.dem".to_string())]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A map whose piece is cut short is not split yet: Split Maps ticks it.
+    #[test]
+    fn the_list_leaves_out_a_piece_cut_short() {
+        let dir = crate::test_support::Scratch::new("demo_maps_cut_piece");
+        let whole = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-fixtures/ci_fixture.dem"
+        ))
+        .unwrap();
+        std::fs::write(dir.join("m_split1_anzio.dem"), &whole).unwrap();
+        std::fs::write(dir.join("m_split2_flash.dem"), &whole[..whole.len() / 2]).unwrap();
+        let maps = vec!["dod_anzio".to_string(), "dod_flash".to_string()];
+        assert_eq!(
+            listed(&dir.join("m.dem"), 1, maps, "scan").split_files,
+            [Some("m_split1_anzio.dem".to_string()), None]
+        );
     }
 
     #[test]

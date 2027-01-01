@@ -1,15 +1,14 @@
-//! Launch Preview without patching (#434, step 2): the game plays the
-//! original demo, and the in-game DoD Studio window's Highlights tab (#565)
-//! lists its highlights with Go, in place of the `<stem>_preview.dem` copy
-//! with a bookmark per highlight.
+//! Launch Preview (#434, step 2): the game plays the demo itself, and the
+//! in-game DoD Studio window's Highlights tab (#565) lists its highlights
+//! with Go.
 //!
 //! This is the pure half: where `viewdemo` finds a demo, and what to send.
 //! A demo on the game's drive goes by a path relative to the game's folder.
 //! One on another drive has none; a hook DLL from #779 on opens it by its
 //! full path, `viewdemo "D:/folder/demo"` (goldsrc-hooks
-//! `demo_other_drives`, #776), and for an older DLL the preview stays
-//! patched. The engine copies `viewdemo`'s argument into a 256-byte buffer,
-//! so a longer path stays patched too.
+//! `demo_other_drives`, #776), and an older DLL can't preview it. The engine
+//! copies `viewdemo`'s argument into a 256-byte buffer, so a longer path
+//! can't be previewed either; Studio says why (#2269).
 
 use std::path::{Component, Path};
 

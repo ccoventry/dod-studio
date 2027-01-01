@@ -67,12 +67,8 @@ fn may_rename(path: &Path) -> bool {
 
 /// Renames `path` to its `.dodstudio` name; never replaces a file there.
 pub fn convert(path: &Path) -> Result<PathBuf, String> {
-    let target = converted_path(path).ok_or_else(|| {
-        format!(
-            "{} is not a .json project, so it was not switched to .dodstudio",
-            path.display()
-        )
-    })?;
+    let target = converted_path(path)
+        .ok_or_else(|| crate::messages::project_convert::not_a_json_project(path.display()))?;
     if target.exists() {
         return Err(already_there(&target));
     }
@@ -221,8 +217,10 @@ mod tests {
         perms.set_readonly(true);
         std::fs::set_permissions(&json, perms.clone()).unwrap();
         assert_eq!(offer_for(&json), None);
-        // Writable again, or the scratch folder can't be removed.
-        #[allow(clippy::permissions_set_readonly_false)]
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "writable again, so the test's folder can be removed"
+        )]
         perms.set_readonly(false);
         std::fs::set_permissions(&json, perms).unwrap();
     }

@@ -1,12 +1,18 @@
 // strings/capture.js: the app's text for running a capture batch: the footer, progress and what a batch leaves behind.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { counted, plural } from '../plural.js';
+
+/** The no-map leave-out names at most this many demos, then counts the rest. */
+const NO_MAP_NAMES_MAX = 5;
+
 export const CAPTURE_STRINGS = {
   CAPTURE: {
     andNMore: (n) => `...and ${n} more`,
     AGR_FPS_REQUIRED_WARNING: 'AGR FPS is empty: set it on Configuration → Output Format (marked in red) before starting an AGR capture.',
     PATHS_MISSING_WARNING: 'Set hl.exe and hlae.exe on Configuration → Paths (marked in red) before starting a capture.',
     NO_HIGHLIGHTS_SELECTED_WARNING: 'No highlights selected — tick at least one in Highlight Details on the Highlights tab before starting a capture.',
+    DEMO_OF_ONE_MISSING: "Capture not started: this clip's demo is missing. Use its row's Locate… button in Demos.",
     DEMOS_MISSING_NOT_STARTED: "Capture not started: a demo with picked highlights is missing. Use its row's Locate… button, or untick its highlights.",
     NO_DRIVES_CONFIGURED_WARNING: 'No Capture Output folder yet: add one on Configuration → Destinations before starting a capture.',
     OBS_NOT_CONNECTED_WARNING: 'Not connected to OBS — capture mode is OBS, but the last connection check failed. Fix the connection in Configuration → Output Format before starting a capture.',
@@ -26,17 +32,6 @@ export const CAPTURE_STRINGS = {
     willBeCreatedMultiple: (doesnt, list) => `These Capture Output entries ${doesnt} exist yet — they'll be created when the capture starts:\n${list}`,
     DOESNT_SINGULAR: "doesn't",
     DOESNT_PLURAL: "don't",
-    DELETE_SELECTED_DEFAULT: 'Delete Selected',
-    deleteNSelected: (n) => `Delete ${n} Selected`,
-    NO_ORPHANED_PREVIEWS: 'No orphaned preview demos found.',
-    SCANNING_ORPHANED_PREVIEWS: 'Scanning for orphaned preview demos...',
-    SCAN_COMPLETE: 'Scan complete.',
-    SCAN_FAILED: 'Scan failed.',
-    scanFailedRow: (e) => `Scan failed: ${e}`,
-    CONFIGURE_HL_PATH_FIRST: 'Configure the Half-Life Executable (hl.exe) path before auditing previews.',
-    deletePreviewsConfirm: (n) => `Permanently delete ${n} orphaned preview demo(s)?`,
-    deletedPreviews: (n) => `Deleted ${n} orphaned preview demo(s).`,
-    deletionFailed: (e) => `Deletion failed: ${e}`,
     CAPTURING_ELLIPSIS_DEFAULT: 'Capturing...',
     // #643: the batch's time left, after the status line.
     timeLeftMinutes: (minutes) => ` · about ${minutes} min left`,
@@ -47,21 +42,29 @@ export const CAPTURE_STRINGS = {
     CAPTURE_ERROR_TEXT_DEFAULT: 'Capture failed',
     CANCELLED: 'Cancelled',
     BATCH_CANCELLED_TOAST: 'Batch capture cancelled.',
+    // Render While Capturing stopped the batch for lack of room: nobody pressed
+    // Cancel (#1685). Its toast is RENDER_WHILE_CAPTURING.stoppedToast.
+    STOPPED_FOR_ROOM: 'Stopped: no room',
+    // The user had the batch stop after a clip (the new look's Clips page).
+    STOPPED_AFTER_CLIP: 'Stopped after a clip',
+    BATCH_STOPPED_AFTER_CLIP_TOAST: 'Batch capture stopped after a clip, as you asked. The rest were not started.',
     BATCH_COMPLETED_TOAST: 'Batch capture completed successfully!',
     // A batch that ran to its end but left clips uncaptured, or short (#1401).
     batchFinishedWithFailures: (failed, total) => `Batch capture finished, but ${failed} of ${total} clip${total === 1 ? '' : 's'} failed: not marked Captured. See Last Batch and the activity log.`,
     batchFinishedShort: (short, total) => `Batch capture finished: ${short} of ${total} clip${total === 1 ? ' is' : 's are'} shorter than planned. Check ${short === 1 ? 'it' : 'them'} before using ${short === 1 ? 'it' : 'them'}.`,
     // The highlights of the clips the game reported as failed or short (#1401).
     clipsFailed: (labels, more) => `Failed in the game (nothing usable recorded), not marked Captured: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
+    // The highlights of the direct-to-video clips with no video (#2082).
+    clipsNoVideo: (labels, more) => `No video recorded, HLAE's FFmpeg never started: check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab). Not marked Captured: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
     clipsShort: (labels, more) => `Shorter than planned or missing a kill, marked Captured, check before using: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
     // A clip the batch's end cut short (#1081) left a partial take: it isn't
     // missing. `cutBy` says what ended it: Cancel, the game closing, or an error.
     // A take whose video stopped early (#1105) is partial too: not missing either.
     // Nor is a clip the batch ended before reaching (#1434): `endedBy` says why.
     // The counts are takes_shortfall_toast.js's `takeShortfall`.
-    takesFoundMissing: (captured, total, { missing = 0, cutShort = 0, cutBy, stoppedEarly = 0, startedLate = 0, failed = 0, notReached = 0, endedBy } = {}) => {
-      const cutWhen = { game_closed: 'when the game closed', stopped: 'when the batch stopped', studio_closed: 'when DoD Studio closed' }[cutBy] || 'by Cancel';
-      const endedWhy = { game_closed: 'the game closed', stopped: 'the batch stopped', studio_closed: 'DoD Studio closed' }[endedBy] || 'batch cancelled';
+    takesFoundMissing: (captured, total, { missing = 0, cutShort = 0, cutBy, stoppedEarly = 0, startedLate = 0, obsSalvaged = 0, failed = 0, noVideo = 0, notReached = 0, endedBy } = {}) => {
+      const cutWhen = { game_closed: 'when the game closed', stopped: 'when the batch stopped', room: 'when the batch stopped for lack of room', after_clip: 'when the batch stopped after a clip', studio_closed: 'when DoD Studio closed' }[cutBy] || 'by Cancel';
+      const endedWhy = { game_closed: 'the game closed', stopped: 'the batch stopped', room: 'the batch stopped for lack of room', after_clip: 'the batch was stopped after a clip', studio_closed: 'DoD Studio closed' }[endedBy] || 'batch cancelled';
       const parts = [];
       if (missing > 0) parts.push(`${missing} missing`);
       if (notReached > 0) parts.push(`${notReached} not reached (${endedWhy})`);
@@ -69,30 +72,39 @@ export const CAPTURE_STRINGS = {
       if (stoppedEarly > 0) parts.push(`${stoppedEarly} with video that stops early (partial take, not captured)`);
       // OBS started recording after the clip's first frame (#1109).
       if (startedLate > 0) parts.push(`${startedLate} OBS started recording late (missing the clip's opening, not captured)`);
+      // OBS's stop failed and the take was salvaged (#2066).
+      if (obsSalvaged > 0) parts.push(`${obsSalvaged} where OBS's stop failed at the clip's end (may be cut off, not captured)`);
       // The game recorded no start, no stop or no frames (#1401).
       if (failed > 0) parts.push(`${failed} failed in the game (not captured)`);
-      return `${captured}/${total} takes found on disk — ${parts.join(', ')}.`;
+      // A direct-to-video take whose FFmpeg never started (#2082).
+      if (noVideo > 0) parts.push(`${noVideo} with no video, HLAE's FFmpeg never started: check HLAE's ffmpeg.ini path (not captured)`);
+      return `${captured}/${counted(total, 'take', 'takes')} found on disk — ${parts.join(', ')}.`;
     },
-    takesRenderStudioMiss: (captured, total, missingRender) => `${captured}/${total} takes captured, but ${missingRender} won't be seen by Render Studio.`,
-    allTakesVerified: (total) => `All ${total} takes verified on disk.`,
-    highlightsMarkedCaptured: (n) => ` ${n} highlight(s) marked Captured.`,
+    takesRenderStudioMiss: (captured, total, missingRender) => `${captured}/${counted(total, 'take', 'takes')} captured, but ${missingRender} won't be seen by Render Studio.`,
+    allTakesVerified: (total) => `${plural(total, '1 take', `All ${total} takes`)} verified on disk.`,
+    highlightsMarkedCaptured: (n) => ` ${counted(n, 'highlight', 'highlights')} marked Captured.`,
     BOTH_PATHS_REQUIRED: 'Set hl.exe and hlae.exe on Configuration → Paths first.',
     NO_CAPTURE_OUTPUT_DIR: 'Add a Capture Output folder on Configuration → Destinations first.',
     NO_CAPTURE_OUTPUT_DIR_WITH_SPACE: 'Configure at least one Capture Output directory with free space before starting a capture.',
     insufficientDiskSpaceToast: (required, available) => `Insufficient disk space. Required: ${required} GB, Available: ${available} GB`,
     INITIALIZING_CAPTURE_BATCH: 'Initializing capture batch...',
     BATCH_IN_OPEN_GAME_TOAST: 'Running the batch in the game that is already open. It stays open afterwards.',
+    // On the message that hl.exe or HLAE isn't at its path (broken_path.js).
+    OPEN_BROKEN_PATH: 'Open the setting',
     startBatchError: (err) => `Error starting batch: ${err}`,
     CANCELLING_BATCH_TOAST: 'Cancelling batch...',
     EMPTY_DASH: '—',
-    megabytesLabel: (mb) => `${mb} MB`,
   },
   // ── Closing Studio while a capture batch runs (batch_close_prompt.js, #545) ──
   BATCH_CLOSE_MODAL: {
     TITLE: 'Capture batch running',
-    MESSAGE: 'A capture batch is still running. If you close DoD Studio, the game keeps capturing on its own. Studio checks the takes and marks them Captured the next time it opens. To stop the batch instead, use Cancel Batch first.',
-    CLOSE_BUTTON: 'Close DoD Studio',
+    MESSAGE: 'A capture batch is still running. If you close DoD Studio, the game keeps capturing on its own, and Studio checks the takes and marks them Captured the next time it opens. Cancelling the batch keeps the clips already captured and cuts short the clip recording now.',
+    CLOSE_BUTTON: 'Close, keep capturing',
     KEEP_OPEN_BUTTON: 'Keep Studio open',
+    // An OBS batch can't run without Studio, which starts and stops OBS for
+    // each clip (#1981): its close only cancels.
+    OBS_MESSAGE: 'A capture batch is still running in OBS mode, where Studio starts and stops each recording, so the batch can\'t go on without it. Closing DoD Studio cancels the batch and closes the game. The clips already captured are kept, and the clip recording now is cut short.',
+    CANCEL_RUNNING_AND_CLOSE_LOG: 'Closing DoD Studio: cancelling the running capture batch first',
     // The batch's start has not reached the game yet (#545): Studio waits for
     // it before asking, so the game does not sit at its main menu.
     WAIT_TITLE: 'Closing DoD Studio',
@@ -101,6 +113,17 @@ export const CAPTURE_STRINGS = {
     NOT_STARTED_MESSAGE: 'The batch has not started in the game yet, so the game cannot capture it on its own. Closing DoD Studio cancels the batch and closes the game.',
     CANCEL_AND_CLOSE_BUTTON: 'Cancel batch and close',
     CANCELLING: 'Cancelling the batch and closing the game…',
+    // The cancel was refused, or the batch was still running after the wait
+    // (#1835): Studio stays open, and closing it again quits anyway.
+    cancelFailed: (err) => `Could not cancel the capture batch (${err}), so DoD Studio stays open. Close it again to quit anyway; the batch may keep running.`,
+    cancelTimedOut: (seconds) => `A capture batch is still running ${seconds} s after the cancel, so DoD Studio stays open. Close it again to quit anyway; the batch may keep running.`,
+    // The same for an OBS batch: only Studio stops OBS's recording, so it
+    // may go on after Studio quits (#1981).
+    cancelFailedObs: (err) => `Could not cancel the capture batch (${err}), so DoD Studio stays open. Close it again to quit anyway; OBS may still be recording: stop it in OBS if it is.`,
+    cancelTimedOutObs: (seconds) => `A capture batch is still running ${seconds} s after the cancel, so DoD Studio stays open. Close it again to quit anyway; OBS may still be recording: stop it in OBS if it is.`,
+    cancelFailedLog: (err) => `Closing DoD Studio: cancelling the batch failed (${err}); Studio stays open and the next close quits`,
+    cancelTimedOutLog: (seconds) => `Closing DoD Studio: a capture batch was still running ${seconds} s after the cancel; Studio stays open and the next close quits`,
+    CLOSED_AFTER_FAILED_CANCEL_LOG: 'Closing DoD Studio with the batch still running: closed again after its cancel did not stop it',
   },
   // ── What a running batch holds back (batch_guard.js, #1085) ──
   BATCH_GUARD: {
@@ -109,11 +132,23 @@ export const CAPTURE_STRINGS = {
   },
   // ── A batch that ran while Studio was closed (batch_catch_up.js, #545) ──
   BATCH_CATCH_UP: {
-    caughtUp: (captured, total, marked, rendered = 0) => `A capture batch ran while DoD Studio was closed: ${captured} of ${total} clips are on disk.`
-      + (marked > rendered ? ` ${marked - rendered} highlight(s) marked Captured.` : '')
-      + (rendered > 0 ? ` ${rendered} highlight(s) marked Rendered: their clips were finished before it closed.` : ''),
+    caughtUp: (captured, total, marked, rendered = 0) => `A capture batch ran while DoD Studio was closed: ${captured} of ${counted(total, 'clip', 'clips')} ${plural(captured, 'is', 'are')} on disk.`
+      + (marked > rendered ? ` ${counted(marked - rendered, 'highlight', 'highlights')} marked Captured.` : '')
+      + (rendered > 0 ? ` ${counted(rendered, 'highlight', 'highlights')} marked Rendered: ${plural(rendered, 'its clip was', 'their clips were')} finished before it closed.` : ''),
+    // Its direct-to-video clips with no video (#2082), not marked Captured.
+    noVideo: (n) => ` ${n} recorded no video: HLAE's FFmpeg never started, check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab).`,
+    // Its OBS takes salvaged after OBS's stop failed (#2066), not marked Captured.
+    obsSalvaged: (n) => ` ${n} not marked Captured: OBS's stop failed at the clip's end, so the take may be cut off.`,
+    NOTHING_TO_MARK: 'Nothing was marked: none of its highlights are in the open queue, or they are already marked.',
+    nothingToMarkIn: (name) => `Nothing was marked: none of its highlights are in the project ${name}, or they are already marked.`,
+    NOTHING_CAPTURED_LOG: 'Batch catch-up: no clip of the batch was captured, so nothing was marked.',
+    NOTHING_TO_MARK_LOG: 'Batch catch-up: no highlight of the batch needed marking in the open queue; the project was left as it was.',
     projectUpdated: (name) => `Marked them in the project ${name}.`,
     SAVED_OPEN_PROJECT: 'Saved them in the open project.',
+    savedLog: (name) => `Batch catch-up: saved the open project ${name} with the batch's marks.`,
+    notSavedLog: (why) => `Batch catch-up: marked the open project but did not save it (${why}).`,
+    NOT_SAVED_NOT_ONLY_CHANGE: 'it had other unsaved changes, or the save failed: see the project line above',
+    NO_PROJECT_LOG: 'Batch catch-up: marked the open queue; no project file is open, so nothing was saved.',
     projectNotUpdated: (name, err) => `Could not mark them in the project ${name}: ${err}`,
     checkFailed: (err) => `Could not check the clips of a batch that ran while DoD Studio was closed: ${err}`,
     // The game is open, so the batch may still be capturing in it (#20).
@@ -125,16 +160,20 @@ export const CAPTURE_STRINGS = {
     TITLE: 'Capture the rest?',
     message: (captured, total, left) => (captured === 0
       ? `A capture batch stopped before the end while DoD Studio was closed, and none of its ${total === 1 ? 'clip is' : `${total} clips are`} on disk.`
-      : `A capture batch stopped before the end while DoD Studio was closed. ${captured} of ${total} clips are on disk and marked Captured; ${left === 1 ? '1 clip was' : `${left} clips were`} not captured.`),
+      : `A capture batch stopped before the end while DoD Studio was closed. ${captured} of ${counted(total, 'clip', 'clips')} ${plural(captured, 'is', 'are')} on disk and marked Captured; ${left === 1 ? '1 clip was' : `${left} clips were`} not captured.`),
     inProject: (name) => `Capture them now? Studio opens the project ${name}, ticks just those highlights and starts a capture batch.`,
+    // For a clip that was captured alone.
+    inProjectAlone: (name) => `Capture it now? Studio opens the project ${name} and captures just that clip. The ticks stay as they are.`,
+    IN_QUEUE_ALONE: 'Capture it now? Studio captures just that clip. The ticks stay as they are.',
     IN_QUEUE: 'Capture them now? Studio ticks just those highlights and starts a capture batch.',
     CAPTURE_BUTTON: 'Capture them now',
+    CAPTURE_ONE_BUTTON: 'Capture it now',
     NOT_NOW_BUTTON: 'Not now',
     NONE_FOUND: 'Could not find those highlights in the project, so no batch was started.',
   },
   // ── Highlights unticked once a batch has captured them (batch_untick.js) ──
   BATCH_UNTICK: {
-    logLine: (unticked, shortLeft) => `Capture batch ended: unticked ${unticked} captured highlight(s), left ${shortLeft} short one(s) ticked.`,
+    logLine: (unticked, shortLeft) => `Capture batch ended: unticked ${unticked} captured ${plural(unticked, 'highlight', 'highlights')}, left ${shortLeft} short ${plural(shortLeft, 'one', 'ones')} ticked.`,
   },
   // #443: the capture summary strip above Start Capture Batch.
   CAPTURE_SUMMARY: {
@@ -158,11 +197,15 @@ export const CAPTURE_STRINGS = {
   // ── batch_results.js: the Last Batch panel (#172) ──────────────────────
   BATCH_RESULTS: {
     title: (time) => `Last batch, ended ${time}`,
+    titleChecked: (time) => `Last batch, checked ${time}`,
     DISMISS: 'Hide until the next batch',
     outcome: (kind, text) => ({
       completed: 'Completed.',
       cancelled: 'Cancelled.',
-      error: `Stopped: ${text || 'see the activity log'}.`,
+      room_stop: 'Stopped: no room for the next clip.',
+      clip_stop: 'Stopped after a clip.',
+      unwatched: 'Ran while Studio was closed.',
+      error: /[.!?]$/.test(text) ? `Stopped: ${text}` : `Stopped: ${text || 'see the activity log'}.`,
     })[kind] || '',
     totals: (captured, takes, size, notRenderable) => `${captured} of ${takes} take${takes === 1 ? '' : 's'} on disk, ${size}${notRenderable > 0 ? `; ${notRenderable} Render Studio can't use yet` : ''}.`,
     CHECKING: 'Checking the takes on disk…',
@@ -172,6 +215,11 @@ export const CAPTURE_STRINGS = {
     rampedGaps: (n, speed) => `(${n === 1 ? 'gap' : `${n} gaps`} at ${speed}x)`,
     STATUS: {
       ok: 'Captured',
+      // Rendered, then its take deleted by Studio: Render While Capturing
+      // (#2111), take cleanup or Delete Take (#2272).
+      rendered: 'Captured and rendered',
+      // Studio deleted the take before its clip rendered (Delete Take, #2272).
+      deleted: 'Captured, take deleted since',
       unrenderable: "Captured, can't render yet",
       missing: 'Missing',
       cut_short: 'Cut short by Cancel (partial take, not captured)',
@@ -179,11 +227,17 @@ export const CAPTURE_STRINGS = {
       // What the game reported about the clip (#1401).
       failed: 'Failed in the game: nothing usable recorded (not captured)',
       late: 'OBS started late (missing the opening, not captured)',
+      // An OBS take salvaged after OBS's stop failed (#2066).
+      obs_salvaged: "OBS's stop failed at the clip's end: may be cut off (partial take, not captured)",
+      // A direct-to-video take with sound and no video (#2082).
+      no_video: "No video: HLAE's FFmpeg never started, check HLAE's ffmpeg.ini path (not captured)",
     },
     // A clip the batch's end cut short, by what ended it (#1081).
     cutShortBy: (cutBy) => ({
       game_closed: 'Cut short: the game closed (partial take, not captured)',
       stopped: 'Cut short: the batch stopped (partial take, not captured)',
+      room: 'Cut short: the batch stopped for lack of room (partial take, not captured)',
+      after_clip: 'Cut short: the batch stopped after a clip (partial take, not captured)',
       // An OBS recording nobody stopped: Studio closed mid-clip (#20).
       studio_closed: 'Cut short: DoD Studio closed while OBS recorded it (not captured)',
     })[cutBy] || 'Cut short by Cancel (partial take, not captured)',
@@ -191,8 +245,12 @@ export const CAPTURE_STRINGS = {
     notReachedBy: (endedBy) => ({
       game_closed: 'Not reached: the game closed first',
       stopped: 'Not reached: the batch stopped first',
+      room: 'Not reached: the batch stopped for lack of room first',
+      after_clip: 'Not reached: the batch was stopped after an earlier clip',
       studio_closed: 'Not reached: DoD Studio closed first',
     })[endedBy] || 'Not reached: the batch was cancelled first',
+    // A clip whose demo the game's batch skipped, with the hook's reason (#2025).
+    skippedByGame: (why) => `Not captured: the game skipped this demo: ${why}`,
     // A take whose video FFmpeg stopped writing mid-clip, against its audio (#1105).
     shortTake: (video, audio) => `Video stops early: ${video.toFixed(1)} s of ${audio.toFixed(1)} s (partial take, not captured)`,
     // Why the game's clip failed (#1401).
@@ -205,9 +263,22 @@ export const CAPTURE_STRINGS = {
     clipShort: (recorded, planned, killsOutside) => killsOutside > 0
       ? `Captured, but missing ${killsOutside} kill${killsOutside === 1 ? '' : 's'}: ${recorded.toFixed(2)} s of ${planned.toFixed(2)} s planned`
       : `Captured, but short: ${recorded.toFixed(2)} s of ${planned.toFixed(2)} s planned`,
+    // An OBS take recorded across game freezes (#2388): OBS went on
+    // recording the still window. `seconds` holds each freeze's length, as
+    // the hook's watchdog measured it: up to about a second over (more while
+    // it writes a hang's dump), so "about".
+    recordedAcrossFreeze: (seconds) => {
+      const total = Math.round(seconds.reduce((sum, s) => sum + s, 0));
+      const across = seconds.length === 1 ? `a freeze of about ${total} s` : `${counted(seconds.length, 'freeze', 'freezes')}, about ${total} s in all`;
+      return `Captured, but recorded across ${across}: the video holds a still picture for that time`;
+    },
     // A take OBS started recording after its clip's first frame (#1109).
     startedLate: (ms) => `OBS started ${ms} ms late: missing the clip's opening (not captured)`,
     OPEN_FOLDER: 'Open folder',
+    // A partial take's status once Studio deleted it (#2272).
+    deletedSince: (status) => `${status}; take deleted since`,
+    // The activity log's line when takes Studio deleted change rows (#2272).
+    deletedLog: (n) => `Last Batch: marked ${n} take${n === 1 ? '' : 's'} Studio deleted after the batch's take check.`,
     // OBS mode's per-take frame loss (#172).
     obsCell: (skippedPct, missedPct) => `OBS: ${skippedPct}% skipped${missedPct >= 0.1 ? `, ${missedPct}% missed` : ''}`,
     obsCellTitle: (skipped, frames, missed, rendered) => `OBS left out ${skipped} of ${frames} frames because the encoder couldn't keep up, and ${missed} of ${rendered} because it couldn't draw them in time. A few tenths of a percent is normal; past 5% the take looks choppy.`,
@@ -223,6 +294,19 @@ export const CAPTURE_STRINGS = {
       ? 'Lower OBS Capture FPS to 60 (Configuration → Output Format) and capture again.'
       : 'Lower OBS Capture FPS or the resolution (Configuration → Output Format) and capture again.'),
   },
+  // ── no_map_demos.js: damaged demos Start Capture Batch leaves out, the
+  //    game being unable to load them (#2228)
+  NO_MAP_DEMOS: {
+    leftOut: (names) => {
+      const shown = names.slice(0, NO_MAP_NAMES_MAX);
+      const rest = names.length - shown.length;
+      const list = shown.join(', ') + (rest > 0 ? ` and ${rest} more` : '');
+      return names.length === 1
+        ? `Left out of the batch: ${list}. It is damaged before its map starts, so the game can't load it.`
+        : `Left out of the batch: ${list}. They are damaged before their map starts, so the game can't load them.`;
+    },
+    NOT_STARTED: "Capture not started: every demo with picked highlights is damaged before its map starts, so the game can't load any of them.",
+  },
   // ── capture_precheck.js: the Capture footer's line while Start Capture
   //    Batch checks everything before the batch starts (#953)
   CAPTURE_PRECHECK: {
@@ -232,12 +316,16 @@ export const CAPTURE_STRINGS = {
     DEMOS: 'Checking the picked demos are where they were…',
     demosCounted: (done, total) => `Checking the picked demos are where they were (${done} of ${total})…`,
     MAPS: 'Checking the maps and demos for known problems…',
+    // Repair first, before the batch, on demos cut off before their end (#1983)
+    // or stopped by a connection stall (#2297).
+    repairing: (done, total) => `Repairing demos first (${done} of ${total})…`,
     PATHS: 'Checking the game and HLAE paths…',
     GAME: 'Checking whether the game is already open…',
     STEAM: 'Checking Steam…',
     NOT_STARTED: 'Not started.',
     GAME_OPEN: 'Not started yet: the game is already open.',
     MAP_VERSIONS: 'Not started: some demos would play on another version of their map.',
+    MAP_WADS: 'Not started: a map is missing a WAD file the game needs.',
   },
   // ── capture_progress.js: the capture batch's footer line and bar (#952)
   CAPTURE_PROGRESS: {
@@ -255,8 +343,9 @@ export const CAPTURE_STRINGS = {
     // Same wording as the footer: failed only for a batch that ran to its end.
     endLog: (outcome, elapsed, captured, total, short = 0) => {
       const failed = outcome === 'completed' && total != null ? total - captured : 0;
-      const counts = total == null ? '' : `: ${captured} of ${total} clip(s) captured`;
-      return `[capture] ${outcome} after ${elapsed}${counts}${failed > 0 ? `, ${failed} failed` : ''}${short > 0 ? `, ${short} shorter than planned` : ''}`;
+      const counts = total == null ? '' : `: ${captured} of ${counted(total, 'clip', 'clips')} captured`;
+      const word = { room_stop: 'stopped for lack of room', clip_stop: 'stopped after a clip' }[outcome] ?? outcome;
+      return `[capture] ${word} after ${elapsed}${counts}${failed > 0 ? `, ${failed} failed` : ''}${short > 0 ? `, ${short} shorter than planned` : ''}`;
     },
   },
 };

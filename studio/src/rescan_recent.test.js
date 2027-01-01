@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { listen } from '@tauri-apps/api/event';
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('./ipc_bridge.js', () => ({
@@ -15,9 +16,10 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 const {
   offerStamp, rescanOfferSettings, applyRescanOfferSettings, planRecent,
   sessionsToRescan, worthOfferingAtStartup, skipAllowed, overallFraction, rescanSessions,
-  createRescanRecent, SKIP_OVER_SECS,
+  createRescanRecent, isRescanRecentRunning, SKIP_OVER_SECS,
 } = await import('./rescan_recent.js');
 const { HIGHLIGHTS_VERSION } = await import('./scan_version.js');
+const { refuseDemoJobDuringRescan } = await import('./queue_demo_jobs.js');
 const { STRINGS } = await import('./strings.js');
 
 const current = (path) => ({
@@ -227,6 +229,36 @@ describe('createRescanRecent', () => {
     expect(rescanOfferSettings()).toEqual({ rescan_offered_for: '' });
   });
 
+  it('waits for another window to close first, without using up the offer meanwhile', async () => {
+    let open = true;
+    let looks = 0;
+    const { app, reads, rr } = make({
+      dialogOpen: () => open,
+      wait: async () => {
+        expect(app.persistAppSettings).not.toHaveBeenCalled();
+        looks += 1;
+        open = looks < 2;
+      },
+    });
+    await rr.offerAfterUpdate();
+    expect(looks).toBe(2);
+    expect(reads).toEqual(['D:/p/a.json', 'D:/p/b.json']);
+  });
+
+  it('waits again right before it shows, the offer still unused', async () => {
+    let setupOpen = false;
+    const { app, reads, rr } = make({
+      read: async (p) => { reads.push(p); return project(old('D:/d/1.dem')); },
+      dialogOpen: () => reads.length > 0 && !setupOpen,
+      isSetupOpen: () => setupOpen,
+      wait: async () => { setupOpen = true; },
+    });
+    expect(await rr.offerAfterUpdate()).toBe(null);
+    expect(setupOpen).toBe(true);
+    expect(app.persistAppSettings).not.toHaveBeenCalled();
+    expect(rescanOfferSettings()).toEqual({ rescan_offered_for: '' });
+  });
+
   it('does not start while the queue is scanning: that scan would land in the session it opens', async () => {
     const { reads, rr } = make({ isScanning: () => true });
     expect(await rr.offer()).toBe(null);
@@ -242,5 +274,184 @@ describe('createRescanRecent', () => {
     await rr.offerAfterUpdate();
     expect(reads).toEqual([]);
     expect(app.persistAppSettings).toHaveBeenCalled();
+  });
+});
+
+describe('the start-up offer, shown', () => {
+  it('is saved once, as it shows, so Not now lasts until the next update', async () => {
+    const listeners = {};
+    const el = (id) => ({
+      id, style: {}, dataset: {}, classList: { toggle() {} }, hidden: false, disabled: false, textContent: '',
+      replaceChildren() {}, appendChild() {}, append() {}, setAttribute() {}, focus() {},
+      addEventListener: (_type, fn) => { listeners[id] = fn; },
+    });
+    const els = {};
+    globalThis.document = { querySelector: (sel) => (els[sel] ||= el(sel)), createElement: () => el('x') };
+    applyRescanOfferSettings({});
+    const shownAtSave = [];
+    const rr = createRescanRecent({
+      getRecent: () => ['D:/p/a.json', 'D:/p/b.json'],
+      session: {},
+      getDemos: () => [],
+      scan: vi.fn(),
+      persistAppSettings: async () => { shownAtSave.push(els['#rescan-recent-modal'].style.display); },
+      exists: async (paths) => paths.map(() => true),
+      read: async () => project(old('D:/d/1.dem')),
+      estimate: async () => ({}),
+      appVersion: async () => '0.2.1',
+      dialogOpen: () => false,
+      log: () => {},
+    });
+    const done = rr.offerAfterUpdate();
+    await vi.waitFor(() => expect(shownAtSave).toEqual(['flex']));
+    expect(rescanOfferSettings()).toEqual({ rescan_offered_for: offerStamp('0.2.1') });
+    listeners['#rescan-recent-cancel-btn']();
+    expect(await done).toBe(null);
+    expect(shownAtSave).toHaveLength(1);
+  });
+});
+
+describe('while the run opens sessions (#1663)', () => {
+  it('says it is running during each session, and not once it reopens the session that was open before', async () => {
+    const listeners = {};
+    const el = (id) => ({
+      id, style: {}, dataset: {}, classList: { toggle() {} }, hidden: false, disabled: false, textContent: '',
+      replaceChildren() {}, appendChild() {}, append() {}, setAttribute() {}, focus() {},
+      addEventListener: (type, fn) => { listeners[id] = fn; },
+    });
+    const els = {};
+    globalThis.document = { querySelector: (sel) => (els[sel] ||= el(sel)), createElement: () => el('x') };
+    applyRescanOfferSettings({});
+    const seen = [];
+    let open = 'D:/p/prior.json';
+    const session = {
+      currentPath: () => open,
+      confirmReplaceProject: async () => true,
+      loadProjectFile: async (path) => { seen.push([`open ${path}`, isRescanRecentRunning()]); open = path; return true; },
+      saveProjectSession: async () => true,
+      newSession: async () => true,
+    };
+    const rr = createRescanRecent({
+      getRecent: () => ['D:/p/a.json'],
+      session,
+      getDemos: () => [old('D:/d/1.dem')],
+      scan: async () => { seen.push(['scan', isRescanRecentRunning()]); return true; },
+      persistAppSettings: async () => {},
+      exists: async (paths) => paths.map((p) => !p.includes('before-rescan')),
+      read: async () => project(old('D:/d/1.dem')),
+      write: async () => {},
+      estimate: async () => ({}),
+      log: () => {},
+    });
+    const done = rr.offer();
+    await vi.waitFor(() => expect(els['#rescan-recent-start-btn'].disabled).toBe(false));
+    listeners['#rescan-recent-start-btn']();
+    expect((await done).done).toBe(1);
+    expect(seen).toEqual([['open D:/p/a.json', true], ['scan', true], ['open D:/p/prior.json', false]]);
+    expect(isRescanRecentRunning()).toBe(false);
+  });
+});
+
+// A Split or Repair begun while the run has another session open would end
+// in that session, or in the one it reopens (#2262): from the first open to
+// the reopen at the end, none starts.
+describe('while the run opens sessions (#2262)', () => {
+  it('refuses a Split or Repair between its opens and at its reopen, and lets one start once it ends', async () => {
+    const listeners = {};
+    const el = (id) => ({
+      id, style: {}, dataset: {}, classList: { toggle() {} }, hidden: false, disabled: false, textContent: '',
+      replaceChildren() {}, appendChild() {}, append() {}, setAttribute() {}, focus() {},
+      addEventListener: (type, fn) => { listeners[id] = fn; },
+    });
+    const els = {};
+    globalThis.document = { querySelector: (sel) => (els[sel] ||= el(sel)), createElement: () => el('x') };
+    applyRescanOfferSettings({});
+    const refused = [];
+    let open = 'D:/p/prior.json';
+    const session = {
+      currentPath: () => open,
+      confirmReplaceProject: async () => {
+        refused.push(['before', refuseDemoJobDuringRescan('D:/d/1.dem')]);
+        return true;
+      },
+      loadProjectFile: async (path) => {
+        // The job the game's damaged-demo notice would begin as this opens.
+        refused.push([`open ${path}`, refuseDemoJobDuringRescan('D:/d/1.dem')]);
+        open = path;
+        return true;
+      },
+      saveProjectSession: async () => true,
+      newSession: async () => true,
+    };
+    const rr = createRescanRecent({
+      getRecent: () => ['D:/p/a.json', 'D:/p/b.json'],
+      session,
+      getDemos: () => [old('D:/d/1.dem')],
+      scan: async () => true,
+      persistAppSettings: async () => {},
+      exists: async (paths) => paths.map((p) => !p.includes('before-rescan')),
+      read: async () => project(old('D:/d/1.dem')),
+      write: async () => {},
+      estimate: async () => ({}),
+      log: () => {},
+    });
+    const done = rr.offer();
+    await vi.waitFor(() => expect(els['#rescan-recent-start-btn'].disabled).toBe(false));
+    listeners['#rescan-recent-start-btn']();
+    expect((await done).done).toBe(2);
+    expect(refused).toEqual([
+      ['before', false], ['open D:/p/a.json', true], ['open D:/p/b.json', true], ['open D:/p/prior.json', true],
+    ]);
+    expect(refuseDemoJobDuringRescan('D:/d/1.dem')).toBe(false);
+  });
+});
+
+describe('the bar follows only its own scan (#1737)', () => {
+  it('ignores progress events of another scan', async () => {
+    const listeners = {};
+    const el = (id) => ({
+      id, style: {}, dataset: {}, classList: { toggle() {} }, hidden: false, disabled: false, textContent: '',
+      replaceChildren() {}, appendChild() {}, append() {}, setAttribute() {}, focus() {},
+      addEventListener: (type, fn) => { listeners[id] = fn; },
+    });
+    const els = {};
+    globalThis.document = { querySelector: (sel) => (els[sel] ||= el(sel)), createElement: () => el('x') };
+    applyRescanOfferSettings({});
+    const widths = [];
+    const rr = createRescanRecent({
+      getRecent: () => ['D:/p/a.json'],
+      session: {
+        currentPath: () => 'D:/p/prior.json',
+        confirmReplaceProject: async () => true,
+        loadProjectFile: async () => true,
+        saveProjectSession: async () => true,
+        newSession: async () => true,
+      },
+      getDemos: () => [old('D:/d/1.dem')],
+      scan: async (_paths, opts) => {
+        const onProgress = vi.mocked(listen).mock.calls.filter(([n]) => n === 'scan_progress').at(-1)[1];
+        const fill = els['#rescan-recent-progress .progress-bar-fill'];
+        opts.onScanId(7);
+        const before = fill.style.width;
+        widths.push(before);
+        onProgress({ payload: { scan_id: 8, scanned: 1, total: 2 } });
+        widths.push(fill.style.width);
+        onProgress({ payload: { scan_id: 7, scanned: 1, total: 2 } });
+        widths.push(fill.style.width);
+        return true;
+      },
+      persistAppSettings: async () => {},
+      exists: async (paths) => paths.map((p) => !p.includes('before-rescan')),
+      read: async () => project(old('D:/d/1.dem')),
+      write: async () => {},
+      estimate: async () => ({}),
+      log: () => {},
+    });
+    const done = rr.offer();
+    await vi.waitFor(() => expect(els['#rescan-recent-start-btn'].disabled).toBe(false));
+    listeners['#rescan-recent-start-btn']();
+    await done;
+    expect(widths[1]).toBe(widths[0]);
+    expect(widths[2]).not.toBe(widths[0]);
   });
 });

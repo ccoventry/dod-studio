@@ -23,6 +23,7 @@ const MIN_TAG_CHARS: usize = 2;
 pub struct TeamTag {
     /// "Allies", "British" or "Axis".
     pub side: String,
+    /// The clan tag, or none when no part of the names is shared enough.
     pub tag: Option<String>,
 }
 

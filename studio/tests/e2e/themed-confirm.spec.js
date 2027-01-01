@@ -106,6 +106,23 @@ test.describe('themed_confirm details (#477)', () => {
     await page.locator('#trigger-default-btn').click();
     await expect(page.locator('#themed-confirm-cancel-btn')).toBeVisible();
   });
+
+  test('Esc answers as Cancel and gives the focus back; a notice without Cancel stays open (part of #2273)', async ({ page }) => {
+    await gotoHarness(page);
+    await page.locator('#trigger-default-btn').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#themed-confirm-modal')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#themed-confirm-modal')).toBeHidden();
+    await expect(page.locator('#result')).toHaveText('false');
+    await expect(page.locator('#trigger-default-btn')).toBeFocused();
+
+    await page.locator('#trigger-notice-btn').click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#themed-confirm-modal')).toBeVisible();
+    await page.locator('#themed-confirm-ok-btn').click();
+    await expect(page.locator('#result')).toHaveText('true');
+  });
 });
 
 test.describe('themed_confirm message updates', () => {

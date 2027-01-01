@@ -17,8 +17,11 @@
 //!
 //! Frame files are picked, not decoded: a frame sequence's chosen files are
 //! only scaled down to JPEG; a video is seeked (`-ss` before `-i`), which
-//! is near-instant for the intra-only codecs HLAE writes (utvideo, ProRes)
-//! and costs one GOP for OBS's H.264.
+//! is near-instant for intra-only codecs (Ut Video, ProRes) but costs a
+//! decode from the last keyframe for the long-GOP ones: OBS's H.264 and
+//! direct-to-video's x264 lossless (keyframes 250 frames apart, about 1.5 s
+//! a frame at 720p). FFV1 has a keyframe every 12 frames and is slow to
+//! decode.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -30,6 +33,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
+use crate::hlcr::ffmpeg_stall::{StallWatch, progress_advanced};
 use crate::hlcr::scanner;
 
 /// The folder inside a take that holds every stream's cached frames.
@@ -241,8 +245,6 @@ pub struct FfmpegRun {
 }
 
 #[cfg(target_os = "windows")]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-#[cfg(target_os = "windows")]
 const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 
 /// Runs FFmpeg with `args` and returns its output. Polled, never awaited
@@ -265,6 +267,21 @@ pub async fn run_ffmpeg_watched(
     args: &[String],
     cancel: &AtomicBool,
     timeout: Duration,
+    on_line: impl FnMut(&str),
+) -> Result<FfmpegRun, String> {
+    run_ffmpeg_stall_watched(ffmpeg, args, cancel, timeout, None, on_line).await
+}
+
+/// [`run_ffmpeg_watched`] that also stops FFmpeg when its `-progress` report,
+/// once it has begun, hasn't advanced for `stall` (a hung file), whatever
+/// time is left of `timeout` (#1682). Before the first progress block only
+/// `timeout` applies.
+pub async fn run_ffmpeg_stall_watched(
+    ffmpeg: &Path,
+    args: &[String],
+    cancel: &AtomicBool,
+    timeout: Duration,
+    stall: Option<Duration>,
     mut on_line: impl FnMut(&str),
 ) -> Result<FfmpegRun, String> {
     let mut cmd = Command::new(ffmpeg);
@@ -272,7 +289,7 @@ pub async fn run_ffmpeg_watched(
     // background, and must never take CPU from the game capturing, OBS or
     // a render (#1084).
     #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+    cmd.creation_flags(crate::sys::CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
     cmd.kill_on_drop(true)
         .args(args)
         .stdin(Stdio::null())
@@ -289,16 +306,22 @@ pub async fn run_ffmpeg_watched(
     let stdout = tokio::spawn(read_lines(child.stdout.take(), line_tx));
     let stderr = tokio::spawn(read_all(child.stderr.take()));
     let started = Instant::now();
+    let mut watch = StallWatch::new(stall, started);
+    let mut last_seen = (None, None);
     let mut out = String::new();
-    let mut take_lines = |out: &mut String| {
+    let mut take_lines = |out: &mut String| -> bool {
+        let mut advanced = false;
         while let Ok(line) = line_rx.try_recv() {
+            advanced |= progress_advanced(&mut last_seen, &line);
             on_line(&line);
             out.push_str(&line);
             out.push('\n');
         }
+        advanced
     };
     let status = loop {
-        take_lines(&mut out);
+        let advanced = take_lines(&mut out);
+        let stalled = watch.turn(Instant::now(), advanced);
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill().await;
             return Err(cancelled_error());
@@ -306,6 +329,10 @@ pub async fn run_ffmpeg_watched(
         if started.elapsed() > timeout {
             let _ = child.kill().await;
             return Err(crate::messages::take_frames_timed_out(timeout.as_secs()));
+        }
+        if let Some(limit) = stalled {
+            let _ = child.kill().await;
+            return Err(crate::messages::take_frames_stalled(limit.as_secs()));
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -316,7 +343,7 @@ pub async fn run_ffmpeg_watched(
     };
     // The pipe closes with the process; what it wrote last is read here.
     let _ = stdout.await;
-    take_lines(&mut out);
+    let _ = take_lines(&mut out);
     Ok(FfmpegRun {
         success: status.success(),
         stdout: out,
@@ -362,7 +389,17 @@ pub async fn probe_video(
     let info = crate::hlcr::combine::parse_report(&video.to_string_lossy(), &run.stderr)
         .filter(|i| i.duration_secs > 0.0)
         .ok_or_else(|| crate::messages::take_frames_no_length(video.display()))?;
-    Ok((info.duration_secs, info.fps.parse::<f64>().ok()))
+    Ok((info.duration_secs, parse_rate(&info.fps)))
+}
+
+/// A frame rate as FFmpeg prints it: a number, or a whole thousand with a
+/// `k` (`1k` is 1000 fps).
+pub fn parse_rate(text: &str) -> Option<f64> {
+    let text = text.trim();
+    match text.strip_suffix('k') {
+        Some(thousands) => thousands.parse::<f64>().ok().map(|v| v * 1000.0),
+        None => text.parse().ok(),
+    }
 }
 
 /// Where one frame comes from.
@@ -374,14 +411,24 @@ pub enum FrameInput<'a> {
     VideoAt(&'a Path, f64),
 }
 
+/// FFmpeg's name for a numbered sequence of pictures in `folder`: HLAE's
+/// numbers of `digits` digits. A `%` in the folder's own path is doubled, or
+/// FFmpeg reads it as part of the number.
+pub(super) fn sequence_pattern(folder: &str, digits: usize, extension: &str) -> String {
+    format!("{}/%0{digits}d.{extension}", folder.replace('%', "%%"))
+}
+
 /// FFmpeg's arguments for writing one frame, scaled to `width`, as a JPEG.
+/// Both files are named as they are: FFmpeg would read a `%d` in a folder's
+/// name as a frame number.
 pub fn frame_args(input: &FrameInput, out: &Path, width: u32) -> Vec<String> {
     let mut args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-y"]
         .map(String::from)
         .to_vec();
     match input {
         FrameInput::File(file) => {
-            args.extend(["-i".to_string(), file.to_string_lossy().into_owned()]);
+            args.extend(["-f", "image2", "-pattern_type", "none", "-i"].map(String::from));
+            args.push(file.to_string_lossy().into_owned());
         }
         FrameInput::VideoAt(video, secs) => args.extend([
             "-ss".to_string(),
@@ -399,6 +446,8 @@ pub fn frame_args(input: &FrameInput, out: &Path, width: u32) -> Vec<String> {
         format!("scale={width}:-2"),
         "-q:v".to_string(),
         "4".to_string(),
+        "-update".to_string(),
+        "1".to_string(),
         out.to_string_lossy().into_owned(),
     ]);
     args
@@ -435,7 +484,56 @@ pub async fn extract_frame(
 /// The take's frames for `stream`: the cached set when it is current, else a
 /// new one, `progress(done, total)` after each frame. `fps` is the take's
 /// recorded rate, when known, for a sequence's times.
+///
+/// Frames made are logged once, with the time they took, and every failure
+/// with its error; a cache read-back and a cancel write nothing.
 pub async fn make_sheet(
+    ffmpeg: &Path,
+    take_folder: &Path,
+    stream: &str,
+    fps: Option<f64>,
+    cancel: Arc<AtomicBool>,
+    progress: impl FnMut(usize, usize),
+) -> Result<(Sheet, bool), String> {
+    let started = Instant::now();
+    let result = build_sheet(ffmpeg, take_folder, stream, fps, cancel, progress).await;
+    if let Some(line) = sheet_log_line(
+        take_folder,
+        stream,
+        &result,
+        started.elapsed().as_secs_f64(),
+    ) {
+        crate::log_markdown(&line);
+    }
+    result
+}
+
+/// The activity-log line for a [`make_sheet`] result: one for frames just
+/// made, one for a failure, none for a cache read-back or a cancel.
+pub fn sheet_log_line(
+    take_folder: &Path,
+    stream: &str,
+    result: &Result<(Sheet, bool), String>,
+    secs: f64,
+) -> Option<String> {
+    match result {
+        Ok((_, true)) => None,
+        Ok((sheet, false)) => Some(crate::messages::take_frames_made(
+            take_folder.display(),
+            stream,
+            sheet.frames.len(),
+            secs,
+        )),
+        Err(e) if is_cancelled(e) => None,
+        Err(e) => Some(crate::messages::take_frames_failed(
+            take_folder.display(),
+            stream,
+            e,
+        )),
+    }
+}
+
+async fn build_sheet(
     ffmpeg: &Path,
     take_folder: &Path,
     stream: &str,
@@ -538,6 +636,94 @@ pub fn frame_data_uri(path: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_ffmpeg;
+
+    fn sheet_of(frames: usize) -> Sheet {
+        Sheet {
+            version: MANIFEST_VERSION,
+            stream: "s".into(),
+            kind: "video".into(),
+            source: SourceStamp {
+                len: 0,
+                modified_ms: 0,
+                frame_count: 0,
+            },
+            duration_secs: None,
+            fps: None,
+            frames: (0..frames)
+                .map(|i| SheetFrame {
+                    file: format!("frame_{i}.jpg"),
+                    frame: None,
+                    secs: None,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn frames_made_log_one_line_and_a_cache_hit_or_cancel_none() {
+        let take = Path::new("T/take0");
+        let made = sheet_log_line(take, "video", &Ok((sheet_of(6), false)), 2.0).unwrap();
+        assert!(
+            made.starts_with("[take frames] made 6 frames of video in "),
+            "{made}"
+        );
+        assert_eq!(
+            sheet_log_line(take, "video", &Ok((sheet_of(6), true)), 0.0),
+            None
+        );
+        assert_eq!(
+            sheet_log_line(take, "video", &Err(cancelled_error()), 1.0),
+            None
+        );
+        let failed = sheet_log_line(take, "video", &Err("no ffmpeg".into()), 1.0).unwrap();
+        assert!(failed.starts_with("[take frames] video in "), "{failed}");
+        assert!(failed.ends_with("failed: no ffmpeg"), "{failed}");
+    }
+
+    #[test]
+    fn rates_as_ffmpeg_prints_them() {
+        assert_eq!(parse_rate("1k"), Some(1000.0));
+        assert_eq!(parse_rate("2k"), Some(2000.0));
+        assert_eq!(parse_rate("29.97"), Some(29.97));
+        assert_eq!(parse_rate("300"), Some(300.0));
+        assert_eq!(parse_rate(""), None);
+        assert_eq!(parse_rate("k"), None);
+    }
+
+    /// A child that reports once and then goes quiet is stopped by the stall
+    /// watch long before the total limit: the loop hands the watch what the
+    /// child printed and acts on its answer. What is quiet and what isn't is
+    /// tested on the watch alone, above: a real child that must *not* be
+    /// stopped can always be slower than a limit short enough for a test
+    /// (#1953).
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_quiet_child_is_stopped_as_stalled() {
+        let args: Vec<String> = [
+            "-NoProfile",
+            "-Command",
+            "Write-Output 'frame=1'; Start-Sleep -Seconds 90",
+        ]
+        .map(String::from)
+        .to_vec();
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        let err = run_ffmpeg_stall_watched(
+            Path::new("powershell.exe"),
+            &args,
+            &cancel,
+            // Well above PowerShell's start-up on a loaded runner: the stall
+            // clock starts at its first line, so only this limit can race it.
+            Duration::from_secs(60),
+            Some(Duration::from_secs(2)),
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, crate::messages::take_frames_stalled(2));
+        assert!(started.elapsed() < Duration::from_secs(55));
+    }
 
     /// A frame check's FFmpeg ends with Studio (#1496): while it runs, it is
     /// in Studio's job. `waitfor` stands in for FFmpeg, since what's checked
@@ -704,20 +890,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&take);
     }
 
-    /// FFmpeg for the tests that need a real video: `DODSTUDIO_TEST_FFMPEG`,
-    /// else `ffmpeg` on PATH. `None` when neither runs.
-    fn test_ffmpeg() -> Option<PathBuf> {
-        let candidate = std::env::var_os("DODSTUDIO_TEST_FFMPEG")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("ffmpeg"));
-        std::process::Command::new(&candidate)
-            .arg("-version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+    /// FFmpeg reads `%d` anywhere in a picture's path as a frame number.
+    /// Skipped (passes) where no FFmpeg runs.
+    #[tokio::test]
+    async fn a_picture_is_made_in_a_folder_with_a_percent_sign() {
+        let Some(ffmpeg) = test_ffmpeg() else {
+            eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+            return;
+        };
+        let folder = temp_take("percent").join("100%done");
+        std::fs::create_dir_all(&folder).unwrap();
+        let made = std::process::Command::new(&ffmpeg)
+            .current_dir(&folder)
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .args(["testsrc2=size=64x48:rate=30", "-frames:v", "1", "00000.bmp"])
             .status()
-            .ok()
-            .filter(|s| s.success())
-            .map(|_| candidate)
+            .unwrap();
+        assert!(made.success());
+        let out = folder.join("frame_0.jpg");
+        let cancel = AtomicBool::new(false);
+        let file = folder.join("00000.bmp");
+        extract_frame(&ffmpeg, &FrameInput::File(&file), &out, &cancel)
+            .await
+            .unwrap();
+        assert!(out.is_file());
+        let _ = std::fs::remove_dir_all(folder.parent().unwrap());
     }
 
     /// Makes a 3 s, 30 fps test video and a 12-frame BMP sequence with

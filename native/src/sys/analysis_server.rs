@@ -224,19 +224,19 @@ pub fn parse_request(line: &str) -> Result<PathBuf, String> {
     let path = line
         .trim_end_matches(['\r', '\n'])
         .strip_prefix("analyze ")
-        .ok_or("not an analyze request")?;
+        .ok_or_else(crate::messages::game_requests::not_an_analyze_request)?;
     let path = Path::new(path);
     if !path.is_absolute() {
-        return Err("the path is not absolute".to_string());
+        return Err(crate::messages::game_requests::path_not_absolute());
     }
     let is_demo = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("dem"));
     if !is_demo {
-        return Err("not a .dem file".to_string());
+        return Err(crate::messages::game_requests::not_a_demo_file());
     }
     if !path.is_file() {
-        return Err("no such demo".to_string());
+        return Err(crate::messages::game_requests::no_such_demo());
     }
     Ok(path.to_path_buf())
 }

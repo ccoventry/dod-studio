@@ -85,7 +85,7 @@ fn status_text() -> String {
             crosshair::status()
         ),
         format!(
-            "{SPEC_MATCH_POV_NAME} = {} -- viewmodel animations, the spectator crosshair, the prone and crouch eye height and the gun lowering, as the player's own recording has them",
+            "{SPEC_MATCH_POV_NAME} = {} -- viewmodel animations, the spectator crosshair, the prone and crouch eye height, the pitch while crawling and the gun lowering, as the player's own recording has them",
             bit(anim_fix::enabled())
         ),
         format!(
@@ -103,9 +103,12 @@ fn status_text() -> String {
             "spectator crosshair: {}",
             spectator_crosshair::status()
         ));
-        lines.push(format!("spectator eye height: {}", spectator_eye::status()));
         lines.push(format!(
-            "look-ahead (crouch ease, sprint let-go): {}",
+            "spectator eye height and crawl pitch: {}",
+            spectator_eye::status()
+        ));
+        lines.push(format!(
+            "look-ahead (crouch ease, sprint let-go, crawl pitch): {}",
             crate::lookahead::status()
         ));
         lines.push(format!("spectator gun: {}", crate::spectator_gun::status()));
@@ -116,6 +119,12 @@ fn status_text() -> String {
         crate::strafe_twitch::NAME,
         bit(crate::strafe_twitch::enabled()),
         crate::strafe_twitch::status()
+    ));
+    lines.push(format!(
+        "{} = {} -- {}",
+        anim_fix::RECORDED_RESETS_NAME,
+        bit(anim_fix::SKIP_RECORDED_RESETS.on()),
+        anim_fix::recorded_resets_status()
     ));
     lines.push(format!(
         "{} = {} -- x-ray: {}",
@@ -177,10 +186,13 @@ fn status_text() -> String {
     if ex_interp::active() != 0 && ex_interp::active() != ex_interp::STOCK_MS {
         lines.push(format!("interpolation: {}", ex_interp::status()));
     }
-    // Always shown once installed: it is on by default, and "did it ever
-    // catch anything?" is the question a crash-free session raises.
+    // Always shown once installed, with the switch's state: "did it ever
+    // catch anything?" is the question a session raises.
     if let Some(lighting) = crate::lightmap_gamma::status_line() {
         lines.push(lighting);
+    }
+    if let Some(stuck_pitch) = crate::spectator_stuck_pitch::status_line() {
+        lines.push(stuck_pitch);
     }
     if let Some(rebuild) = crate::lightmap_rebuild::status_line() {
         lines.push(rebuild);
@@ -194,8 +206,17 @@ fn status_text() -> String {
     if let Some(hull) = crate::hull_trace_guard::status_line() {
         lines.push(hull);
     }
+    if let Some(sprites) = crate::hud_sprite_guard::status_line() {
+        lines.push(sprites);
+    }
+    if let Some(print) = crate::hltv_print_fix::status_line() {
+        lines.push(print);
+    }
     if let Some(damage) = crate::demo_damage::status_line() {
         lines.push(damage);
+    }
+    if let Some(player) = crate::demo_seek::status_line() {
+        lines.push(player);
     }
     if let Some(cache) = crate::demoplayer_dict_cache::status_line() {
         lines.push(cache);
@@ -206,8 +227,17 @@ fn status_text() -> String {
     if let Some(fast_load) = crate::fast_load::status_line() {
         lines.push(fast_load);
     }
+    if let Some(reset) = crate::demo_directory_reset::status_line() {
+        lines.push(reset);
+    }
+    if let Some(old_updates) = crate::demo_old_updates::status_line() {
+        lines.push(old_updates);
+    }
     if let Some(blood) = crate::own_blood::status_line() {
         lines.push(blood);
+    }
+    if let Some(gun_fov) = crate::gun_fov::status_line() {
+        lines.push(gun_fov);
     }
     if let Some(weather) = crate::map_weather::status_line() {
         lines.push(weather);
@@ -308,6 +338,12 @@ fn status_text() -> String {
     if let Some(hints) = crate::hint_panel::status_line() {
         lines.push(hints);
     }
+    if let Some(mg_hint) = crate::mg_reload_hint::status_line() {
+        lines.push(mg_hint);
+    }
+    if let Some(chat) = crate::chat_position::status_line() {
+        lines.push(chat);
+    }
     if let Some(plugin_text) = crate::plugin_text::status_line() {
         lines.push(plugin_text);
     }
@@ -378,6 +414,8 @@ mod tests {
             // Their own switches (#927, #1036), listed whatever match_pov is.
             crate::strafe_twitch::NAME,
             missing_shots::NAME,
+            // #1768's own switch, read only while match_pov drives the view.
+            anim_fix::RECORDED_RESETS_NAME,
         ] {
             assert!(idle.contains(name), "{name} missing from:\n{idle}");
         }

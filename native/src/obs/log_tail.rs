@@ -2,7 +2,7 @@
 //!
 //! `-condebug` makes GoldSrc mirror the console into `qconsole.log` beside
 //! `hl.exe`, and the pipeline already echoes a marker at every stage boundary
-//! (`native/src/patch/builder.rs`, `build_safe_echos`). This turns that into a
+//! (`native/src/patch/builder/timing.rs`, `build_safe_echos`). This turns that into a
 //! stream of typed events.
 //!
 //! **Measured behaviour this relies on**, from a real 17-block batch at 120fps
@@ -59,8 +59,9 @@ pub enum MarkerKind {
     /// `Marker::demo_progress`, 1-based. See issue #98 — this is what a
     /// "loading demo N of M" notification hooks onto.
     DemoStart,
-    /// Playback is about to fast-forward towards a specific upcoming clip —
-    /// one per clip, fired alongside `DemoStart` for clip 1 and alongside
+    /// Playback is about to run up to a specific upcoming clip, in
+    /// fast-forward unless it is a clip 1 too near the demo's start — one per
+    /// clip, fired alongside `DemoStart` for clip 1 and alongside
     /// `FastForward` for every later clip that isn't chained to the one
     /// before it (a chained pair never fast-forwards between them, so there
     /// is nothing to announce). Carries (job_idx, total_jobs, clip_idx,

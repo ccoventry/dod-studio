@@ -12,6 +12,10 @@
 //! caller's. The one exception is `dismiss`, for a box whose process can't
 //! be ended any other way (see there).
 
+/// What the Steam box means, in plain words: also said for a game that
+/// exited for want of Steam before its Steam box was read (#1627).
+pub const STEAM_AUTH_FAILURE_SUMMARY: &str = "The game closed because Steam isn't running or isn't signed in (\"Failed to initalize authentication interface\"). Start Steam, sign in, and try again.";
+
 /// One error box, and the text on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorDialog {
@@ -24,6 +28,35 @@ pub struct ErrorDialog {
 }
 
 impl ErrorDialog {
+    /// The game's "Failed to initalize authentication interface" box: Steam
+    /// isn't running or isn't signed in, and the game exits once it's closed.
+    pub fn is_steam_auth_failure(&self) -> bool {
+        self.lines
+            .join(" ")
+            .to_lowercase()
+            .contains("authentication interface")
+    }
+
+    /// A Visual C++ "Assertion failed!" box, such as the Anniversary
+    /// engine's `!m_bMounted` one raised as a game without Steam exits.
+    pub fn is_assertion_failure(&self) -> bool {
+        self.lines
+            .join(" ")
+            .to_lowercase()
+            .contains("assertion failed")
+    }
+
+    /// HLAE's own question while it starts the game, "Image injection
+    /// problem. Continue waiting?": the game is still there, and Yes goes on
+    /// with it. HLAE's other boxes come once it has given up. A translated
+    /// HLAE's question isn't recognised.
+    pub fn is_injection_question(&self) -> bool {
+        self.lines
+            .join(" ")
+            .to_lowercase()
+            .contains("continue waiting?")
+    }
+
     /// The whole box on one line, for the log.
     pub fn full_text(&self) -> String {
         format!("\"{}\": {}", self.title, self.lines.join(" | "))
@@ -34,8 +67,8 @@ impl ErrorDialog {
     pub fn summary(&self) -> String {
         let text = self.lines.join(" ");
         let lower = text.to_lowercase();
-        if lower.contains("authentication interface") {
-            "The game closed because Steam isn't running or isn't signed in (\"Failed to initalize authentication interface\"). Start Steam, sign in, and try again.".to_string()
+        if self.is_steam_auth_failure() {
+            STEAM_AUTH_FAILURE_SUMMARY.to_string()
         } else if lower.contains("only one instance") {
             "Day of Defeat is already running, and it only allows one copy at a time. Close it and try again.".to_string()
         } else if lower.contains("afxhook error") || self.title.eq_ignore_ascii_case("HLAE Error") {
@@ -47,9 +80,9 @@ impl ErrorDialog {
                 .map(|c| format!(", code {}", c.trim()))
                 .unwrap_or_default();
             format!(
-                "HLAE couldn't attach to the game (AfxHook error{code}). Usually the game closed while HLAE was starting it: Steam not signed in, the game crashing at startup, or antivirus blocking HLAE."
+                "HLAE couldn't attach to the game (AfxHook error{code}). The game closed while HLAE was starting it, or opened without HLAE. Steam not signed in, the game crashing at startup, antivirus blocking HLAE or a damaged HLAE file can cause this."
             )
-        } else if lower.contains("assertion failed") {
+        } else if self.is_assertion_failure() {
             let expression = self
                 .lines
                 .iter()
@@ -242,6 +275,7 @@ mod tests {
             &["Failed to initalize authentication interface. Exiting..."],
         );
         assert!(steam.summary().contains("Steam isn't running"));
+        assert!(steam.is_steam_auth_failure());
 
         let hlae = dialog(
             "HLAE Error",
@@ -258,6 +292,9 @@ mod tests {
             "{}",
             hlae.summary()
         );
+        // HLAE lets the game go on when AfxHookGoldSrc.dll can't be loaded
+        // (code 13).
+        assert!(hlae.summary().contains("or opened without HLAE"));
 
         let assert_box = dialog(
             "Microsoft Visual C++ Runtime Library",
@@ -270,6 +307,23 @@ mod tests {
             assert_box.summary(),
             "The game stopped on one of its own internal checks (\"Assertion failed\": !m_bMounted)."
         );
+        assert!(!hlae.is_steam_auth_failure());
+        assert!(!assert_box.is_steam_auth_failure());
+        assert!(assert_box.is_assertion_failure());
+        assert!(!steam.is_assertion_failure());
+        assert!(!hlae.is_assertion_failure());
+    }
+
+    /// HLAE's question (its Loader.cs) is told from its errors.
+    #[test]
+    fn hlaes_injection_question_is_told_from_its_errors() {
+        let question = dialog(
+            "injector Warning",
+            &["Image injection problem.\nContinue waiting?"],
+        );
+        assert!(question.is_injection_question());
+        let error = dialog("HLAE Error", &["AfxHook error", "Code:", "1"]);
+        assert!(!error.is_injection_question());
     }
 
     #[test]

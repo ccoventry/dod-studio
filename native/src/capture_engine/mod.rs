@@ -20,16 +20,24 @@ mod markers;
 mod obs_capture;
 mod preflight;
 mod processes;
+mod stall;
+mod stop;
 mod watch;
 mod workspace;
 
-pub use markers::ClipSummary;
+pub use game::batch_game_pid;
+/// For the open game's sort, which lets the freeze lines through (#2404).
+pub(crate) use markers::is_game_freeze;
+/// For OBS mode's take folders, which move past a skipped demo's.
+pub(crate) use markers::skipped_demo;
+pub use markers::{BatchProblem, ClipSummary, GameFreeze};
 use std::path::PathBuf;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
     mpsc::{Receiver, Sender},
 };
+pub use stop::{StopCause, StopReason};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CaptureJob {
@@ -46,6 +54,9 @@ pub enum EngineEvent {
     /// Posted when the cancellation token is raised mid-batch.
     /// Signals the GUI to reset the running flag and show a cancelled message.
     Cancelled,
+    /// The batch was stopped for a reason of its own, not by the user's
+    /// Cancel (#1685): kept apart so the log and toasts say what happened.
+    StoppedFor(StopReason),
     /// A demo in the batch has started playing, read from its `DEMO_START`
     /// console marker: (job_idx, total_jobs, clip_count), 1-based job_idx.
     /// Read from the engine console log, which `-condebug` produces on every
@@ -78,6 +89,19 @@ pub enum EngineEvent {
     /// OBS mode: OBS started recording a clip after the clip's first frame
     /// (#1109), so its take is missing the opening and isn't captured.
     ObsStartedLate(crate::obs::LateStart),
+    /// OBS mode: OBS's stop failed at a clip's end and its take, at this
+    /// folder, was salvaged (#2066): cut off where OBS's recording ended, so
+    /// it isn't captured. Sent before the clip's `ClipRecorded`.
+    ObsSalvaged(std::path::PathBuf),
+    /// OBS mode: the recording of the clip whose take folder this is did not
+    /// start (#2271), so nothing was recorded for it and it isn't captured,
+    /// whatever its folder holds. Sent at the clip's trigger, before its
+    /// `ClipStarted`.
+    ObsNotRecorded(std::path::PathBuf),
+    /// OBS mode, a warning to show: as the batch starts, that some of the
+    /// user's own sound isn't muted (`obs::own_sound`), and as it ends, that
+    /// their OBS setup could not be put back yet (`obs::borrowed`).
+    ObsWarning(String),
     /// hl.exe went away by itself mid-batch: closed (quit, ALT+F4, End
     /// Process) or crashed. Sent just before the `Error` that ends the batch,
     /// so the clip it cut short says the game closed.
@@ -90,6 +114,13 @@ pub enum EngineEvent {
     /// build of their map they were recorded on, and builds that couldn't be
     /// put in place (#1547), one plain line each, for a warning toast.
     MapBuildWarnings(Vec<String>),
+    /// The hook's batch skipped a demo, and why (#2025): its clips have no
+    /// takes. Also sent, with no demo, when the batch file could not be read.
+    BatchProblem(BatchProblem),
+    /// The hook saw the game draw no frame for its hang threshold (20 s by
+    /// default), or frames come back after such a freeze (#2388). A warning
+    /// only: the batch goes on waiting.
+    GameFreeze(GameFreeze),
 }
 
 /// The hook batch command that asks for `hold` (true) or `go` (false), #861.
@@ -119,36 +150,41 @@ struct Batch {
     hl_path: Arc<PathBuf>,
     tx: Sender<EngineEvent>,
     cancel_token: Arc<AtomicBool>,
+    stop_cause: Arc<StopCause>,
     config: crate::patch::PatcherConfig,
     drive_headroom: Vec<crate::patch::DriveHeadroom>,
-    obs_take_folders: Vec<PathBuf>,
+    obs_take_folders: crate::obs::TakeFolders,
     runtime_batch: Option<crate::patch::runtime_batch::RuntimeBatch>,
     batch_start: Arc<crate::game_handoff::BatchStart>,
     hold: Arc<AtomicBool>,
     map_demos: Vec<PathBuf>,
 }
 
-// One-call seam where every argument is independent; a params struct would exist only to satisfy the lint.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one-call seam where every argument is independent; a params struct would exist only to satisfy the lint"
+)]
 pub fn spawn_capture_engine(
     jobs: Vec<CaptureJob>,
     hl_path: Arc<PathBuf>,
     tx: Sender<EngineEvent>,
     cancel_token: Arc<AtomicBool>,
+    // Why the cancel flag was raised, when it wasn't the user (#1685).
+    stop_cause: Arc<StopCause>,
     config: crate::patch::PatcherConfig,
     // Final per-drive headroom `build_batch_queue` already computed for every
-    // drive this batch touches (see `native/src/patch/builder.rs`) — the
+    // drive this batch touches (see `native/src/patch/builder/alloc.rs`) — the
     // pre-launch check re-validates these same numbers instead of
     // re-querying disk space itself for just the primary export dir.
     drive_headroom: Vec<crate::patch::DriveHeadroom>,
-    // Each planned block's take folder, in the order the batch will record
-    // them — the same flattened order the capture manifest uses.
+    // Each planned block's take folder, by demo and in the order the batch
+    // will record them.
     //
     // Only read in `CaptureMode::Obs`, where the engine has to know where a
     // block's output belongs *before* the recording starts, so OBS can be
     // pointed straight at it. In every other mode HLAE decides that from
     // `mirv_movie_filename` and this is empty.
-    obs_take_folders: Vec<PathBuf>,
+    obs_take_folders: crate::obs::TakeFolders,
     // The hook's batch file (`patch::runtime_batch`), when this batch runs on
     // the original demos from the hook DLL instead of patched copies (#434).
     // `jobs` is then empty: nothing is patched into `dod/`, the game starts on
@@ -171,6 +207,7 @@ pub fn spawn_capture_engine(
         hl_path,
         tx,
         cancel_token,
+        stop_cause,
         config,
         drive_headroom,
         obs_take_folders,
@@ -282,22 +319,16 @@ fn run_batch(batch: Batch) {
     leftovers.launched();
 
     let drop_poller = feed.drop_poller.take();
+    let obs_session = feed.obs_session.take();
     let mut watch = watch::BatchWatch::new(
-        watch::WatchInputs {
-            tx,
-            cancel_token: &batch.cancel_token,
-            hold: &batch.hold,
-            batch_start: &batch.batch_start,
-            obs_mode: feed.obs_mode,
-            hook_runs_batch: batch.runtime_batch.is_some(),
-            reuse_game: game.reuse_game,
-            marker_rx: &feed.marker_rx,
-            log_path: &feed.log_path,
-            log_len_before_launch: feed.log_len_before_launch,
-            done_marker: &game.dummy_path,
-            exit_trigger: &workspace.exit_trigger,
-        },
-        feed.obs_session.take(),
+        watch_inputs(
+            &batch,
+            &feed,
+            game.reuse_game,
+            &game.dummy_path,
+            &workspace.exit_trigger,
+        ),
+        obs_session,
         game.child,
         game::BatchGame::new(game.games_before_launch, game.reuse_game),
         game.handoff,
@@ -318,12 +349,38 @@ fn run_batch(batch: Batch) {
     let cancelled = || batch.cancel_token.load(Ordering::Relaxed);
     send_batch_end(
         tx,
-        batch_end(watch.failure_reason.take(), cancelled),
+        batch_end(watch.failure_reason.take(), cancelled, watch.stop_reason()),
         &files,
     );
     // The game may still be closing, or kept open after the batch: the
     // builds stay until no game runs (`build_placement`).
     map_builds.release_after_game(std::time::Duration::ZERO);
+}
+
+/// What the poll loop is given of the batch and its markers.
+fn watch_inputs<'a>(
+    batch: &'a Batch,
+    feed: &'a MarkerFeed,
+    reuse_game: Option<u32>,
+    done_marker: &'a std::path::Path,
+    exit_trigger: &'a std::path::Path,
+) -> watch::WatchInputs<'a> {
+    watch::WatchInputs {
+        tx: &batch.tx,
+        cancel_token: &batch.cancel_token,
+        stop_cause: &batch.stop_cause,
+        hold: &batch.hold,
+        batch_start: &batch.batch_start,
+        obs_mode: feed.obs_mode,
+        hook_runs_batch: batch.runtime_batch.is_some(),
+        clip_lengths: batch.runtime_batch.as_ref().map(|b| &b.clip_lengths),
+        reuse_game,
+        marker_rx: &feed.marker_rx,
+        log_path: &feed.log_path,
+        log_len_before_launch: feed.log_len_before_launch,
+        done_marker,
+        exit_trigger,
+    }
 }
 
 /// Whether the batch runs in the game that is open already (#725).
@@ -409,7 +466,11 @@ fn start_marker_feed(
                 obs_session = Some(session);
                 drop_poller = poller;
             }
-            Err(problem) => {
+            Err(obs_capture::StartFailed::Cancelled) => {
+                let _ = tx.send(EngineEvent::Cancelled);
+                return None;
+            }
+            Err(obs_capture::StartFailed::Problem(problem)) => {
                 abort(tx, &problem);
                 return None;
             }
@@ -444,24 +505,57 @@ fn stop_markers(
     feed: &MarkerFeed,
     drop_poller: Option<crate::obs::DropPoller>,
 ) {
-    let late = markers::late_markers(&feed.marker_rx, markers::LATE_MARKERS);
-    for event in late.iter().filter_map(markers::marker_event) {
-        let _ = tx.send(event);
-    }
+    let session = send_this_batchs_late_markers(tx, watch, &feed.marker_rx);
     if watch.game_closed {
         let _ = tx.send(EngineEvent::GameClosed);
     }
-    if let Some(session) = watch.obs_session.take() {
-        obs_capture::finish(
-            session,
-            &late,
-            &feed.marker_rx,
-            &feed.tail_cancel,
-            drop_poller,
-            tx,
-        );
+    if let Some(session) = session {
+        obs_capture::finish(session, &feed.marker_rx, &feed.tail_cancel, drop_poller, tx);
     }
     feed.tail_cancel.store(true, Ordering::Relaxed);
+}
+
+/// Reads the late markers and sends this batch's ([`send_late_markers`]),
+/// leaving out what an open game's earlier batch left (#725). What a source
+/// still holds inside its grace is not sent, only counted in the activity
+/// log: the batch is over, and that soon after the first line the source
+/// brought once the start went it recorded no clip whose end could be in
+/// it. The freeze lines held among it are the game's word on this batch,
+/// no earlier batch's lines, so they go on last
+/// ([`crate::game_handoff::GameHandoff::take_held_freezes`]). Gives back
+/// the OBS session.
+fn send_this_batchs_late_markers(
+    tx: &Sender<EngineEvent>,
+    watch: &mut watch::BatchWatch,
+    marker_rx: &std::sync::mpsc::Receiver<crate::obs::Marker>,
+) -> Option<crate::obs::ObsSession> {
+    let late = markers::late_markers(marker_rx, markers::LATE_MARKERS);
+    let mut late = watch.leave_out_earlier(late);
+    late.extend(watch.take_held_freezes());
+    watch.log_held_lines_dropped();
+    let mut session = watch.obs_session.take();
+    send_late_markers(tx, session.as_mut(), &late);
+    session
+}
+
+/// Sends each late marker's event, in order. In OBS mode the session is fed
+/// each marker first, so a clip whose `STOP_RECORD` came late and whose
+/// stop failed reports its salvage before its `ClipRecorded`: Render While
+/// Capturing never starts settling a take it doesn't yet know is cut off
+/// (#2066).
+fn send_late_markers(
+    tx: &Sender<EngineEvent>,
+    mut session: Option<&mut crate::obs::ObsSession>,
+    late: &[crate::obs::Marker],
+) {
+    for marker in late {
+        if let Some(session) = session.as_deref_mut() {
+            obs_capture::feed_marker(session, marker, tx);
+        }
+        if let Some(event) = markers::marker_event(marker) {
+            let _ = tx.send(event);
+        }
+    }
 }
 
 /// Removes what the launched batch left and sends its last event: a failure
@@ -476,6 +570,10 @@ fn send_batch_end(tx: &Sender<EngineEvent>, end: BatchEnd, files: &workspace::Ba
             files.remove_with_demo_copies();
             let _ = tx.send(EngineEvent::Cancelled);
         }
+        BatchEnd::Stopped(reason) => {
+            files.remove_with_demo_copies();
+            let _ = tx.send(EngineEvent::StoppedFor(reason));
+        }
         BatchEnd::Finished => {
             files.remove();
             let _ = tx.send(EngineEvent::Finished("Batch Queue".into()));
@@ -489,15 +587,25 @@ fn send_batch_end(tx: &Sender<EngineEvent>, end: BatchEnd, files: &workspace::Ba
 enum BatchEnd {
     Failed(String),
     Cancelled,
+    /// Stopped by the app for `reason`, not by the user (#1685).
+    Stopped(StopReason),
     Finished,
 }
 
-/// A failure counts unless the user cancelled: a cancel ends the game,
-/// which can look like a failure from out here.
-fn batch_end(failure_reason: Option<String>, cancelled: impl Fn() -> bool) -> BatchEnd {
-    match failure_reason.filter(|_| !cancelled()) {
+/// A failure counts unless the batch was stopped: a stop ends the game, which
+/// can look like a failure from out here. A stop with a reason of its own
+/// (`stop`) is that, not the user's Cancel.
+fn batch_end(
+    failure_reason: Option<String>,
+    stopped: impl Fn() -> bool,
+    stop: Option<StopReason>,
+) -> BatchEnd {
+    match failure_reason.filter(|_| !stopped()) {
         Some(reason) => BatchEnd::Failed(reason),
-        None if cancelled() => BatchEnd::Cancelled,
+        None if stopped() => match stop {
+            Some(reason) => BatchEnd::Stopped(reason),
+            None => BatchEnd::Cancelled,
+        },
         None => BatchEnd::Finished,
     }
 }
@@ -531,6 +639,50 @@ mod tests {
             "dod_x",
         );
         (root, demo, slot)
+    }
+
+    /// The poll loop hears how long each clip of a batch the hook runs
+    /// records, without which a long OBS clip passes for a frozen game. A
+    /// patched batch has breadcrumbs instead.
+    #[test]
+    fn the_poll_loop_is_given_a_hook_batchs_clip_lengths() {
+        use crate::patch::runtime_batch::RuntimeBatch;
+        let text = "demo\ta.dem\n\
+            at\t10.000\techo \"[dod-studio] START_RECORD - Tick 900\"\n\
+            at\t430.000\techo \"[dod-studio] STOP_RECORD - Tick 42900\"\n";
+        let mut batch = Batch {
+            jobs: Vec::new(),
+            hl_path: Arc::default(),
+            tx: std::sync::mpsc::channel().0,
+            cancel_token: Arc::default(),
+            stop_cause: Arc::default(),
+            config: crate::patch::PatcherConfig::default(),
+            drive_headroom: Vec::new(),
+            obs_take_folders: crate::obs::TakeFolders::default(),
+            runtime_batch: Some(RuntimeBatch::new("batch.txt".into(), text)),
+            batch_start: Arc::default(),
+            hold: Arc::default(),
+            map_demos: Vec::new(),
+        };
+        let feed = MarkerFeed {
+            obs_mode: true,
+            obs_session: None,
+            drop_poller: None,
+            marker_rx: std::sync::mpsc::channel().1,
+            tail_cancel: Arc::default(),
+            log_path: PathBuf::new(),
+            log_len_before_launch: 0,
+        };
+        let path = std::path::Path::new("");
+        let inputs = watch_inputs(&batch, &feed, None, path, path);
+        assert!(inputs.hook_runs_batch);
+        let lengths = inputs.clip_lengths.expect("a hook batch's lengths");
+        assert_eq!(lengths[&900], std::time::Duration::from_secs(420));
+
+        batch.runtime_batch = None;
+        let inputs = watch_inputs(&batch, &feed, None, path, path);
+        assert!(!inputs.hook_runs_batch);
+        assert_eq!(inputs.clip_lengths, None);
     }
 
     #[test]
@@ -618,14 +770,87 @@ mod tests {
     #[test]
     fn a_cancel_outranks_a_failure_and_a_clean_end_finishes() {
         assert_eq!(
-            batch_end(Some("hl.exe ended".into()), || false),
+            batch_end(Some("hl.exe ended".into()), || false, None),
             BatchEnd::Failed("hl.exe ended".into())
         );
         assert_eq!(
-            batch_end(Some("hl.exe ended".into()), || true),
+            batch_end(Some("hl.exe ended".into()), || true, None),
             BatchEnd::Cancelled
         );
-        assert_eq!(batch_end(None, || true), BatchEnd::Cancelled);
-        assert_eq!(batch_end(None, || false), BatchEnd::Finished);
+        assert_eq!(batch_end(None, || true, None), BatchEnd::Cancelled);
+        assert_eq!(batch_end(None, || false, None), BatchEnd::Finished);
+    }
+
+    #[test]
+    fn a_stop_for_room_ends_the_batch_as_that_not_as_a_cancel() {
+        let reason = StopReason::Room {
+            clip: 13,
+            why: "clip 13 needs 1.0 GB more on G:".into(),
+        };
+        assert_eq!(
+            batch_end(None, || true, Some(reason.clone())),
+            BatchEnd::Stopped(reason.clone())
+        );
+        // The cancel flag must be up: a reason left from a batch that
+        // finished does not turn its clean end into a stop.
+        assert_eq!(batch_end(None, || false, Some(reason)), BatchEnd::Finished);
+    }
+
+    /// Review of #2109: a clip whose `STOP_RECORD` came late, after the
+    /// batch's loop ended, and whose stop failed reports its salvage before
+    /// its `ClipRecorded`, as a clip mid-batch does; the late markers' events
+    /// still go out in order without a session.
+    #[test]
+    fn a_late_stop_marker_reports_its_salvage_before_the_clip_recorded() {
+        let root = crate::test_support::Scratch::new("engine_late_salvage");
+        let block = root.join("chain_01_b0");
+        let dest = block.join("take0000").join("all");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("2026-12-17 05-00-00.mp4"), b"x").unwrap();
+        let mut session =
+            crate::obs::ObsSession::recording_for_test(&dest, std::time::Instant::now());
+        let stop =
+            crate::obs::log_tail::parse_marker("[dod-studio] STOP_RECORD - Tick 900").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        send_late_markers(&tx, Some(&mut session), std::slice::from_ref(&stop));
+        let events: Vec<String> = rx.try_iter().map(|e| format!("{e:?}")).collect();
+        assert_eq!(
+            events,
+            [
+                format!("ObsSalvaged({block:?})"),
+                "ClipRecorded(Some(900))".to_string()
+            ]
+        );
+
+        send_late_markers(&tx, None, std::slice::from_ref(&stop));
+        let events: Vec<String> = rx.try_iter().map(|e| format!("{e:?}")).collect();
+        assert_eq!(events, ["ClipRecorded(Some(900))"]);
+    }
+
+    /// #2271: a clip whose recording did not start (here its take folder
+    /// can't be made) is reported at its trigger, ahead of its
+    /// `ClipStarted`, so the take check doesn't count it captured.
+    #[test]
+    fn a_clip_whose_recording_did_not_start_is_reported_not_recorded() {
+        let root = crate::test_support::Scratch::new("engine_not_recorded");
+        let block = root.join("chain_01_b0");
+        std::fs::create_dir_all(&block).unwrap();
+        std::fs::write(block.join("take0000"), b"x").unwrap();
+        let mut session = crate::obs::ObsSession::planned_for_test(vec![vec![block.clone()]]);
+        let parse = |line| crate::obs::log_tail::parse_marker(line).unwrap();
+        let markers = [
+            parse("[dod-studio] AUDIO_SYNC - Tick 800"),
+            parse("[dod-studio] START_RECORD - Tick 900"),
+        ];
+        let (tx, rx) = std::sync::mpsc::channel();
+        send_late_markers(&tx, Some(&mut session), &markers);
+        let events: Vec<String> = rx.try_iter().map(|e| format!("{e:?}")).collect();
+        assert_eq!(
+            events,
+            [
+                format!("ObsNotRecorded({block:?})"),
+                "ClipStarted(Some(900))".to_string()
+            ]
+        );
     }
 }

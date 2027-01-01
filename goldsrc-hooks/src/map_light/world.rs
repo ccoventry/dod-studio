@@ -17,8 +17,6 @@
 //! `tools/verify_map_light_offsets.py` checks every offset and stride here
 //! against both `hw.dll`s, and the 2017 one given its DLLs.
 
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::mem::{offset_of, size_of};
 
 use super::luxels::{MAX_STYLES, Surface};

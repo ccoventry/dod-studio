@@ -1,12 +1,81 @@
 // messages/settings.rs
-// Activity-log lines of settings that fall back or move a file
-// (`players_tab.rs`, `settings_manager.rs`, `project_convert.rs`) (#237).
+// Activity-log lines of settings that are saved, fall back or move a file
+// (`settings_cmd.rs`, `players_tab.rs`, `settings_manager.rs`,
+// `project_convert.rs`, `executable_paths_cmd.rs`, `lib.rs`) (#237).
 
 use std::fmt::Display;
+use std::path::Path;
+
+use native::shared::paths::{APPDATA_DIR_NAME, AppDataMigration, LEGACY_APPDATA_DIR_NAME};
+use native::utils::plural::counted;
+
+pub const SAVED: &str = "[settings] saved";
+
+/// What moving the app's data to its new folder did at this start (#257).
+pub fn appdata_moved(migration: &AppDataMigration) -> String {
+    format!(
+        "📁 **Settings** — moved {} from %APPDATA%\\{} to %APPDATA%\\{}{}{} (#257)",
+        counted(migration.moved.len(), "item", "items"),
+        LEGACY_APPDATA_DIR_NAME,
+        APPDATA_DIR_NAME,
+        if migration.skipped.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; left {} already present at the destination",
+                migration.skipped.len()
+            )
+        },
+        if migration.failed.is_empty() {
+            String::new()
+        } else {
+            format!("; FAILED to move {:?}", migration.failed)
+        },
+    )
+}
+
+/// HLAE's `ini` now names Studio's `ffmpeg`.
+pub fn hlae_ffmpeg_linked(ini: &Path, ffmpeg: &Path) -> String {
+    format!(
+        "[hlae-ffmpeg] wrote {} pointing at {} — HLAE can now spawn FFmpeg for `mirv_movie_ffmpeg`.",
+        ini.display(),
+        ffmpeg.display()
+    )
+}
 
 /// Settings migration 3 changed a used table's POV fallback (#1322).
 pub const POV_OWN_SPRAY_RETIRED: &str =
     "[settings] POV fallback spray: \"Their own spray\" is gone, so it is now \"No spray\" (#1322)";
+
+/// Studio gave the hints notice once, and a list held `ds_hud_hide_hints`
+/// (#1819).
+pub const HINTS_FOLLOW_AH_LISTS_RENAMED: &str = "[settings] Told the user once: the ds_hud_hide_hints in your lists is now ds_hud_hide_mg_hint (MG prompt only), and ds_hud_hints_follow_ah 1 with _ah 0 hides a demo's hints (#1819)";
+
+/// Studio gave the hints notice once; no list held the old name (#1819).
+pub const HINTS_FOLLOW_AH: &str = "[settings] Told the user once: ds_hud_hide_hints is now ds_hud_hide_mg_hint (MG prompt only), and ds_hud_hints_follow_ah 1 with _ah 0 hides a demo's hints (#1819)";
+
+/// The settings file at `path` exists but couldn't be loaded (`why`), so
+/// Studio starts with a fresh install's settings (#1820), except that it does
+/// not finish clips by itself (#440). `copy` is where the
+/// next save copies the file first, when it does; else that save replaces it.
+pub fn file_unreadable_reset(path: &Path, why: impl Display, copy: Option<&Path>) -> String {
+    let keep = match copy {
+        Some(copy) => format!(
+            "it is copied to {} before Studio next saves the settings",
+            copy.display()
+        ),
+        None => "copy it somewhere now to keep it: Studio's next save of the settings replaces it"
+            .to_string(),
+    };
+    format!(
+        "⚠️ **Settings** — {} couldn't be read ({why}), so Studio started with a new install's settings, but leaves finishing clips off and render colours as in older versions; {keep}.",
+        path.display()
+    )
+}
+
+/// `file_unreadable_reset`'s reason for a file that opened but isn't a
+/// settings object.
+pub const NOT_A_SETTINGS_OBJECT: &str = "it isn't a JSON settings object";
 
 pub fn players_table_not_written(err: impl Display) -> String {
     format!("⚠️ **Players** — {err}. The game keeps the table it last read.")
@@ -27,6 +96,60 @@ pub fn windows_drive_keep_free(bytes: u64) -> String {
     )
 }
 
+/// Saved values this build can't read (a newer version's, or a damaged
+/// file's), at these JSON pointers: they load as the default and are
+/// written back until changed (#1580).
+pub fn values_kept_unread(paths: &[&str]) -> String {
+    format!(
+        "[settings] {} can't be read by this version (a newer version's, or a damaged file) and {} the default; {} in the file until changed: {}",
+        native::utils::plural::counted(paths.len(), "saved value", "saved values"),
+        native::utils::plural::plural(paths.len(), "shows", "show"),
+        native::utils::plural::plural(paths.len(), "it stays", "they stay"),
+        paths.join(", ")
+    )
+}
+
+/// The copy made before this save replaced a file from an older build or
+/// an unreadable one (#1580, `settings_backup.rs`).
+pub fn backed_up(copy: &Path) -> String {
+    format!(
+        "[settings] Copied the settings file to {} before saving over it",
+        copy.display()
+    )
+}
+
+/// `err` is `file_replace`'s text, which names the path.
+pub fn backup_failed(err: impl Display) -> String {
+    format!("⚠️ **Settings** — couldn't write a copy of the settings: {err}")
+}
+
+/// This version's copy, set aside before a save after another version
+/// saved the file without a field the copy has (#1580).
+pub fn copy_set_aside(aside: &Path) -> String {
+    format!(
+        "[settings] Another version saved the settings without some of this version's: kept this version's last copy as {}",
+        aside.display()
+    )
+}
+
+pub fn copy_not_written(copy: &Path, err: impl Display) -> String {
+    format!("couldn't write {}: {err}", copy.display())
+}
+
+pub fn copy_removed(copy: &Path) -> String {
+    format!(
+        "[settings] Removed the old settings copy {}",
+        copy.display()
+    )
+}
+
+pub fn copy_not_removed(copy: &Path, err: impl Display) -> String {
+    format!(
+        "⚠️ **Settings** — couldn't remove the old settings copy {}: {err}",
+        copy.display()
+    )
+}
+
 pub fn project_switched(from: impl Display, to: impl Display) -> String {
     format!("📁 **Project** — switched {from} to {to}")
 }
@@ -37,6 +160,7 @@ mod tests {
 
     #[test]
     fn settings_lines_keep_their_wording() {
+        assert_eq!(SAVED, "[settings] saved");
         assert_eq!(
             players_table_not_written("x"),
             "⚠️ **Players** — x. The game keeps the table it last read."
@@ -48,6 +172,30 @@ mod tests {
         assert_eq!(
             project_switched("a", "b"),
             "📁 **Project** — switched a to b"
+        );
+        assert_eq!(
+            hlae_ffmpeg_linked(Path::new("ffmpeg.ini"), Path::new("ffmpeg.exe")),
+            "[hlae-ffmpeg] wrote ffmpeg.ini pointing at ffmpeg.exe — HLAE can now spawn FFmpeg for `mirv_movie_ffmpeg`."
+        );
+    }
+
+    #[test]
+    fn the_moved_data_folder_line_names_what_stayed_and_what_failed() {
+        let mut migration = AppDataMigration {
+            moved: vec!["settings.json".to_string()],
+            ..Default::default()
+        };
+        assert_eq!(
+            appdata_moved(&migration),
+            r"📁 **Settings** — moved 1 item from %APPDATA%\dod-tools to %APPDATA%\dod-studio (#257)"
+        );
+        migration.skipped.push("logs/a.md".to_string());
+        migration
+            .failed
+            .push(("b".to_string(), "in use".to_string()));
+        assert_eq!(
+            appdata_moved(&migration),
+            r#"📁 **Settings** — moved 1 item from %APPDATA%\dod-tools to %APPDATA%\dod-studio; left 1 already present at the destination; FAILED to move [("b", "in use")] (#257)"#
         );
     }
 }

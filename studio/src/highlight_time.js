@@ -1,5 +1,5 @@
 // highlight_time.js
-// The Time and Dur. columns on Highlight Details.
+// The time and duration on a Highlight Details card.
 //
 // start_tick/end_tick are frame-record indices, not seconds x tickrate.
 // Records are not evenly spaced (more around map changes and loading), so
@@ -39,4 +39,16 @@ export function highlightDurationSeconds(streak, tickrate) {
     return Math.max(kills[end][1] - kills[start][1], 0);
   }
   return (streak.end_tick - streak.start_tick) / (tickrate || 100);
+}
+
+/**
+ * Seconds on the demo player's clock at the last selected kill, or null for
+ * a highlight saved before viewdemo_times existed (it has no clock to compare
+ * with a damage point's).
+ */
+export function highlightEndSeconds(streak) {
+  const times = streak.viewdemo_times || [];
+  if (times.length === 0) return null;
+  const { end } = selectedRange(streak);
+  return times[Math.min(end, times.length - 1)];
 }

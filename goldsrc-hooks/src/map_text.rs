@@ -245,11 +245,8 @@ pub(crate) fn level_name() -> Option<String> {
 }
 
 fn fnv1a(bytes: &[u8]) -> u32 {
-    let hash = bytes.iter().fold(0x811c_9dc5_u32, |h, &b| {
-        (h ^ b as u32).wrapping_mul(0x0100_0193)
-    });
     // 0 is "nothing loaded yet".
-    hash.max(1)
+    analysis::fnv1a::fnv1a32(&[bytes]).max(1)
 }
 
 /// The entity lump of the BSP at `path`, reading only the header and the lump.

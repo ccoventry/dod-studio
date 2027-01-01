@@ -23,15 +23,23 @@ export const REPORT_TEXT_NAME = 'report.txt';
 
 /** The label each kind of report asks for. GitHub applies it only for
  *  people who may label issues; for others the page ignores it. */
-export const ISSUE_LABELS = { problem: 'bug', suggestion: 'enhancement' };
+const ISSUE_LABELS = { problem: 'bug', suggestion: 'enhancement' };
 
 /** Which logs are ticked for where a problem happened. A suggestion ticks
  *  none (#934's table). */
 const PRETICKED_KINDS = {
   studio: ['activity_log'],
-  game: ['hook_log', 'activity_log'],
-  capture: ['activity_log', 'hook_log'],
+  game: ['hook_log', 'activity_log', 'console_log'],
+  capture: ['activity_log', 'hook_log', 'console_log'],
 };
+
+/** The ID of the crash a report is about, or null. `crash` is what the crash
+ *  prompt opened the dialog with ({ id, text }); once the line that names the
+ *  crash is gone from `description`, the report is about something else. */
+export function crashIdFor(crash, description) {
+  const line = String(crash?.text || '').split('\n')[0];
+  return line && String(description || '').includes(line) ? crash.id : null;
+}
 
 /** The files the dialog lists for `kind`: a crash dump only on a problem. */
 export function visibleFiles(files, kind) {
@@ -100,9 +108,10 @@ function missingLines(missing) {
 /**
  * The whole report as text: report.txt in the zip and what is copied for
  * sending without GitHub. `files` are the ticked ones still there when it
- * is saved; `missing` names the ticked ones that were gone.
+ * is saved; `missing` names the ticked ones that were gone. `discordName` is
+ * given only for a report sent to DoD Studio.
  */
-export function reportText({ kind, where, description, versions, files, missing }) {
+export function reportText({ kind, where, description, versions, files, missing, discordName }) {
   const R = STRINGS.REPORT;
   const attached = (files || []).length ? files.map(fileLine) : [R.TEXT_NO_FILES];
   return [
@@ -110,6 +119,7 @@ export function reportText({ kind, where, description, versions, files, missing 
     '',
     '---',
     ...detailLines({ kind, where, versions }),
+    ...(discordName ? [R.textDiscord(discordName)] : []),
     '',
     `${R.TEXT_FILES}:`,
     ...attached,
@@ -189,4 +199,14 @@ export const GITHUB_ATTACHMENT_LIMIT_BYTES = 25 * 1024 * 1024;
 /** Whether a saved zip is over GitHub's attachment limit. */
 export function tooBigForGitHub(zipBytes) {
   return (Number(zipBytes) || 0) > GITHUB_ATTACHMENT_LIMIT_BYTES;
+}
+
+/** Whether two snapshots of the dialog's form ({ description, kind, where,
+ *  ticked, discordName }) hold the same report: the text, both picks, the
+ *  Discord name and the same ticked files in any order. Start a new report shows only while the form
+ *  is what the last zip holds (#1621). */
+export function sameReportForm(a, b) {
+  if (!a || !b) return false;
+  const ticks = (f) => [...(f.ticked || [])].sort().join('\n');
+  return a.description === b.description && (a.discordName || '') === (b.discordName || '') && a.kind === b.kind && a.where === b.where && ticks(a) === ticks(b);
 }

@@ -5,9 +5,7 @@
 // (native::hlcr::combine). The Rough Cut page idea (#585) builds on this.
 
 import { listen } from '@tauri-apps/api/event';
-import { save } from '@tauri-apps/plugin-dialog';
-import { pickPath } from './pick_path.js';
-import { whileDialogOpens } from './dialog_wait.js';
+import { pickPath, pickSaveFile } from './pick_path.js';
 import { combinePlan, combineClips, combineCancel, revealInExplorer } from './ipc_bridge.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
@@ -26,7 +24,7 @@ export function isCombineRunning() {
 }
 
 /** Adds `paths` to `list`, leaving out any already in it (case-insensitive). */
-export function addClips(list, paths) {
+function addClips(list, paths) {
   const seen = new Set(list.map((p) => p.toLowerCase()));
   const out = [...list];
   for (const p of paths || []) {
@@ -39,7 +37,7 @@ export function addClips(list, paths) {
 }
 
 /** `list` with the clip at `index` moved by `delta` (kept in range). */
-export function moveClip(list, index, delta) {
+function moveClip(list, index, delta) {
   const to = Math.max(0, Math.min(list.length - 1, index + delta));
   if (to === index) return list;
   const out = [...list];
@@ -50,7 +48,7 @@ export function moveClip(list, index, delta) {
 
 /** Where the joined video goes by default: beside the first clip, named
  *  after it, in its container when nothing is re-encoded, else MP4. */
-export function defaultOutput(first, streamCopy) {
+function defaultOutput(first, streamCopy) {
   const name = fileNameOf(first);
   const dot = name.lastIndexOf('.');
   const stem = dot > 0 ? name.slice(0, dot) : name;
@@ -113,7 +111,8 @@ export function initCombineClips({ finishedRenders, ffmpegPath }) {
       plan = result;
       planEl.textContent = result.stream_copy
         ? STRINGS.COMBINE.planCopy(clockRound(result.total_secs))
-        : STRINGS.COMBINE.planEncode(clockRound(result.total_secs), result.clips[0].width, result.clips[0].height, result.clips[0].fps);
+        // Made even, as the backend does (combine.rs): H.264 takes no odd size.
+        : STRINGS.COMBINE.planEncode(clockRound(result.total_secs), result.clips[0].width & ~1, result.clips[0].height & ~1, result.clips[0].fps);
     } catch (err) {
       if (token !== planToken) return;
       planEl.textContent = STRINGS.COMBINE.planFailed(err);
@@ -195,11 +194,11 @@ export function initCombineClips({ finishedRenders, ffmpegPath }) {
     if (!plan || clips.length < 2) return;
     let output;
     try {
-      output = await whileDialogOpens(() => save({
+      output = await pickSaveFile({
         title: STRINGS.COMBINE.SAVE_TITLE,
         defaultPath: defaultOutput(clips[0], plan.stream_copy),
         filters: [{ name: STRINGS.COMBINE.VIDEO_FILTER, extensions: VIDEO_EXTENSIONS }],
-      }));
+      });
     } catch (err) {
       console.error('Choosing where to save the combined video failed:', err);
       return;
@@ -214,7 +213,7 @@ export function initCombineClips({ finishedRenders, ffmpegPath }) {
       await combineClips(clips, output, ffmpegPath());
       outcome = 'saved';
       showToast(STRINGS.COMBINE.saved(fileNameOf(output)), 'success', 6000, {
-        action: { label: STRINGS.COMBINE.SHOW_FILE, onClick: () => revealInExplorer(output).catch(() => {}) },
+        action: { label: STRINGS.COMBINE.SHOW_FILE, onClick: () => revealInExplorer(output).catch(() => {}) }, // revealInExplorer already toasts and logs the failure
       });
     } catch (err) {
       // ipc_bridge already said why (and nothing for a cancel).
@@ -225,7 +224,7 @@ export function initCombineClips({ finishedRenders, ffmpegPath }) {
       if (statusEl) statusEl.textContent = endText(outcome, Date.now() - startedAt);
     }
   });
-  cancelBtn.addEventListener('click', () => combineCancel().catch(() => {}));
+  cancelBtn.addEventListener('click', () => combineCancel().catch(() => {})); // best-effort cancel: the job ends or fails by itself, nothing to add
 
   listen('combine_progress', (event) => {
     if (!running) return;

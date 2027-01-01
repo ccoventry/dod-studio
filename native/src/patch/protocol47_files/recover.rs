@@ -49,7 +49,7 @@ use crate::sys::file_move::move_no_replace;
 
 /// A step cut short that could not be finished now, and why in words, with
 /// the record entry it is, for its Forget (#1561).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Waiting {
     pub path: PathBuf,
     pub why: String,
@@ -293,6 +293,16 @@ pub fn sweep_part_files<'a>(
     named: &HashSet<String>,
     now: SystemTime,
 ) -> Swept {
+    sweep_part_files_named(folders, &|_| true, named, now)
+}
+
+/// [`sweep_part_files`], only for the part files whose name `wanted` picks.
+pub(crate) fn sweep_part_files_named<'a>(
+    folders: impl IntoIterator<Item = &'a Path>,
+    wanted: &dyn Fn(&str) -> bool,
+    named: &HashSet<String>,
+    now: SystemTime,
+) -> Swept {
     let mut running: Option<sysinfo::System> = None;
     let mut swept = Swept::default();
     for folder in folders {
@@ -301,7 +311,8 @@ pub fn sweep_part_files<'a>(
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            let Some(pid) = part_file_pid(&entry.file_name().to_string_lossy()) else {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(pid) = part_file_pid(&name).filter(|_| wanted(&name)) else {
                 continue;
             };
             if named.contains(&comparable_path(&path)) {

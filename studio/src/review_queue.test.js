@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildReviewQueue, applyReviewAnswer, applyReviewEdit, fastForwardGap, MIN_FAST_FORWARD_GAP, REVIEW_COVERS, coveredByReview, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS, REVIEW_ORDER, reviewKills } from './review_queue.js';
+import { buildReviewQueue, countForReview, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, MIN_FAST_FORWARD_GAP, REVIEW_COVERS, coveredByReview, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS, REVIEW_ORDER, reviewKills } from './review_queue.js';
 import { streakUid } from './take_index.js';
 
 const streak = (overrides = {}) => ({
@@ -104,14 +104,14 @@ describe('HLTV demos in a review (#822)', () => {
 });
 
 describe('Review highlights queue (#623)', () => {
-  it('takes only ticked demos, in queue order, each demo by time', () => {
+  it('takes only the demos asked for, in the order asked for, each demo by time (#1741)', () => {
     const late = streak({ kills: [[900, 90, 'K98']], viewdemo_times: [120], kill_count: 1 });
     const early = streak();
     const demos = [demo('a.dem', [late, early]), demo('b.dem', [streak()]), demo('c.dem', [streak()])];
     const { highlights, skipped } = buildReviewQueue(demos, ['c.dem', 'a.dem']);
     expect(skipped).toBe(0);
     expect(highlights.map((h) => [h.demo, h.kill_times[0]])).toEqual([
-      ['a.dem', 40.5], ['a.dem', 120], ['c.dem', 40.5],
+      ['c.dem', 40.5], ['a.dem', 40.5], ['a.dem', 120],
     ]);
   });
 
@@ -137,6 +137,42 @@ describe('Review highlights queue (#623)', () => {
     const { highlights, skipped } = buildReviewQueue(demos, ['a.dem']);
     expect(highlights.map((h) => h.kill_times)).toEqual([[1]]);
     expect(skipped).toBe(1);
+  });
+});
+
+describe('countForReview', () => {
+  const marks = [undefined, 'Keep', 'Maybe', 'Skip', 'Keep'];
+  const many = (offset) => marks.map((curation, i) =>
+    streak({ curation, selected: i % 2 === 0, kills: [[offset + i, i, 'K98']], viewdemo_times: [i + 1], target_player: i % 2 ? 'm00cat' : 'stealth' }));
+  const old = streak({ curation: 'Keep', viewdemo_times: [], kills: [[7, 7, 'K98']] });
+  const demos = [
+    demo('a.dem', [...many(0), old]),
+    { path: 'h.dem', is_pov: false, local_player_index: null, streaks: many(100) },
+    demo('c.dem', many(200)),
+  ];
+  const paths = demos.map((d) => d.path);
+  // c.dem's highlights are copies of a.dem's.
+  const skips = new Map(demos[2].streaks.map((s, i) => [streakUid('c.dem', s), streakUid('a.dem', demos[0].streaks[i])]));
+
+  it('is what a review sends, for each mark, player choice, demo and copy', () => {
+    const counts = new Set();
+    for (const covers of Object.values(REVIEW_COVERS)) {
+      for (const hltvPlayers of [null, [], [{ id: '1', names: ['m00cat'] }], (d) => (d.path === 'h.dem' ? null : [])]) {
+        for (const asked of [[], paths, ['c.dem'], ['h.dem', 'c.dem'], ['gone.dem', 'a.dem', 'a.dem']]) {
+          for (const known of [new Map(), skips]) {
+            const sent = dropRepeats(buildReviewQueue(demos, asked, covers, hltvPlayers), known).highlights.length;
+            expect(countForReview(demos, asked, { covers, hltvPlayers, skips: known })).toBe(sent);
+            counts.add(sent);
+          }
+        }
+      }
+    }
+    expect(counts.size).toBeGreaterThan(5);
+  });
+
+  it('reads marks as the review does, another copy\'s answer included', () => {
+    expect(countForReview(demos, ['a.dem'], { covers: REVIEW_COVERS.UNMARKED })).toBe(1);
+    expect(countForReview(demos, ['a.dem'], { covers: REVIEW_COVERS.UNMARKED, markOf: () => 'Keep' })).toBe(0);
   });
 });
 
@@ -284,5 +320,55 @@ describe('Review highlights fast-forward setting (#665)', () => {
     expect(fastForwardGap(true, '')).toBe(8);
     expect(fastForwardGap(true, undefined)).toBe(8);
     expect(fastForwardGap(true, 'abc')).toBe(8);
+  });
+});
+
+describe('applyReviewEdit leaves a row without a note without one (#1590)', () => {
+  it('writes no empty note onto a highlight that never had one, and clears one that did', () => {
+    const s = streak();
+    const d = demo('a.dem', [s]);
+    const edit = { demo: d.path, key: streakUid(d.path, s), from: 1, to: 3 };
+    applyReviewEdit([d], { ...edit, note: '' });
+    expect('notes' in s).toBe(false);
+    s.notes = 'typed';
+    applyReviewEdit([d], { ...edit, note: undefined });
+    expect(s.notes).toBe('');
+  });
+});
+
+describe('what the game box shows for a highlight (#1601)', () => {
+  const rows = (demos) => buildReviewQueue(demos, demos.map((d) => d.path), REVIEW_COVERS.ALL).highlights;
+
+  it('names the player of a POV highlight too, not only an HLTV one', () => {
+    const pov = demo('p.dem', [streak({ target_player: 'm00cat' })]);
+    expect(rows([pov]).map((h) => h.player)).toEqual(['m00cat']);
+  });
+
+  it('falls back to the recorder of a POV demo for a highlight saved without a player', () => {
+    const pov = { ...demo('p.dem', [streak()]), recorder_name: 'dyelife' };
+    expect(rows([pov]).map((h) => h.player)).toEqual(['dyelife']);
+    // An HLTV highlight never takes a recorder's name.
+    const hltv = { path: 'h.dem', is_pov: false, local_player_index: null, recorder_name: 'dyelife', streaks: [streak()] };
+    expect(rows([hltv]).map((h) => h.player)).toEqual(['']);
+  });
+
+  it("sends each kill's time in the recording, the times a Highlight Details card's duration uses", () => {
+    const [row] = rows([demo('p.dem', [streak()])]);
+    expect(row.kill_seconds).toEqual([10, 12, 15]);
+    expect(row.kill_times).toEqual([40.5, 42.5, 45.5]);
+  });
+
+  it('sends no recording times unless every kill has one, so a bad kill cannot fail the queue', () => {
+    const bad = [
+      [[100, 10, 'K98'], [200]],
+      [[100, 10, 'K98'], [200, 'x', 'K98']],
+      [[100, 10, 'K98'], [200, null, 'K98']],
+    ];
+    bad.forEach((kills) => {
+      const [row] = rows([demo('p.dem', [streak({ kills, viewdemo_times: [40.5, 42.5] })])]);
+      expect(row.kill_seconds).toEqual([]);
+      // What goes over IPC: no null for Rust's Vec<f64> to refuse.
+      expect(JSON.stringify(row.kill_seconds)).toBe('[]');
+    });
   });
 });

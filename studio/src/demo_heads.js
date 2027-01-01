@@ -7,7 +7,7 @@
 // the map column fills in while you look.
 
 /** Demos per `read_demo_heads` call: each call's answers show at once. */
-export const HEADS_PER_READ = 8;
+const HEADS_PER_READ = 8;
 
 /**
  * Reads the heads of `demos` in order, `size` at a time, writing each one's

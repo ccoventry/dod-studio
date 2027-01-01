@@ -1,5 +1,6 @@
 //! Where each kill happened: both players' positions and the distance between
-//! them (#448, first slice).
+//! them (#448, first slice). The same entity replay feeds `travel` (how far
+//! each player walked), which is why `PositionTracker` holds both.
 //!
 //! Positions come from the entity snapshots (`entity_replay`), read at the
 //! moment the `DeathMsg` arrives. A packet carries its reliable messages
@@ -21,22 +22,29 @@
 //!   `svc_clientdata` instead. Without it, every death of the recording
 //!   player sat at the world origin.
 
+use crate::bullet_path::{BulletPath, Stance};
 use crate::entity_replay::{ClientDataReplay, EntityFields, EntityReplay, field_f32};
+use crate::travel::Walks;
 use crate::{AnalyzerEvent, AnalyzerState, player::PlayerGlobalId, time::GameTime};
 use dem::types::{Delta, EngineMessage, FrameData};
 use dod::{Team, UserMessage, Weapon};
+use std::time::Duration;
 
 /// The one thing the analyzer keeps per player entity. Small on purpose: this
 /// is updated for every player on nearly every packet.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlayerPose {
+    /// Where the player stands, in world units.
     pub origin: [f32; 3],
     /// Some origin field has been seen. A player entity's baseline has none,
     /// so a `false` here means "position unknown", not "at 0,0,0".
     pub has_origin: bool,
+    /// Standing, crouched or prone.
+    pub stance: Stance,
 }
 
 impl PlayerPose {
+    /// The origin, or `None` when the demo has not shown one yet.
     pub fn known_origin(&self) -> Option<[f32; 3]> {
         self.has_origin.then_some(self.origin)
     }
@@ -47,6 +55,47 @@ impl PlayerPose {
 pub(crate) struct PositionTracker {
     players: EntityReplay<PlayerPose>,
     recorder: ClientDataReplay<PlayerPose>,
+    /// How far each player walked (`travel.rs`).
+    pub(crate) walks: Walks,
+    /// The recorder was announced on Spectators (a `PTeam`), so a later
+    /// team is a join, and they stay an observer until the spawn. A team
+    /// the demo never showed them leave is not a join: a recording that
+    /// starts mid-life is real walking.
+    recorder_spectated: bool,
+}
+
+impl PositionTracker {
+    pub(crate) fn new(max_players: u8) -> Self {
+        let max_players = max_players.max(1);
+        Self {
+            players: EntityReplay::new(1..=u16::from(max_players)),
+            recorder: ClientDataReplay::default(),
+            walks: Walks::new(max_players),
+            recorder_spectated: false,
+        }
+    }
+
+    /// How the player with this entity number holds themself; `recorder` is
+    /// the recording player's own number.
+    pub(crate) fn stance(&self, entity: u8, recorder: Option<u16>) -> Stance {
+        let index = u16::from(entity);
+        let pose = if Some(index) == recorder {
+            self.recorder.current()
+        } else {
+            self.players.get(index)
+        };
+        pose.map(|p| p.stance).unwrap_or_default()
+    }
+
+    /// Notes where every player in the latest snapshot stands.
+    fn follow_players(&mut self, now: Duration) {
+        let Self { players, walks, .. } = self;
+        for (index, pose) in players.entities() {
+            if let Some(origin) = pose.known_origin() {
+                walks.sighted(*index, origin, now);
+            }
+        }
+    }
 }
 
 impl EntityFields for PlayerPose {
@@ -61,7 +110,10 @@ impl EntityFields for PlayerPose {
                 b"origin[0]\0" => 0,
                 b"origin[1]\0" => 1,
                 b"origin[2]\0" => 2,
-                _ => continue,
+                field => {
+                    self.stance.apply(field, value);
+                    continue;
+                }
             };
             if let Some(v) = field_f32(value) {
                 self.origin[axis] = v;
@@ -71,18 +123,26 @@ impl EntityFields for PlayerPose {
     }
 }
 
+/// One kill with where both players stood.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KillPosition {
+    /// When the kill happened.
     pub time: GameTime,
+    /// The weapon used.
     pub weapon: Weapon,
     /// `None` when the world or the victim themself did it.
     pub killer: Option<PlayerGlobalId>,
+    /// Who died; none when the victim is unknown.
     pub victim: Option<PlayerGlobalId>,
+    /// The killer's team.
     pub killer_team: Option<Team>,
+    /// The victim's team.
     pub victim_team: Option<Team>,
+    /// Whether the killer and victim were on the same team.
     pub teamkill: bool,
     /// World coordinates, `None` when the snapshot did not have the player.
     pub killer_origin: Option<[f32; 3]>,
+    /// Where the victim stood, in world units, or none when unknown.
     pub victim_origin: Option<[f32; 3]>,
     /// Straight-line distance between the two players, in world units (one
     /// unit is about an inch). Only for a kill by another player with both
@@ -97,9 +157,33 @@ pub struct KillPosition {
     /// Defaulted (all unknown) in an entry cached before it existed.
     #[serde(default)]
     pub capture_area: crate::capture_area::KillAreaTags,
+    /// The shot behind it, for a kill the recorder of a POV demo made, set
+    /// once the demo has ended (#621). Defaulted in an entry cached before
+    /// it existed.
+    #[serde(default)]
+    pub shot: Option<crate::recorder_shot::RecorderShot>,
+    /// The way of the killing bullet, when it went through a wall or another
+    /// solid object first (#621). `None` when it did not or the demo cannot
+    /// show it, and in an entry cached before it existed.
+    #[serde(default)]
+    pub wallshot: Option<Box<BulletPath>>,
 }
 
-fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+/// The kill of `victim` at `time`, or `None` when the demo has no such kill.
+/// `kills` is `kill_positions`, in time order.
+pub fn kill_at<'a>(
+    kills: &'a [KillPosition],
+    time: &GameTime,
+    victim: &PlayerGlobalId,
+) -> Option<&'a KillPosition> {
+    let first = kills.partition_point(|k| k.time.frame_index < time.frame_index);
+    kills[first..]
+        .iter()
+        .take_while(|k| k.time.frame_index == time.frame_index)
+        .find(|k| k.victim.as_ref() == Some(victim))
+}
+
+pub(crate) fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
@@ -116,19 +200,72 @@ pub fn use_position_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
         AnalyzerEvent::EngineMessage(EngineMessage::SvcServerInfo(info)) => {
             // Entities 1..=maxplayers are players; above that, the same
             // indices below 33 are ordinary entities.
-            state.positions = PositionTracker {
-                players: EntityReplay::new(1..=u16::from(info.max_players.max(1))),
-                recorder: ClientDataReplay::default(),
-            };
+            crate::travel::settle_all(state);
+            state.positions = PositionTracker::new(info.max_players);
         }
         AnalyzerEvent::EngineMessage(message @ EngineMessage::SvcClientData(_)) => {
-            state.positions.recorder.apply(message)
+            let stored = state.positions.recorder.apply(message);
+            // The recorder's own entity has no origin; this message has it.
+            if stored
+                && !state.replaying
+                && let Some(slot) = state.pov_player_index
+                && let Some(origin) = state
+                    .positions
+                    .recorder
+                    .current()
+                    .and_then(PlayerPose::known_origin)
+            {
+                // A spectator flies, and a player with no team yet has not
+                // started: neither walks.
+                let playing = state
+                    .find_player_by_client_index(slot)
+                    .is_some_and(|p| matches!(&p.team, Some(team) if *team != Team::Spectators));
+                if playing {
+                    let now = state.current_time.viewdemo_offset;
+                    state
+                        .positions
+                        .walks
+                        .sighted(u16::from(slot) + 1, origin, now);
+                }
+            }
         }
-        AnalyzerEvent::EngineMessage(message) => state.positions.players.apply(message),
+        AnalyzerEvent::EngineMessage(message) => {
+            let stored = state.positions.players.apply(message);
+            if stored && !state.replaying {
+                let now = state.current_time.viewdemo_offset;
+                state.positions.follow_players(now);
+            }
+        }
+        AnalyzerEvent::Finalization => crate::travel::settle_all(state),
+        AnalyzerEvent::UserMessage(UserMessage::PTeam(p))
+            if state.pov_player_index.map(|slot| u16::from(slot) + 1)
+                == Some(u16::from(p.client_index)) =>
+        {
+            if p.team == Team::Spectators {
+                state.positions.recorder_spectated = true;
+            } else if std::mem::take(&mut state.positions.recorder_spectated) {
+                // The camera flies until the reinforcement wave spawns them.
+                state
+                    .positions
+                    .walks
+                    .restart(u16::from(p.client_index), true);
+            }
+        }
+        AnalyzerEvent::UserMessage(UserMessage::PStatus(p)) if p.status == 0 => {
+            // A spawn: the step from the old body to the spawn is no walk.
+            state
+                .positions
+                .walks
+                .restart(u16::from(p.client_index), false);
+        }
         AnalyzerEvent::UserMessage(UserMessage::DeathMsg(death)) => {
             if death.victim_client_index == 0 {
                 return;
             }
+            state
+                .positions
+                .walks
+                .restart(u16::from(death.victim_client_index), true);
             let by_other = death.killer_client_index != 0
                 && death.killer_client_index != death.victim_client_index;
             // DeathMsg indices are entity indices: the client slot plus one.
@@ -170,6 +307,8 @@ pub fn use_position_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
                     .map(|(a, b)| distance(a, b)),
                 headshot: Default::default(),
                 capture_area: Default::default(),
+                shot: None,
+                wallshot: None,
             };
             state.kill_positions.push(kill);
         }
@@ -178,13 +317,13 @@ pub fn use_position_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::Player;
     use crate::entity_replay::tests::{changes, delta, full};
     use dod::DeathMsg;
 
-    fn state_with(players: &[(u8, &str, Team)]) -> AnalyzerState {
+    pub(crate) fn state_with(players: &[(u8, &str, Team)]) -> AnalyzerState {
         let mut state = AnalyzerState::default();
         for (slot, name, team) in players {
             let mut p = Player::new_mock(*slot, name);
@@ -194,17 +333,17 @@ mod tests {
         state
     }
 
-    fn at(x: f32, y: f32, z: f32) -> Delta {
+    pub(crate) fn at(x: f32, y: f32, z: f32) -> Delta {
         delta(&[("origin[0]", x), ("origin[1]", y), ("origin[2]", z)])
     }
 
-    fn snapshot(state: &mut AnalyzerState, sequence: i32, message: EngineMessage) {
+    pub(crate) fn snapshot(state: &mut AnalyzerState, sequence: i32, message: EngineMessage) {
         state.positions.players.begin_frame(sequence);
         state.positions.recorder.begin_frame(sequence);
         use_position_updates(state, &AnalyzerEvent::EngineMessage(&message));
     }
 
-    fn client_data(delta_sequence: Option<i32>, fields: Delta) -> EngineMessage {
+    pub(crate) fn client_data(delta_sequence: Option<i32>, fields: Delta) -> EngineMessage {
         EngineMessage::SvcClientData(dem::types::SvcClientData {
             has_delta_update_mask: delta_sequence.is_some(),
             delta_update_mask: delta_sequence.map(|s| dem::nbit_num!(s & 0xff, 8)),
@@ -213,7 +352,7 @@ mod tests {
         })
     }
 
-    fn death(state: &mut AnalyzerState, killer: u8, victim: u8, weapon: Weapon) {
+    pub(crate) fn death(state: &mut AnalyzerState, killer: u8, victim: u8, weapon: Weapon) {
         use_position_updates(
             state,
             &AnalyzerEvent::UserMessage(UserMessage::DeathMsg(DeathMsg {

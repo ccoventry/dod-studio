@@ -8,7 +8,8 @@ Per issue: title, state, labels, body, every comment (read through `gh --json`;
 `gh issue view --comments` prints nothing through some shells), and then:
   - PRs that really cite it: `#N` as a whole number in a PR's title or body, or in its
     closing references, any state (`gh pr list -S "#N"` matches loosely: for #45 it
-    returned 30 unrelated PRs);
+    returned 30 unrelated PRs). A PR closes it when its link data names it or its body
+    does with a closing keyword (closing_keywords.py, as close_issues_on_dev.yml reads it);
   - remote branches whose name ends in `-N`;
   - dev commits whose subject or body cites `#N`, each mapped to the PR that merged it
     into dev. A PR found only this way is work shipped under another issue's number
@@ -19,10 +20,11 @@ Output: markdown per issue (stdout, one file per issue with --out, or one file w
 
 --lint lists label and title problems: `on-dev` with no merged PR citing it (by PR text
 or by dev commits), `ready` with `needs-decision`, no `area:` label, an `[Area]` title
-prefix other than [R&D] / [Chore] / [Spec], old console prefixes (`dodtools_`,
+prefix other than [R&D] / [Spec], a `[Chore]` prefix (the Task type replaces it, #2087), an issue
+with no issue type (an `[R&D]` one is exempt: no custom type on a user-owned repo), old console prefixes (`dodtools_`,
 `dodstudio_hide_`) in the title. Exit 1 when it finds any.
 
-Needs `gh`, signed in, and git. Fetches origin/dev first (--no-fetch to skip). Only
+Needs `gh`, signed in, and git (`--lint` also asks for the `issueType` field, which an old `gh` may not know). Fetches origin/dev first (--no-fetch to skip). Only
 reads GitHub; the full PR list is cached 10 minutes (--refresh to re-read).
 """
 import argparse
@@ -32,12 +34,15 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import closing_keywords  # noqa: E402
 import gh_util  # noqa: E402
 import pr_files  # noqa: E402
 
 ISSUE_FIELDS = "number,title,state,labels,body,comments,url,closedByPullRequestsReferences"
+# Only --lint asks for the type, so an older `gh` that lacks the field still runs the audit.
+LINT_FIELDS = ISSUE_FIELDS + ",issueType"
 PR_FIELDS = "number,title,body,state,headRefName,baseRefName,mergedAt,closingIssuesReferences"
-ALLOWED_PREFIXES = {"[R&D]", "[Chore]", "[Spec]"}
+ALLOWED_PREFIXES = {"[R&D]", "[Spec]"}
 OLD_CONSOLE_PREFIXES = ("dodtools_", "dodstudio_hide_")
 # A repo path or a file name with an extension the repo has, as an issue writes it.
 FILE_TOKEN = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+\.(?:rs|js|cjs|mjs|py|ps1|md|toml|json|cfg|res|txt|"
@@ -54,11 +59,19 @@ def cites(text, number):
     return re.search(rf"(?<![\w&])#{number}(?!\d)", text or "") is not None
 
 
+def closing_numbers(pr):
+    """The issues a PR closes when it merges into dev: its link data and its body's closing
+    keywords, as close_issues_on_dev.yml reads them."""
+    numbers = {ref.get("number") for ref in pr.get("closingIssuesReferences") or []}
+    numbers.update(closing_keywords.closed_issues(pr.get("body"), closing_keywords.THIS_REPO))
+    return numbers - {None}
+
+
 def citing_prs(number, prs):
     """PRs whose title, body or closing references name the issue, newest first."""
     hits = []
     for pr in prs:
-        closes = any(ref.get("number") == number for ref in pr.get("closingIssuesReferences") or [])
+        closes = number in closing_numbers(pr)
         if closes or cites(pr.get("title"), number) or cites(pr.get("body"), number):
             hits.append(dict(pr, closes=closes))
     return sorted(hits, key=lambda pr: -pr["number"])
@@ -105,6 +118,10 @@ def named_files(texts):
     return seen
 
 
+def is_open_issue_for_labels(issue):
+    return issue.get("state") == "OPEN" and "/pull/" not in (issue.get("url") or "")
+
+
 def lint(issue, merged_evidence):
     """Label and title problems for one issue. `merged_evidence`: merged PR numbers
     citing it by text or by dev commits."""
@@ -118,8 +135,18 @@ def lint(issue, merged_evidence):
     if not any(name.startswith("area:") for name in labels):
         problems.append("no area: label")
     prefix = re.match(r"^\s*(\[[^\]]*\])", title)
-    if prefix and prefix.group(1) not in ALLOWED_PREFIXES:
-        problems.append(f"title prefix {prefix.group(1)} (only [R&D], [Chore], [Spec]; the area is a label)")
+    if prefix and prefix.group(1) == "[Chore]":
+        problems.append("title prefix [Chore] (use the Task issue type)")
+    elif prefix and prefix.group(1) not in ALLOWED_PREFIXES:
+        problems.append(f"title prefix {prefix.group(1)} (only [R&D], [Spec]; the area is a label)")
+    # Data fetched without the field has no "issueType" key at all: nothing to check then.
+    if is_open_issue_for_labels(issue) and any(n.startswith("priority-") for n in labels):
+        problems.append("priority label: use the Priority field")
+    # Closed issues and PRs are not typed by the bulk run and need no type.
+    is_open_issue = is_open_issue_for_labels(issue)
+    if is_open_issue and "issueType" in issue and not issue["issueType"] \
+            and not (prefix and prefix.group(1) == "[R&D]"):
+        problems.append("no issue type (Bug, Feature or Task)")
     for old in OLD_CONSOLE_PREFIXES:
         if old in title:
             problems.append(f"old console prefix {old} in the title")
@@ -127,10 +154,10 @@ def lint(issue, merged_evidence):
 
 
 def issues_pr_is_for(pr):
-    """The issues a PR says it is for: its closing references and the numbers in its title
-    (a body only mentions; `(part of #NN)` in the title counts)."""
-    numbers = {ref.get("number") for ref in pr.get("closingIssuesReferences") or []}
-    return (numbers | cited_numbers(pr.get("title"))) - {None}
+    """The issues a PR says it is for: the issues it closes (link data or a closing keyword in
+    its body) and the numbers in its title (any other `#NN` in a body only mentions;
+    `(part of #NN)` in the title counts)."""
+    return closing_numbers(pr) | cited_numbers(pr.get("title"))
 
 
 def for_note(made_for, number):
@@ -248,11 +275,11 @@ TABLE_HEAD = ["| issue | state | title | PRs citing | its commits merged under a
 
 # ── Fetching ─────────────────────────────────────────────────────────────────
 
-def fetch_issues(numbers, all_open):
+def fetch_issues(numbers, all_open, fields=ISSUE_FIELDS):
     if all_open:
-        return gh_util.gh_json(["issue", "list", "--state", "open", "--limit", "1000", "--json", ISSUE_FIELDS.replace(
+        return gh_util.gh_json(["issue", "list", "--state", "open", "--limit", "1000", "--json", fields.replace(
             ",closedByPullRequestsReferences", "")])
-    return [gh_util.gh_json(["issue", "view", str(n), "--json", ISSUE_FIELDS]) for n in numbers]
+    return [gh_util.gh_json(["issue", "view", str(n), "--json", fields]) for n in numbers]
 
 
 def all_prs(refresh):
@@ -308,7 +335,7 @@ def main(argv=None):
     try:
         if not args.no_fetch:
             gh_util.git(["fetch", "-q", "origin", "dev"])
-        issues = fetch_issues(args.numbers, args.all_open)
+        issues = fetch_issues(args.numbers, args.all_open, LINT_FIELDS if args.lint else ISSUE_FIELDS)
         prs = all_prs(args.refresh)
         branches = remote_branches()
         commits = dev_commits()

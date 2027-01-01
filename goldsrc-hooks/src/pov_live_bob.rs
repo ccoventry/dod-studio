@@ -1,4 +1,4 @@
-//! `ds_view_use_cl_bob`: a POV demo bobs the view and the gun by the `cl_bob`,
+//! `ds_view_follow_cl_bob`: a POV demo bobs the view and the gun by the `cl_bob`,
 //! `cl_bobcycle` and `cl_bobup` set now (#359), the way live play and an
 //! HLTV demo watched in first person do. Off (0), a POV demo shows the bob it
 //! recorded, the recording player's own, whatever `cl_bob` says here: 15 of
@@ -59,14 +59,15 @@
 //! whichever way playback got there.
 //!
 //! That only holds while the recorded view is the recorder's own living eye.
-//! While the recorder is dead or spectates a teammate in first person,
-//! `vieworg` is someone else's eye and `simorg` still the recorder's body, so
-//! the "bob" measured is a large, changing distance (a median of 2-15 units
-//! on dead frames, past the clamp on half of them, in five demos), and the
-//! live `V_CalcRefdef` has gone through the spectator camera too. [`decide`]
-//! leaves the recorded view alone then: while spectating (`g_iUser1`), dead,
-//! in an intermission, or when either measured bob is outside `V_CalcBob`'s
-//! clamp.
+//! While the recorder is dead, `vieworg` is a camera away from the recorded
+//! body, so the "bob" measured is a large, changing distance (a median of
+//! 2-15 units on dead frames, past the clamp on half of them, in five demos),
+//! and the live `V_CalcRefdef` has gone through the spectator camera too.
+//! [`decide`] leaves the recorded view alone then: while spectating
+//! (`g_iUser1`), dead, in an intermission, or when either measured bob is
+//! outside `V_CalcBob`'s clamp. First person on a teammate is spectating too:
+//! there the recorded body is the teammate's, with the eye on it
+//! (`screen_effects`, #2456), and the bob stays as recorded.
 //!
 //! The call site is found by a byte pattern per build, each unique in its own
 //! `hw.dll`, and redirected only once this setting or
@@ -86,7 +87,7 @@ use crate::names::console_name;
 use crate::scan;
 use crate::setting::Cvar;
 
-pub const NAME: &str = console_name!("view_use_cl_bob");
+pub const NAME: &str = console_name!("view_follow_cl_bob");
 pub const LOG_NAME: &str = console_name!("debug_log_view_bob");
 
 /// One build's call to the demo view override in `V_RenderView`.
@@ -190,11 +191,11 @@ fn on() -> bool {
     CVAR.on()
 }
 
-fn logging() -> bool {
+pub(crate) fn logging() -> bool {
     LOG_CVAR.on()
 }
 
-fn log(line: &str) {
+pub(crate) fn log(line: &str) {
     // Safety: plain file append; the log cvar is a diagnostic.
     unsafe { crate::debug::report(line) };
 }

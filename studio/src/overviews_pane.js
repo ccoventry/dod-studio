@@ -9,6 +9,7 @@ import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import { listen } from '@tauri-apps/api/event';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { getGameFolder } from './game_folder_ui.js';
 import { showBar, hideBar } from './progress_view.js';
 import {
@@ -23,6 +24,8 @@ import {
 } from './overview_draw.js';
 import { THEMES, themeOf } from './overview_themes.js';
 import { fitEdits } from './overview_fit.js';
+import { isPageCovered } from './nav.js';
+import { startOverviewKeys } from './overview_keys.js';
 
 const INSTALL_KEY = 'overviews.install';
 // Each map keeps the theme it was made in; the one last picked on any map
@@ -152,12 +155,13 @@ export function initOverviewsPane() {
     const snapshot = edits;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      overviewSaveEdits(map, snapshot).catch(() => {});
-      const entry = maps.find((m) => m.name === map);
-      if (entry && !entry.has_edits) {
-        entry.has_edits = true;
-        renderMapList();
-      }
+      overviewSaveEdits(map, snapshot).then(() => {
+        const entry = maps.find((m) => m.name === map);
+        if (entry && !entry.has_edits) {
+          entry.has_edits = true;
+          renderMapList();
+        }
+      }).catch((err) => showToast(STRINGS.OVERVIEWS.saveFailed(err), 'error'));
     }, 400);
   }
 
@@ -262,7 +266,7 @@ export function initOverviewsPane() {
   let pan = null;
   let spaceDown = false;
   document.addEventListener('keydown', (event) => {
-    if (event.code !== 'Space' || pane.style.display === 'none' || event.target.closest('input, select, textarea, button')) return;
+    if (event.code !== 'Space' || pane.style.display === 'none' || isPageCovered() || event.target.closest('input, select, textarea, button')) return;
     event.preventDefault();
     spaceDown = true;
     setCursor('grab');
@@ -407,16 +411,14 @@ export function initOverviewsPane() {
     updateCursor(lastPointer);
   });
 
-  document.addEventListener('keydown', (event) => {
-    if (pane.style.display === 'none' || !scene) return;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.target.closest('input, select, textarea')) {
-      event.preventDefault();
-      undo();
-    }
-    if ((event.key === 'Delete') && selectedLabel && !event.target.closest('input, select, textarea')) {
+  startOverviewKeys({
+    isEditing: () => pane.style.display !== 'none' && !isPageCovered() && !!scene,
+    undo,
+    deleteLabel: () => {
+      if (!selectedLabel) return;
       change({ ...edits, labels: edits.labels.filter((l) => l.id !== selectedLabel) });
       selectedLabel = null;
-    }
+    },
   });
 
   // The tool to go back to after Pick from map.
@@ -907,7 +909,7 @@ export function initOverviewsPane() {
       installSelect.appendChild(opt);
     }
     if (!installs.length) {
-      empty.textContent = STRINGS.OVERVIEWS.NO_INSTALLS;
+      empty.textContent = placesNow(STRINGS.OVERVIEWS.NO_INSTALLS);
       return;
     }
     // The last one used, else the stock install people play on.
@@ -1047,20 +1049,24 @@ export function initOverviewsPane() {
         edits,
       });
       const written = [...result.written];
+      // Both steps' backups: any file either replaced or removed that wasn't
+      // DoD Studio's last save, in whichever folder it was (files.rs).
+      const kept = [...result.backed_up];
       if (edits.hd !== false) {
         saveStatus.textContent = STRINGS.OVERVIEWS.SAVING_HD;
         await nextPaint();
         const hd = renderHd(scene, edits);
-        const path = await overviewExportHd(
+        const hdSaved = await overviewExportHd(
           { install, map: scene.map, width: hd.width, height: hd.height },
           new Uint8Array(hd.rgba.buffer),
         );
-        written.push(path);
+        written.push(...hdSaved.written);
+        kept.push(...hdSaved.backed_up);
       }
       const lines = [STRINGS.OVERVIEWS.saved(edits.hd !== false, getGameFolder())];
-      if (result.backed_up.length) lines.push(STRINGS.OVERVIEWS.backedUp(getGameFolder()));
+      if (kept.length) lines.push(STRINGS.OVERVIEWS.backedUp(kept.length));
       saveStatus.textContent = lines.join(' ');
-      saveStatus.title = STRINGS.OVERVIEWS.savedPaths([...written, ...result.backed_up]);
+      saveStatus.title = STRINGS.OVERVIEWS.savedPaths(written, kept);
       showToast(STRINGS.OVERVIEWS.savedToast(scene.map), 'success');
       const entry = maps.find((m) => m.name === scene.map);
       if (entry) {
@@ -1081,7 +1087,8 @@ export function initOverviewsPane() {
     if (!(await themedConfirm(STRINGS.OVERVIEWS.resetConfirm(scene.map), { destructive: true }))) return;
     try {
       await overviewResetEdits(scene.map);
-    } catch {
+    } catch (err) {
+      showToast(STRINGS.OVERVIEWS.resetFailed(err), 'error');
       return;
     }
     clearTimeout(saveTimer);

@@ -37,7 +37,10 @@ impl ChildJob {
 
     /// Puts the running process `child` in the job, so it ends with the job.
     /// Fails when the process has already exited or Windows refuses.
-    #[cfg_attr(not(windows), allow(unused_variables))]
+    #[cfg_attr(
+        not(windows),
+        allow(unused_variables, reason = "only Windows has jobs to put `child` in")
+    )]
     pub fn assign(&self, child: &tokio::process::Child) -> std::io::Result<()> {
         #[cfg(windows)]
         {
@@ -369,7 +372,7 @@ mod tests {
     fn long_child() -> tokio::process::Child {
         let mut cmd = tokio::process::Command::new("ping");
         cmd.args(["-n", "60", "127.0.0.1"]);
-        cmd.creation_flags(0x08000000);
+        cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
         cmd.stdout(std::process::Stdio::null());
         cmd.kill_on_drop(true);
         cmd.spawn().unwrap()
@@ -416,7 +419,7 @@ mod tests {
     async fn a_child_started_to_end_with_studio_is_in_studios_job() {
         let mut cmd = tokio::process::Command::new("ping");
         cmd.args(["-n", "60", "127.0.0.1"])
-            .creation_flags(0x08000000)
+            .creation_flags(crate::sys::CREATE_NO_WINDOW)
             .stdout(std::process::Stdio::null())
             .kill_on_drop(true);
         let mut child = super::spawn_ending_with_studio(&mut cmd, "ping").unwrap();
@@ -436,7 +439,7 @@ mod tests {
         // `waitfor.exe` in Studio's job.
         let mut cmd = tokio::process::Command::new("ping");
         cmd.args(["-n", "1", "127.0.0.1"])
-            .creation_flags(0x08000000)
+            .creation_flags(crate::sys::CREATE_NO_WINDOW)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null());

@@ -6,21 +6,24 @@
 // (setup_wiring.js supplies both).
 import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
-import { driveLabel, formatBytes } from './setup_checklist.js';
+import { folderDrive, formatBytes } from './setup_checklist.js';
 
 /** The one-line summary of a step that is done. */
 export function doneSummary(key, snapshot) {
   const S = STRINGS.SETUP;
   switch (key) {
     case 'hl': return snapshot.hlPath || '';
-    case 'hlae': return snapshot.hlaePath || '';
+    case 'hlae': {
+      const path = snapshot.hlaePath || '';
+      return snapshot.newerHlae ? S.hlaeNewerShort(snapshot.newerHlae.latest, path) : path;
+    }
     case 'ffmpeg': return S.FFMPEG_FOUND;
     case 'captures':
     case 'renders': {
       const list = (key === 'captures' ? snapshot.targetDrives : snapshot.renderExportDirs) || [];
       const spaces = list
         .filter((f) => typeof f.freeBytes === 'number' && f.freeBytes > 0)
-        .map((f) => S.freeOn(formatBytes(f.freeBytes), driveLabel(f.path)));
+        .map((f) => S.freeOn(formatBytes(f.freeBytes), folderDrive(f)));
       return [S.foldersSummary(list.length), ...spaces].join(' · ');
     }
     case 'demos':

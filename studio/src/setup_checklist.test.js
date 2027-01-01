@@ -1,9 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   setupChecklist,
   shouldOpenSetupAtLaunch,
   stepIndex,
-  driveLabel,
   formatBytes,
   defaultDemoFolder,
   engineBuild,
@@ -12,7 +11,10 @@ import {
   wrongExeName,
   EXE_NAMES,
   sameDriveFolders,
+  folderDrives,
+  folderSpaces,
   SETUP_STEPS,
+  folderDrive,
 } from './setup_checklist.js';
 
 const complete = {
@@ -95,6 +97,38 @@ describe('setup checklist (#599)', () => {
     expect(sameDriveFolders(null)).toEqual([]);
   });
 
+  // A folder behind a junction shares its target's free space, not the
+  // drive holding the link (#2056), as the capture budget groups them.
+  it('goes by the drive a folder lands on, past a junction', () => {
+    expect(sameDriveFolders([{ path: 'G:\\Caps', drive: 'F:\\' }, { path: 'F:\\More', drive: 'F:\\' }]))
+      .toEqual([{ path: 'F:\\More', drive: 'F:', first: 'G:\\Caps' }]);
+    expect(sameDriveFolders([{ path: 'G:\\Caps', drive: 'F:\\' }, { path: 'G:\\Other', drive: 'G:\\' }])).toEqual([]);
+    expect(sameDriveFolders([{ path: 'G:\\Caps', drive: null }, { path: 'g:\\Other' }]))
+      .toEqual([{ path: 'g:\\Other', drive: 'G:', first: 'G:\\Caps' }]);
+  });
+
+  // The backend's two answers behind the Setup window's folder lines: the
+  // drive each one lands on and its free space (setup_wiring.js, #2056).
+  it("brings each folder's drive and free space, either answer failing alone", async () => {
+    const drivesOf = vi.fn(async () => ['F:\\', 'D:\\']);
+    const freeOf = vi.fn(async (path) => (path.startsWith('G') ? 518e9 : 2e12));
+    expect(await folderSpaces(['G:\\Caps', '', 'D:\\Out'], { drivesOf, freeOf })).toEqual([
+      { path: 'G:\\Caps', drive: 'F:\\', freeBytes: 518e9 },
+      { path: 'D:\\Out', drive: 'D:\\', freeBytes: 2e12 },
+    ]);
+    expect(drivesOf).toHaveBeenCalledWith(['G:\\Caps', 'D:\\Out']);
+    const noDrives = async () => { throw new Error('no answer'); };
+    expect(await folderSpaces(['G:\\Caps'], { drivesOf: noDrives, freeOf })).toEqual([
+      { path: 'G:\\Caps', drive: null, freeBytes: 518e9 },
+    ]);
+    const noFree = async (path) => { if (path.startsWith('G')) throw new Error('gone'); return 2e12; };
+    expect(await folderSpaces(['G:\\Caps', 'D:\\Out'], { drivesOf, freeOf: noFree })).toEqual([
+      { path: 'G:\\Caps', drive: 'F:\\' },
+      { path: 'D:\\Out', drive: 'D:\\', freeBytes: 2e12 },
+    ]);
+    expect(await folderDrives(null, drivesOf)).toEqual([]);
+  });
+
   it('a path not yet checked counts by its text alone', () => {
     const c = setupChecklist({ ...complete, hlState: undefined, hlaeState: undefined });
     expect(c.requiredDone).toBe(3);
@@ -108,8 +142,8 @@ describe('setup checklist (#599)', () => {
   });
 
   it('the next step is the first required one missing, then the first optional one', () => {
-    expect(setupChecklist({ ...complete, targetDrives: [], ffmpegUsable: false }).nextIndex).toBe(stepIndex('captures'));
-    expect(setupChecklist({ ...complete, ffmpegUsable: false }).nextIndex).toBe(stepIndex('ffmpeg'));
+    expect(setupChecklist({ ...complete, targetDrives: [], ffmpegUsable: false }).nextIndex).toBe(SETUP_STEPS.indexOf('captures'));
+    expect(setupChecklist({ ...complete, ffmpegUsable: false }).nextIndex).toBe(SETUP_STEPS.indexOf('ffmpeg'));
     expect(setupChecklist(complete).nextIndex).toBe(0);
   });
 
@@ -119,20 +153,41 @@ describe('setup checklist (#599)', () => {
   });
 
   it('stepIndex falls back to the first step for an unknown key', () => {
-    expect(stepIndex('hlae')).toBe(1);
-    expect(stepIndex('nope')).toBe(0);
+    const { steps } = setupChecklist(complete);
+    expect(stepIndex(steps, 'hlae')).toBe(1);
+    expect(stepIndex(steps, 'nope')).toBe(0);
+  });
+
+  describe('by what Studio is used for', () => {
+    const stepsOf = (use) => setupChecklist({ use }).steps.map((s) => s.key);
+
+    it('asks each answer for the steps it needs, the question first', () => {
+      for (const use of ['', 'editing', 'sharing']) expect(stepsOf(use)).toEqual(['use', ...SETUP_STEPS]);
+      expect(stepsOf('commands')).toEqual(['use', 'hl', 'hlae']);
+      expect(stepsOf('demos')).toEqual(['use', 'hl', 'hlae', 'demos']);
+    });
+
+    it('never puts the question to someone who already used Studio', () => {
+      expect(stepsOf('capture')).toEqual(SETUP_STEPS);
+      expect(stepsOf(undefined)).toEqual(SETUP_STEPS);
+    });
+
+    it('starts at the question while it has no answer', () => {
+      const open = setupChecklist({ ...complete, use: '' });
+      expect([open.allRequiredDone, open.nextIndex]).toEqual([false, 0]);
+      expect(setupChecklist({ hlPath: complete.hlPath, use: 'commands' }).nextIndex).toBe(2);
+    });
+
+    it('is done without a capture folder for an answer that needs none', () => {
+      const noFolders = { ...complete, targetDrives: [], renderExportDirs: [], demoCount: 0 };
+      expect(setupChecklist({ ...noFolders, use: 'commands' }).allRequiredDone).toBe(true);
+      expect(setupChecklist({ ...noFolders, use: 'demos' }).allRequiredDone).toBe(true);
+      expect(setupChecklist({ ...noFolders, use: 'sharing' }).allRequiredDone).toBe(false);
+    });
   });
 });
 
-describe('drive labels and free space', () => {
-  it('names the drive of a Windows path and the share of a UNC path', () => {
-    expect(driveLabel('d:\\DoD Studio\\captures')).toBe('D:');
-    expect(driveLabel('\\\\nas\\media\\captures')).toBe('\\\\nas\\media');
-    expect(driveLabel('//nas/media')).toBe('\\\\nas\\media');
-    expect(driveLabel('captures')).toBe('');
-    expect(driveLabel('')).toBe('');
-  });
-
+describe('free space', () => {
   it('formats bytes at the scale a drive is talked about in', () => {
     expect(formatBytes(1.6 * 1024 ** 4)).toBe('1.6 TB');
     expect(formatBytes(412 * 1024 ** 3)).toBe('412 GB');
@@ -140,6 +195,26 @@ describe('drive labels and free space', () => {
     expect(formatBytes(512 * 1024 ** 2)).toBe('512 MB');
     expect(formatBytes(0)).toBe('0 MB');
     expect(formatBytes(null)).toBe('');
+  });
+});
+
+// The PC test of #2419: a capture folder on G: that is a junction to F:
+// read F:'s free space, and the Setup window said it was free on G:.
+describe('the drive a free-space line names', () => {
+  it('is the drive the files land on, past a junction', () => {
+    expect(folderDrive({ path: 'G:\\Captures', drive: 'F:\\' })).toBe('F:');
+    expect(folderDrive({ path: 'G:\\Captures', drive: 'f:\\' })).toBe('F:');
+    expect(folderDrive({ path: 'G:\\Captures', drive: '\\\\?\\F:\\' })).toBe('F:');
+  });
+
+  it('is the folder a disk is mounted at, for one mounted in a folder', () => {
+    expect(folderDrive({ path: 'D:\\Mount\\Caps', drive: 'D:\\Mount\\' })).toBe('D:\\Mount');
+  });
+
+  it("is the path's own drive when nothing better is known", () => {
+    expect(folderDrive({ path: 'G:\\Captures', drive: null })).toBe('G:');
+    expect(folderDrive({ path: 'G:\\Captures' })).toBe('G:');
+    expect(folderDrive({ path: '\\\\nas\\caps\\a' })).toBe('\\\\nas\\caps');
   });
 });
 

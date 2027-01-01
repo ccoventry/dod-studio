@@ -29,7 +29,7 @@
 //! ([`use_headshot_updates`]), after teams are final.
 
 use crate::entity_replay::field_f32;
-use crate::position::KillPosition;
+use crate::position::{KillPosition, kill_at};
 use crate::time::GameTime;
 use crate::{AnalyzerEvent, AnalyzerState};
 use dem::bit::BitSliceCast;
@@ -54,7 +54,9 @@ const HEAD_REACH: f32 = 120.0;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Headshot {
+    /// The kill was a headshot.
     Yes,
+    /// It was not.
     No,
     /// The demo cannot say (see the module docs). Also what a kill is before
     /// pairing has run.
@@ -233,12 +235,7 @@ pub fn headshot_of(
     time: &GameTime,
     victim: &crate::PlayerGlobalId,
 ) -> Headshot {
-    let first = kills.partition_point(|k| k.time.frame_index < time.frame_index);
-    kills[first..]
-        .iter()
-        .take_while(|k| k.time.frame_index == time.frame_index)
-        .find(|k| k.victim.as_ref() == Some(victim))
-        .map_or(Headshot::Unknown, |k| k.headshot)
+    kill_at(kills, time, victim).map_or(Headshot::Unknown, |k| k.headshot)
 }
 
 #[cfg(test)]
@@ -265,6 +262,8 @@ mod tests {
             distance: None,
             headshot: Headshot::Unknown,
             capture_area: Default::default(),
+            shot: None,
+            wallshot: None,
         }
     }
 
@@ -460,7 +459,7 @@ mod tests {
     /// `solifotw-*.dem` and `wsod25_*.dem` POV demos. Fails when it finds none.
     /// `cargo test -p analysis --release -- --ignored --nocapture helmet_pop`.
     #[test]
-    #[ignore]
+    #[ignore = "reads the solifotw and wsod25 POV demos: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
     fn the_helmet_pop_agrees_with_the_red_screen_on_real_demos() {
         let folder = std::env::var_os("DOD_ANALYSIS_DEMOS")
             .map(std::path::PathBuf::from)

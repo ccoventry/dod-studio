@@ -1,0 +1,5 @@
+# wrangler's local state, and local secrets, which are never committed.
+.wrangler/
+.dev.vars*
+.env*
+node_modules/

@@ -4,6 +4,8 @@ import { getVersion } from '@tauri-apps/api/app';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
+import { previewErrorText } from './preview_error.js';
+import { repairError } from './repair_error.js';
 
 /** Writes one line to today's activity log — for frontend-only events (the
  *  Master Queue's Clear Untracked/Selected/All and row-delete actions) that
@@ -17,6 +19,17 @@ export function logFrontendEvent(message) {
   logQueue = logQueue.then(() => invoke('log_frontend_event', { message })).catch((err) => {
     console.error("IPC Execution Error (log_frontend_event):", err);
   });
+}
+
+/** Resolves once every line logFrontendEvent queued before the call has been
+ *  sent, or after `capMs` if one never gets its answer. close_guard.js waits
+ *  for it before destroying the window, which would otherwise drop the
+ *  close's last lines still in the queue (#2012); the cap keeps a stuck
+ *  write from holding the close. Never rejects (the queue catches its own). */
+export function drainFrontendLog(capMs = 1000) {
+  let timer;
+  const cap = new Promise((resolve) => { timer = setTimeout(resolve, capMs); });
+  return Promise.race([logQueue, cap]).finally(() => clearTimeout(timer));
 }
 
 /** Opens Explorer with today's activity log pre-selected — AppData/logs
@@ -58,6 +71,36 @@ export async function takeOpenFiles() {
     .catch((err) => {
       console.error("IPC Execution Error (take_open_files):", err);
       return [];
+    });
+}
+
+/** Whether this window opened beside another Studio window that did not take
+ *  its files (#2080, opened_beside.js); true at most once. */
+export async function takeOpenedBeside() {
+  return invoke("take_opened_beside")
+    .catch((err) => {
+      console.error("IPC Execution Error (take_opened_beside):", err);
+      return false;
+    });
+}
+
+/** Tells the backend Studio is closing, so a file opened from Explorer from
+ *  now on opens in a new window rather than in this one, which is about to
+ *  go (#2080). Best-effort: a failure only leaves that short gap, so it is
+ *  logged to the console and the close goes on. */
+export async function stopTakingOpenFiles() {
+  return invoke("stop_taking_open_files")
+    .catch((err) => {
+      console.error("IPC Execution Error (stop_taking_open_files):", err);
+    });
+}
+
+/** Undoes stopTakingOpenFiles() when a close leaves Studio open after all, so
+ *  files opened from Explorer open in this window again (#2080, #2012). */
+export async function takeOpenFilesAgain() {
+  return invoke("take_open_files_again")
+    .catch((err) => {
+      console.error("IPC Execution Error (take_open_files_again):", err);
     });
 }
 
@@ -124,10 +167,11 @@ export async function writeProjectFile(path, contents) {
 }
 
 /**
- * Resolves `{ demos, unchanged }`. `known` is `[{ path, file_key }]` for demos
+ * Resolves `{ demos, unchanged }`. `known` is demo_identity.js's knownDemo for demos
  * already in the queue: the backend skips each one whose file is unchanged on
  * disk and counts it in `unchanged` instead of parsing it again.
- * `includeSubfolders` false reads only each folder's own demos (#531).
+ * `includeSubfolders` false reads only each folder's own demos (#531);
+ * `gamePath`, the game's exe, finds the maps the wallshot tag needs (#621).
  */
 /**
  * Files and folders dropped from Windows (#530), sorted on disk: resolves
@@ -142,12 +186,34 @@ export async function sortDroppedPaths(paths) {
     });
 }
 
-export async function scanDirectory(scanPaths, known = [], workers = undefined, includeSubfolders = true) {
-  return invoke("scan_directory", { paths: scanPaths, known, workers, includeSubfolders })
+export async function scanDirectory(scanId, scanPaths, known = [], workers = undefined, { includeSubfolders = true, gamePath = undefined } = {}) {
+  return invoke("scan_directory", { scanId, paths: scanPaths, known, workers, includeSubfolders, gamePath })
     .catch((err) => {
       console.error("IPC Execution Error (scan_directory):", err);
       showToast(STRINGS.IPC.scanError(err), 'error');
       throw err;
+    });
+}
+
+/** For each of `demos` (outside_copies.js's), in order, the other files of its recording
+ *  that Studio knows of (#1584); null when that couldn't be asked. No toast: only a hint
+ *  goes missing. */
+export async function otherDemoCopies(demos, opened) {
+  return invoke("other_demo_copies", { demos, opened })
+    .catch((err) => {
+      console.error("IPC Execution Error (other_demo_copies):", err);
+      return null;
+    });
+}
+
+/** The demos of the match of the demo at `path` that Studio knows of (#1584): its HLTV
+ *  demos, or for an HLTV demo the POV ones; `loads`: the map loads it goes through. Each `{ path, files }`, `files` all of that
+ *  recording and `path` null for one not to be offered; null when that couldn't be asked. No toast: only a hint goes missing. */
+export async function matchDemosOf(path, isHltv, loads) {
+  return invoke("match_demos_of", { path, isHltv, loads })
+    .catch((err) => {
+      console.error("IPC Execution Error (match_demos_of):", err);
+      return null;
     });
 }
 
@@ -162,10 +228,8 @@ export async function estimateRescan(paths) {
     });
 }
 
-// Which of a loaded project's demos are missing, and a moved copy of each if
-// one with the same file key turns up in `searchDirs` (#21). Resolves
-// `[{ path, candidate }]`; quiet on failure, since the project itself loaded.
-// Paths of the demos whose file no longer matches its saved key (#21).
+// Paths of the demos (knownDemo's) whose file no longer matches its saved key
+// (#21) or end (#1972).
 // Empty when the check itself fails, so a broken check never blocks a batch.
 // `onProgress({ done, total })` gets `changed_demos_progress` while it reads
 // them (#953).
@@ -184,11 +248,77 @@ export async function changedDemos(demos, onProgress = null) {
   }
 }
 
-export async function locateMissingDemos(demos, searchDirs) {
-  return invoke("locate_missing_demos", { demos, searchDirs })
+// The same check for a caller that takes demos out of the queue on the answer
+// (#1963), so it errs the other way: a file that can't be read counts as
+// changed, and it resolves null when the check itself fails.
+export async function demosNotAsScanned(demos) {
+  return invoke("changed_demos", { demos, unreadableToo: true })
     .catch((err) => {
-      console.error("IPC Execution Error (locate_missing_demos):", err);
-      return [];
+      console.error("IPC Execution Error (changed_demos, unreadable too):", err);
+      return null;
+    });
+}
+
+// Tells one missing-demo search's events from another's: two can run at once
+// (a project opened during a look).
+let lastSearchId = 0;
+
+/** Which of `demos` (knownDemo's) are missing, each with the file in
+ *  `searchDirs` that is the same demo, if one is. `taken` are the files the
+ *  queue's rows use, never offered; `moved` (`{ from, to }`) is a demo just
+ *  located, whose neighbours are looked for at the same place first (#1964).
+ *  `onSearch(missing)` is told once that some are missing and are searched
+ *  for, `onSamePlace({ done, total })` how far the look at the same place is.
+ *  `null` when the check itself failed, which is not "none are missing". */
+export async function locateMissingDemos(demos, searchDirs, {
+  taken = [], moved = null, onSearch = null, onSamePlace = null,
+} = {}) {
+  lastSearchId += 1;
+  const searchId = lastSearchId;
+  const follow = (event, tell) => tell && listen(event, ({ payload }) => {
+    if (payload.id === searchId) tell(payload);
+  }).catch((err) => {
+    // The search runs all the same, without its progress.
+    console.error(`Failed to listen to ${event}:`, err);
+    return null;
+  });
+  const unlisten = await Promise.all([
+    follow('missing_demos_search', onSearch && (({ missing }) => onSearch(missing))),
+    follow('missing_demos_same_place', onSamePlace && (({ done, total }) => onSamePlace({ done, total }))),
+  ]);
+  try {
+    return await invoke("locate_missing_demos", { demos, searchDirs, taken, moved, searchId })
+      .catch((err) => {
+        console.error("IPC Execution Error (locate_missing_demos):", err);
+        return null;
+      });
+  } finally {
+    unlisten.forEach((stop) => stop?.());
+  }
+}
+
+/** Whether each file is the demo with the key and end beside it (knownDemo's,
+ *  `path` the file): `'same'`, `'different'`, `'different_end'` (its size and
+ *  start, another end) or `'unreadable'`. `null` when the check failed. */
+export async function matchDemoFiles(files) {
+  return invoke("match_demo_files", { files })
+    .catch((err) => {
+      console.error("IPC Execution Error (match_demo_files):", err);
+      return null;
+    });
+}
+
+/** Moves the analyzer cache entries of demos the queue now reads from
+ *  another file of the same recording, `[{ from, to, file_key, file_tail, cut_off }]` (#1973).
+ *  Resolves how many have an entry at their new path, or `null` when it
+ *  failed, which the activity log says with its error: the demos are then
+ *  read again when next grouped or scanned. */
+export async function followRelocatedDemos(demos) {
+  return invoke("follow_relocated_demos", { demos })
+    .catch((err) => {
+      console.error("IPC Execution Error (follow_relocated_demos):", err);
+      logFrontendEvent(STRINGS.MISSING_DEMOS.followFailedLog(err));
+      return null;
     });
 }
 
@@ -223,11 +353,54 @@ export async function checkDemoMaps(demoPaths, gamePath) {
     });
 }
 
-export async function downloadMap(mapName, expectedChecksum, gamePath) {
-  return invoke("download_map", { mapName, expectedChecksum, gamePath })
+/** Downloads one map; `job` (download_progress.js `downloadJobId`) is what
+ *  `cancelMapDownload` stops it by (#1616). */
+export async function downloadMap(mapName, expectedChecksum, gamePath, job) {
+  return invoke("download_map", { mapName, expectedChecksum, gamePath, job })
     .catch((err) => {
       console.error("IPC Execution Error (download_map):", err);
       throw err;
+    });
+}
+
+/** Stops the map download `job` at once (#1616). */
+export async function cancelMapDownload(job) {
+  return invoke("cancel_map_download", { job })
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_map_download):", err);
+    });
+}
+
+/** The demos of `demoPaths` whose map names a WAD file the game opens and
+ *  can't find, so loading it stops the game (#1592): [{ demoPath, demoName,
+ *  mapName, wads }]. Rejects with the reason. */
+export async function demoMissingWads(demoPaths, gamePath) {
+  return invoke("demo_missing_wads", { demoPaths, gamePath })
+    .catch((err) => {
+      console.error("IPC Execution Error (demo_missing_wads):", err);
+      throw err;
+    });
+}
+
+/** Puts each of `wads` into the game folder's _addon, from the map mirror or
+ *  another Half-Life install on this PC (#1592): [{ name, source, from,
+ *  installedPath, error, cancelled }], one per WAD. Sends
+ *  `wad_download_progress`. `job` (download_progress.js `downloadJobId`) is
+ *  what `cancelWadDownload` stops it by (#1616). */
+export async function fetchMissingWads(wads, gamePath, job) {
+  return invoke("fetch_missing_wads", { wads, gamePath, job })
+    .catch((err) => {
+      console.error("IPC Execution Error (fetch_missing_wads):", err);
+      throw err;
+    });
+}
+
+/** Stops the Get WADs `job`: the WAD in hand at once, the rest left out
+ *  with `cancelled: true` (#1616). */
+export async function cancelWadDownload(job) {
+  return invoke("cancel_wad_download", { job })
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_wad_download):", err);
     });
 }
 
@@ -295,11 +468,30 @@ export async function scanGameConfigs(
     });
 }
 
+/**
+ * Every setting, its value and where it came from (#478): live from the
+ * game when one Studio started is open, else from the config files. Takes
+ * the same request as `scanGameConfigs`. Rejects with the error text.
+ */
+export async function settingValues(gamePath, initCommands = [], customCommands = [], context = {}) {
+  return invoke('setting_values', {
+    gamePath,
+    initCommands,
+    customCommands,
+    captureFps: context.captureFps ?? null,
+    decalFlush: context.decalFlush ?? null,
+    hookRunsBatch: context.hookRunsBatch ?? null,
+  }).catch((err) => {
+    console.error('IPC Execution Error (setting_values):', err);
+    throw err;
+  });
+}
+
+/** Rejects with what is wrong; the caller says it. */
 export async function validatePaths(hlaePath, hlPath) {
   return await invoke('validate_paths', { hlaePath, hlPath })
     .catch((err) => {
       console.error("IPC Execution Error (validate_paths):", err);
-      showToast(STRINGS.IPC.validationError(err), 'error');
       throw err;
     });
 }
@@ -361,6 +553,56 @@ export async function cancelMovieCopy() {
   return invoke('cancel_movie_copy')
     .catch((err) => {
       console.error("IPC Execution Error (cancel_movie_copy):", err);
+      throw err;
+    });
+}
+
+/** Which of `paths` are on Google Drive, `[{ path, bytes }]` (#1993), or null
+ *  when that couldn't be told. Reads no demo. */
+export async function demosOnGoogleDrive(paths) {
+  return invoke('demos_on_google_drive', { paths })
+    .catch((err) => {
+      console.error("IPC Execution Error (demos_on_google_drive):", err);
+      logFrontendEvent(STRINGS.LOCAL_COPIES.lookFailedLog(err));
+      return null;
+    });
+}
+
+/** Whether `folder` can take copies of `paths` (`taken`: the rows' files):
+ *  `{ exists, on_google_drive, free_bytes (null when unknown), needed_bytes,
+ *  headroom_bytes }`, or null when that couldn't be told. */
+export async function localCopyRoom(folder, paths, taken) {
+  return invoke('local_copy_room', { folder, paths, taken })
+    .catch((err) => {
+      console.error("IPC Execution Error (local_copy_room):", err);
+      return null;
+    });
+}
+
+/** Copies `demos` (`[{ path, file_key }]`) to `folder`, never onto a file in
+ *  `taken`. Resolves `{ copied: [{ from, to, made }], failed: [{ path, why }],
+ *  cancelled }`; `onProgress` gets each `local_copy_progress` event. */
+export async function startLocalCopies({ folder, demos, taken, onProgress }) {
+  const unlisten = await listen('local_copy_progress', (event) => onProgress(event.payload)).catch((err) => {
+    // The copies are made all the same, without their progress.
+    console.error('Failed to listen to local_copy_progress:', err);
+    return null;
+  });
+  try {
+    return await invoke('start_local_copies', { folder, demos, taken })
+      .catch((err) => {
+        console.error("IPC Execution Error (start_local_copies):", err);
+        throw err;
+      });
+  } finally {
+    unlisten?.();
+  }
+}
+
+export async function cancelLocalCopies() {
+  return invoke('cancel_local_copies')
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_local_copies):", err);
       throw err;
     });
 }
@@ -428,6 +670,17 @@ export async function setPlayerOverrides(on) {
     });
 }
 
+/** Whether Studio still has to give the hints notice (#1819:
+ *  ds_hud_hide_hints is ds_hud_hide_mg_hint, and ds_hud_hints_follow_ah 1
+ *  lets _ah hide a demo's hints). True once. */
+export async function takeHintsFollowAhNotice() {
+  return invoke('take_hints_follow_ah_notice')
+    .catch((err) => {
+      console.error("IPC Execution Error (take_hints_follow_ah_notice):", err);
+      return false;
+    });
+}
+
 /** Whether the POV fallback spray was changed for the user and hasn't been
  *  said yet (#1322). True once. */
 export async function takePovOwnSprayNotice() {
@@ -438,11 +691,42 @@ export async function takePovOwnSprayNotice() {
     });
 }
 
+/** The settings values this version couldn't read, as paths into the
+ *  settings file (#1623), or null when it couldn't be asked. */
+export async function unreadSettingsPaths() {
+  return invoke('unread_settings_paths')
+    .catch((err) => {
+      console.error("IPC Execution Error (unread_settings_paths):", err);
+      return null;
+    });
+}
+
+/** Whether the settings file couldn't be read, so Studio started with a new
+ *  install's settings: true once after the load, then false (#1820). */
+export async function takeSettingsResetNotice() {
+  return invoke('take_settings_reset_notice')
+    .catch((err) => {
+      console.error("IPC Execution Error (take_settings_reset_notice):", err);
+      return false;
+    });
+}
+
 export async function checkHlaeFfmpeg(hlaePath, ffmpegPath, hlPath = '') {
   return await invoke('check_hlae_ffmpeg', { hlaePath, ffmpegPath, hlPath })
     .catch((err) => {
       console.error("IPC Execution Error (check_hlae_ffmpeg):", err);
       throw err;
+    });
+}
+
+/** Whether renders would find an FFmpeg with this override path (null: none
+ *  picked). True when the look itself fails: the render then says why. */
+export async function renderFfmpegFound(ffmpegPath) {
+  return invoke('render_ffmpeg_found', { ffmpegPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (render_ffmpeg_found):", err);
+      logFrontendEvent(STRINGS.FINISH_NEEDS.lookFailedLog(err));
+      return true;
     });
 }
 
@@ -497,6 +781,18 @@ export async function startCaptureBatch(payload) {
     });
 }
 
+/** Watch in Game (#2113): plays one highlight in the game as its capture
+ *  would look, without capturing it. Resolves `{ pid, launched }` once the
+ *  game has it; each step comes as a `watch_progress` event, a failure too,
+ *  so the rejection is rethrown for the caller only to end its wait. */
+export async function watchInGame(payload) {
+  return invoke("watch_in_game", { payload })
+    .catch((err) => {
+      console.error("IPC Execution Error (watch_in_game):", err);
+      throw err;
+    });
+}
+
 // ── OBS capture test (#646) ─────────────────────────────────────────────────
 // Each rethrows: obs_capture_test.js shows the reason on its own panel.
 function obsTestCall(command, args) {
@@ -514,30 +810,33 @@ export const obsTestAnalyze = (takeFolder, ffmpegPath, obsFps) => obsTestCall('o
 export const obsTestCancel = () => obsTestCall('obs_test_cancel', {});
 export const obsTestDeleteTake = (takeFolder) => obsTestCall('obs_test_delete_take', { takeFolder });
 
-/** Patches the given demo's highlights into a single `<stem>_preview.dem`
- *  (BOOKMARK/director events at each highlight, regardless of selection —
- *  reuses an existing preview instead of regenerating one) and
- *  immediately launches it in HLAE via `+viewdemo`. */
+/** Starts the game on the demo of `streaks` (the original, or its trimmed
+ *  or converted copy) and opens the in-game Highlights tab, which lists its
+ *  highlights (#434). Resolves to the lines saying it plays a copy
+ *  (`toastPreviewCopies`). Rejects, with a toast saying why, when the game can't
+ *  play it: no hook DLL, or a path the game's console can't take (#2269). */
 export async function launchDemoPreview(hlaePath, gamePath, streaks, goldsrcHooksDllPath) {
   return invoke("launch_demo_preview", { hlaePath, gamePath, streaks, goldsrcHooksDllPath })
     .catch((err) => {
-      console.error("IPC Execution Error (launch_demo_preview):", err);
-      showToast(STRINGS.IPC.previewFailed(err), 'error');
+      console.error("IPC Execution Error (launch_demo_preview):", previewErrorText(err));
+      showToast(STRINGS.IPC.previewFailed(previewErrorText(err)), 'error');
       throw err;
     });
 }
 
-/** Launch Preview for a game that is already open (#413): generates the
- *  preview demo as `launchDemoPreview` does, then sends `viewdemo <preview>`
- *  to the running game through its hook DLL's pipe instead of launching a
- *  second one. Resolves to the command sent, or `null` when no running game
+/** Launch Preview for a game that is already open (#413): sends the demo
+ *  `launchDemoPreview` would play to the running game through its hook
+ *  DLL's pipe instead of launching a second one. Resolves to
+ *  `{ command, copies }`: the command sent and the lines saying it plays a
+ *  copy (`toastPreviewCopies`), or `null` when no running game
  *  takes commands (not started by DoD Studio), so the caller can fall back to
- *  the "already running" prompt. */
+ *  the "already running" prompt. A refusal rejects with `refused` set
+ *  (`preview_error.js`), and offers no relaunch. */
 export async function sendPreviewToRunningGame(hlaePath, gamePath, streaks, goldsrcHooksDllPath) {
   return invoke("send_preview_to_running_game", { hlaePath, gamePath, streaks, goldsrcHooksDllPath })
     .catch((err) => {
-      console.error("IPC Execution Error (send_preview_to_running_game):", err);
-      showToast(STRINGS.IPC.previewFailed(err), 'error');
+      console.error("IPC Execution Error (send_preview_to_running_game):", previewErrorText(err));
+      showToast(STRINGS.IPC.previewFailed(previewErrorText(err)), 'error');
       throw err;
     });
 }
@@ -594,6 +893,16 @@ export async function reviewLibraryGet(keys) {
     });
 }
 
+/** Every mark in the review library, as reviewLibraryGet gives a demo's. */
+export async function reviewLibraryAll() {
+  return invoke("review_library_all")
+    .catch((err) => {
+      console.error("IPC Execution Error (review_library_all):", err);
+      showToast(STRINGS.IPC.reviewLibraryFailed(err), 'error', 8000);
+      throw err;
+    });
+}
+
 /** Saves one demo's changed highlights to the review library (#848):
  *  `changes` maps a highlight id to its entry, or null to remove it. */
 export async function reviewLibraryUpdate(key, name, changes) {
@@ -607,7 +916,7 @@ export async function reviewLibraryUpdate(key, name, changes) {
 
 /** True if an `hl.exe`/`hlae.exe` instance is already running — used as a
  *  pre-flight guard before `launchDemoPreview` so a stale HLAE session
- *  doesn't corrupt the freshly-patched preview demo. */
+ *  doesn't corrupt the preview's. */
 // Resolves "not_running", "signed_out" or "ready"; "ready" when the check
 // itself fails, so a broken check never blocks a launch.
 export async function steamState() {
@@ -663,6 +972,39 @@ export async function runningGameForBatch(request, captureMode, hookRunsBatch) {
     });
 }
 
+/** The refusal a capture batch with these paths would get for a missing hook
+ *  DLL, or null when it's found (capture_guards.rs, #2409). Resolves null
+ *  when the check itself fails: the batch's own guard still refuses. */
+export async function hookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("capture_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (capture_hook_dll_missing):", err);
+      return null;
+    });
+}
+
+/** Watch in Game's refusal for a missing hook DLL with these paths, or null
+ *  when it's found (watch_in_game.rs, #2409). Resolves null when the check
+ *  itself fails: the watch's own plan still refuses. */
+export async function watchHookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("watch_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (watch_hook_dll_missing):", err);
+      return null;
+    });
+}
+
+/** Launch Preview's refusal for a missing hook DLL with these paths, or
+ *  null when it's found (demo_preview.rs, #2409). Resolves null when the
+ *  check itself fails: the preview's own commands still refuse. */
+export async function previewHookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("preview_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (preview_hook_dll_missing):", err);
+      return null;
+    });
+}
+
 /** Closes game `pid` and resolves once it has gone (#666). */
 export async function closeRunningGame(pid) {
   return invoke("close_running_game", { pid })
@@ -709,7 +1051,7 @@ export async function launchObs() {
 
 /** Configuration's Test OBS Connection (#147): connects with `settings`
  *  (`{ host, port, password, gameWidth, gameHeight, obsCaptureFps,
- *  obsRecordingQuality }`) and resolves the report. Rejects with the
+ *  obsRecordingQuality, setUp }`) and resolves the report. Rejects with the
  *  backend's reason, which the panel shows. */
 export async function obsTestConnection(settings) {
   return invoke("obs_test_connection", settings)
@@ -759,10 +1101,30 @@ export async function cancelCaptureBatch() {
     });
 }
 
+/** Ends the running batch once its clip is done, or where it holds (resolves true). */
+export async function stopBatchAfterClip() {
+  return invoke("stop_batch_after_clip")
+    .catch((err) => {
+      console.error("IPC Execution Error (stop_batch_after_clip):", err);
+      throw err;
+    });
+}
+
 export async function calculateExportPoolSpace(paths) {
   return invoke("calculate_export_pool_space", { paths: paths })
     .catch((err) => {
       console.error("IPC Execution Error (calculate_export_pool_space):", err);
+      throw err;
+    });
+}
+
+/** For each of `paths`, the folder its files' drive is mounted at (`F:\\`),
+ *  past a junction or a `subst` drive (#2056), or null: a share, or a path
+ *  Windows can't place. */
+export async function captureFolderDrives(paths) {
+  return invoke("capture_folder_drives", { paths })
+    .catch((err) => {
+      console.error("IPC Execution Error (capture_folder_drives):", err);
       throw err;
     });
 }
@@ -792,9 +1154,11 @@ export async function diagnoseCaptureOutputPaths(paths) {
 
 export async function queueRenderBatch(payload) {
   // payload must match RenderBatchPayload:
-  //   { render_directories, codec, custom_codec_args?, fps, ffmpeg_path?, export_directories, max_concurrent_renders }
+  //   { render_directories, codec, custom_codec_args?, fps, ffmpeg_path? (a fallback only: Settings' is read at Start, #1658), export_directories, max_concurrent_renders }
   // Merges the scan into the queue (#772) and resolves to what changed:
-  //   { total, added, refreshed, kept, gone, gone_queued } (ScanMergeSummary).
+  //   { total, added, refreshed, kept, gone, gone_queued, clears, pending, batches_ended, cancels } (ScanMergeSummary);
+  //   `clears`, `batches_ended` and `cancels` are for Render While Capturing's Start (#2011, #2024);
+  //   `batches_ended` is null when the scan left none of its takes Queued or Rendering.
   return invoke("queue_render_batch", { payload: payload })
     .catch((err) => {
       console.error("IPC Execution Error (queue_render_batch):", err);
@@ -802,11 +1166,15 @@ export async function queueRenderBatch(payload) {
     });
 }
 
-/** Starts the staged batch. `jobIds` (#70) names the ticked rows: only the
- *  Queued jobs among them render, the other Queued rows wait for a later
- *  Start. `null` starts every Queued job. */
-export async function startQueuedRender() {
-  return invoke("start_queued_render")
+/** Starts the batch: every Queued row renders (#70). `handoff` (#1868) is
+ *  Render While Capturing's, the finish step's and the Clips page's: a batch that already runs takes the clip, which
+ *  is no error; any other Start while one runs is refused. `clearsSeen` is
+ *  the `clears` of the queue's summary the hand-off just made, so a Clear
+ *  Queue since then is refused in its own words (#2011); `endsSeen` and
+ *  `cancelsSeen` are its `batches_ended` and `cancels`, so a batch that took
+ *  the clip and ended before this Start is no failure (#2024). */
+export async function startQueuedRender({ handoff = false, clearsSeen = null, endsSeen = null, cancelsSeen = null } = {}) {
+  return invoke("start_queued_render", { handoff, clearsSeen, endsSeen, cancelsSeen })
     .catch((err) => {
       console.error("IPC Execution Error (start_queued_render):", err);
       throw err;
@@ -864,14 +1232,6 @@ export async function clearRenderQueue() {
     });
 }
 
-export async function cancelRenderBatch() {
-  return invoke("cancel_render_batch")
-    .catch((err) => {
-      console.error("IPC Execution Error (cancel_render_batch):", err);
-      throw err;
-    });
-}
-
 export async function cancelRenderJob(jobId) {
   return invoke("cancel_render_job", { jobId })
     .catch((err) => {
@@ -888,32 +1248,12 @@ export async function resetRenderJob(jobId) {
     });
 }
 
-/** Requeues every Cancelled/Finished/Error job in one shot — resumes the
- *  scheduler immediately if nothing else is currently Rendering, same as a
- *  single Reset does. */
-export async function resetAllRenderJobs() {
-  return invoke("reset_all_render_jobs")
-    .catch((err) => {
-      console.error("IPC Execution Error (reset_all_render_jobs):", err);
-      throw err;
-    });
-}
-
 /** Deletes one render job's row outright — no Reset back from this, unlike
  *  Cancel. Refused server-side for a Rendering job. */
 export async function removeRenderJob(jobId) {
   return invoke("remove_render_job", { jobId })
     .catch((err) => {
       console.error("IPC Execution Error (remove_render_job):", err);
-      throw err;
-    });
-}
-
-/** Clears every row except whatever is actively Rendering. */
-export async function removeNonRenderingRenderJobs() {
-  return invoke("remove_non_rendering_render_jobs")
-    .catch((err) => {
-      console.error("IPC Execution Error (remove_non_rendering_render_jobs):", err);
       throw err;
     });
 }
@@ -929,11 +1269,11 @@ export async function takeCaptureStates(takeFolders) {
     });
 }
 
-/** The project's rendered videos (#1264): where each of `paths` is now, in
- *  order, the path itself, the same file name found in a render export
- *  folder, or null when missing. Resolves to null when the lookup failed. */
-export async function locateRenderedVideos(paths) {
-  return invoke("locate_rendered_videos", { paths })
+/** Where each of the project's rendered `videos` (`videoToLocate`) is now (#1264),
+ *  in order: its own path, the file of its name in a render export folder that is
+ *  it, or null when missing. Resolves to null when the lookup failed. */
+export async function locateRenderedVideos(videos) {
+  return invoke("locate_rendered_videos", { videos })
     .catch((err) => {
       console.error("IPC Execution Error (locate_rendered_videos):", err);
       return null;
@@ -983,6 +1323,37 @@ export async function deleteTakeFolders(takeFolders) {
     .catch((err) => {
       console.error("IPC Execution Error (delete_take_folders):", err);
       throw err;
+    });
+}
+
+/** Tidy Take Folders (#1527): looks under `root` for take folders holding
+ *  only dodstudio_take.json. Reads only. Resolves to
+ *  `{ folders, left_alone, folders_checked }`; rejects with the reason the
+ *  folder couldn't be looked in. */
+export async function findJsonOnlyTakeFolders(root) {
+  return invoke("find_json_only_take_folders", { root })
+    .catch((err) => {
+      console.error("IPC Execution Error (find_json_only_take_folders):", err);
+      throw err;
+    });
+}
+
+/** Tidy Take Folders (#1527): keeps each folder's record in app data and
+ *  removes it. Resolves to `{ removed, sessions_removed, records_kept,
+ *  failed }`; rejects while a capture may be running. */
+export async function tidyJsonOnlyTakeFolders(root, folders) {
+  return invoke("tidy_json_only_take_folders", { root, folders })
+    .catch((err) => {
+      console.error("IPC Execution Error (tidy_json_only_take_folders):", err);
+      throw err;
+    });
+}
+
+/** Tidy Take Folders (#1527): stops a running look at its next folder. */
+export async function cancelTakeTidyLook() {
+  return invoke("cancel_take_tidy_look")
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_take_tidy_look):", err);
     });
 }
 
@@ -1100,8 +1471,8 @@ export async function recoverRenderBatch() {
     });
 }
 
-export async function cancelScan() {
-  return invoke("cancel_scan")
+export async function cancelScan(scanId) {
+  return invoke("cancel_scan", { scanId })
     .catch((err) => {
       console.error("IPC Execution Error (cancel_scan):", err);
       showToast(STRINGS.IPC.cancelScanError(err), 'error');
@@ -1310,35 +1681,22 @@ export async function revealInExplorer(path) {
     });
 }
 
+/** Opens a finished video in the PC's own player. */
+export async function playVideo(path) {
+  return invoke("play_video", { path })
+    .catch((err) => {
+      console.error("IPC Execution Error (play_video):", err);
+      showToast(STRINGS.IPC.videoPlayFailed(err), 'error');
+      throw err;
+    });
+}
+
 /** Opens Windows' Recycle Bin, where the Demo Auditor's deletes go. */
 export async function openRecycleBin() {
   return invoke("open_recycle_bin")
     .catch((err) => {
       console.error("IPC Execution Error (open_recycle_bin):", err);
       showToast(STRINGS.IPC.folderOpenFailed(err), 'error');
-    });
-}
-
-/** Sweeps `<hl>/dod` for orphaned `*_preview.dem` bookmark previews (files
- *  that still carry their `.dodstudio_preview` sidecar) left behind by prior
- *  capture sessions. `gameDir` is the configured hl.exe path. */
-export async function scanOrphanedPreviews(gameDir) {
-  return invoke("scan_orphaned_previews", { gameDir })
-    .catch((err) => {
-      console.error("IPC Execution Error (scan_orphaned_previews):", err);
-      showToast(STRINGS.IPC.previewScanFailed(err), 'error');
-      throw err;
-    });
-}
-
-/** Deletes the given orphaned preview demos (and their sidecars). Resolves
- *  to the number of preview demos actually removed. */
-export async function deleteOrphanedPreviews(filePaths) {
-  return invoke("delete_orphaned_previews", { filePaths })
-    .catch((err) => {
-      console.error("IPC Execution Error (delete_orphaned_previews):", err);
-      showToast(STRINGS.IPC.previewDeletionFailed(err), 'error');
-      throw err;
     });
 }
 
@@ -1366,6 +1724,26 @@ export async function cancelDemoCache() {
   return invoke("cancel_demo_cache")
     .catch((err) => {
       console.error("IPC Execution Error (cancel_demo_cache):", err);
+    });
+}
+
+/** Find by Player (#2061): searches `request` ({ folders, query, kinds,
+ *  readCloudOnly }) for demos a player is in. Resolves with the outcome
+ *  (native::player_search::SearchOutcome); progress comes as
+ *  `player_search_progress` events. Rejects when one is already running. */
+export async function findDemosByPlayer(request) {
+  return invoke("find_demos_by_player", { request })
+    .catch((err) => {
+      console.error("IPC Execution Error (find_demos_by_player):", err);
+      throw err;
+    });
+}
+
+/** Stops the running Find by Player search. */
+export async function cancelPlayerSearch() {
+  return invoke("cancel_player_search")
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_player_search):", err);
     });
 }
 
@@ -1452,10 +1830,11 @@ export async function indexDemoPlayers(paths, requestId, lane) {
 
 /** Sorts a folder's demos for the player read without opening any (#992):
  *  `found` (players already cached, with them), `to_read`, and `in_cloud`
- *  (no cache entry, on a cloud drive: reading one downloads it). Null on
+ *  (no cache entry, on a cloud drive: reading one could download it). With
+ *  `logDrives`, the activity log says which drives those are on. Null on
  *  failure, so the caller reads every demo as before. */
-export async function lookupDemoPlayers(paths) {
-  return invoke("lookup_demo_players", { paths })
+export async function lookupDemoPlayers(paths, { logDrives }) {
+  return invoke("lookup_demo_players", { paths, logDrives })
     .catch((err) => {
       console.error("IPC Execution Error (lookup_demo_players):", err);
       return null;
@@ -1485,7 +1864,8 @@ export async function catchUpUnwatchedBatches() {
 
 /** Where the running batch's start stands once it is no longer on its way
  *  to the game, or `timeoutMs` has passed (#545): 'preparing', 'pending',
- *  'sent', 'not_needed', 'failed' or 'not_running'. */
+ *  'sent', 'not_needed', 'needs_studio' (an OBS batch, at once: it can't go
+ *  on without Studio, #1981), 'failed' or 'not_running'. */
 export async function waitForBatchStart(timeoutMs) {
   return invoke("wait_for_batch_start", { timeoutMs })
     .catch((err) => {
@@ -1511,6 +1891,28 @@ export async function checkForUpdate(channel) {
       console.error("IPC Execution Error (check_for_update):", err);
       showToast(STRINGS.IPC.updateCheckFailed(err), 'error');
       throw err;
+    });
+}
+
+/** Has the backend ask GitHub for the newest HLAE, once a day at most (#1492).
+ *  Resolves to true when it asked and found a version; a failed look is
+ *  false, and the activity log's line is all that says so. */
+export async function lookForNewerHlae() {
+  return invoke("look_for_newer_hlae")
+    .catch((err) => {
+      console.error("IPC Execution Error (look_for_newer_hlae):", err);
+      return false;
+    });
+}
+
+/** The newer HLAE the last look found for the one at `hlaePath`:
+ *  `{ latest, installed, tested, untested, url }`, or null. No network. */
+export async function newerHlae(hlaePath) {
+  return invoke("newer_hlae", { hlaePath })
+    .then((newer) => newer ?? null)
+    .catch((err) => {
+      console.error("IPC Execution Error (newer_hlae):", err);
+      return null;
     });
 }
 
@@ -1585,6 +1987,15 @@ export async function hookDllOverrideAllowed() {
   });
 }
 
+/** Whether this build has the Demo Auditor (auditor_build.rs): one made on
+ *  this PC. Best-effort: false on error, which only keeps the page shut. */
+export async function demoAuditorAllowed() {
+  return invoke("demo_auditor_allowed").catch((err) => {
+    console.error("IPC Execution Error (demo_auditor_allowed):", err);
+    return false;
+  });
+}
+
 /** The test hook DLLs in the checkout's `local\` folder (hook_dll_list.rs):
  *  `{ folder, checkout_build, dlls: [{ label, path, modified_unix_secs }] }`.
  *  Best-effort: an empty list on error. */
@@ -1638,10 +2049,11 @@ export async function hdStatus(gamePath) {
 
 /** Downloads the upscaler and style models, plus DoD Studio's own Python
  *  when the PC has none the build can use; progress arrives as
- *  `hd_setup_progress` events. Rejects with "cancelled" after `hdCancel`,
- *  which the caller treats as an outcome, not an error. */
-export async function hdSetupTools() {
-  return invoke("hd_setup_tools")
+ *  `hd_setup_progress` events. `job` (download_progress.js `downloadJobId`)
+ *  is what `hdCancel` stops it by (#1712). Rejects with "cancelled" after
+ *  `hdCancel`, which the caller treats as an outcome, not an error. */
+export async function hdSetupTools(job) {
+  return invoke("hd_setup_tools", { job })
     .catch((err) => {
       console.error("IPC Execution Error (hd_setup_tools):", err);
       if (err !== "cancelled") showToast(STRINGS.IPC.hdSetupFailed(err), 'error');
@@ -1650,10 +2062,11 @@ export async function hdSetupTools() {
 }
 
 /** Runs the HD build scripts for `request` ({ styles, types }); progress
- *  arrives as `hd_build_progress` events. Rejects with "cancelled" after
- *  `hdCancel`. */
-export async function hdBuild(gamePath, request) {
-  return invoke("hd_build", { gamePath, request })
+ *  arrives as `hd_build_progress` events. `job` (download_progress.js
+ *  `downloadJobId`) is what `hdCancel` stops it by. Rejects with "cancelled"
+ *  after `hdCancel`. */
+export async function hdBuild(gamePath, request, job) {
+  return invoke("hd_build", { gamePath, request, job })
     .catch((err) => {
       console.error("IPC Execution Error (hd_build):", err);
       if (err !== "cancelled") showToast(STRINGS.IPC.hdBuildFailed(err), 'error');
@@ -1713,9 +2126,10 @@ export async function blenderCancel() {
     });
 }
 
-/** Stops a running download or build. */
-export async function hdCancel() {
-  return invoke("hd_cancel")
+/** Stops the download or build `job`, even one whose start has not reached
+ *  the backend yet. */
+export async function hdCancel(job) {
+  return invoke("hd_cancel", { job })
     .catch((err) => {
       console.error("IPC Execution Error (hd_cancel):", err);
       throw err;
@@ -1892,7 +2306,8 @@ export async function overviewExport(request) {
 }
 
 /** Writes the high-quality copy (`<map>_hd.tga`) DoD Studio's hook tiles from.
- *  The pixels go as the raw body: 48 MB at 4096x3072 is too big for JSON. */
+ *  The pixels go as the raw body: 48 MB at 4096x3072 is too big for JSON.
+ *  Answers `{ written, backed_up, removed }`, as `overviewExport` does. */
 export async function overviewExportHd(meta, rgba) {
   return invoke("overview_export_hd", rgba, {
     headers: { 'x-overview': encodeURIComponent(JSON.stringify(meta)) },
@@ -1947,7 +2362,7 @@ export async function cancelDemoSplit(path) {
     });
 }
 
-// Split now (#217): every map at least `minSeconds` long, one parse.
+// Split now (#217): every map at least `minSeconds` long, one parse; resolves native's SplitDone, with the maps left out (#2368).
 export async function splitDemoAuto(path, minSeconds) {
   return invoke("split_demo_auto", { path, minSeconds })
     .catch((err) => {
@@ -1974,12 +2389,13 @@ export async function cancelDamagedScan() {
 }
 
 /** Repairs the demo at `path` into `<name>_repaired.dem` beside it; resolves
- *  its RepairResult. Progress arrives as `repair_progress` events. */
+ *  its RepairResult. Progress arrives as `repair_progress` events. Rejects
+ *  with a RepairError (repair_error.js), which reads as its text. */
 export async function repairDemo(path) {
   return invoke("repair_demo_cmd", { path })
     .catch((err) => {
       console.error("IPC Execution Error (repair_demo_cmd):", err);
-      throw err;
+      throw repairError(err);
     });
 }
 
@@ -1992,11 +2408,46 @@ export async function cancelDemoRepair(path) {
 }
 
 // Whether a repair of the demo at `path` has a break to cut out, and every
-// map it recorded, read past the damage (#15): `{ repairable, maps }`.
+// map it recorded, read past the damage (#15): `{ repairable, maps,
+// no_directory, cut_at_hole, missing_end }`: `no_directory` true for a file cut off
+// before its end, `cut_at_hole` when that cut is also its first hole, not a
+// gap ahead of it (#1983), `missing_end` when it took the end of a recording
+// that was finished, which a new copy of the demo can bring back.
 export async function demoRepairable(path) {
   return invoke("demo_repairable", { path })
     .catch((err) => {
       console.error("IPC Execution Error (demo_repairable):", err);
+      throw err;
+    });
+}
+
+// Tries a repair of the damaged demo at `path` in memory (#2299): resolves
+// `{ tickrate, streaks }`, the highlights with a kill after `damageSecs` (the demo's
+// damage.read_up_to_secs), or null when nothing after it can be read or the try was
+// stopped. Progress arrives as `after_damage_progress` events with its `tryId`.
+export async function highlightsAfterDamage({ tryId, path, damageSecs, gamePath = undefined }) {
+  return invoke("highlights_after_damage", { tryId, path, damageSecs, gamePath })
+    .catch((err) => {
+      console.error("IPC Execution Error (highlights_after_damage):", err);
+      throw err;
+    });
+}
+
+export async function cancelHighlightsAfterDamage(tryId) {
+  return invoke("cancel_highlights_after_damage", { tryId })
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_highlights_after_damage):", err);
+      throw err;
+    });
+}
+
+// Of `paths`, the demos cut off before their end (#1983): no directory, so
+// the console's playdemo refuses them until they are repaired (viewdemo
+// plays each up to its cut): `[{ path, missing_end }]`, as above.
+export async function demosWithoutDirectory(paths) {
+  return invoke("demos_without_directory", { paths })
+    .catch((err) => {
+      console.error("IPC Execution Error (demos_without_directory):", err);
       throw err;
     });
 }
@@ -2126,16 +2577,107 @@ export async function reportVersions() {
  *  `{ zip_bytes, files, cut_logs }`. `onProgress` gets `{ done_bytes,
  *  total_bytes, file }` while it runs. Throws the backend's error text. */
 export async function saveProblemReport({ reportText, paths, dest }, onProgress) {
-  // Without the listener the save still runs and its end is still shown;
-  // only the bar's steps are lost, so a failed listen is not worth failing
-  // the save over.
-  const unlisten = await listen('report_progress', (event) => onProgress?.(event.payload || {})).catch(() => null);
+  return invokeWithProgress("save_problem_report", { reportText, paths, dest }, 'report_progress', onProgress);
+}
+
+/** Runs `invoke(cmd, args)` with `onProgress` getting each `event`'s payload
+ *  meanwhile, and throws the backend's error text. Without the listener the
+ *  command still runs and its end is still shown; only the bar's steps are
+ *  lost. */
+async function invokeWithProgress(cmd, args, event, onProgress) {
+  const unlisten = await listen(event, (e) => onProgress?.(e.payload || {})).catch(() => null);
   try {
-    return await invoke("save_problem_report", { reportText, paths, dest }).catch((err) => {
-      console.error("IPC Execution Error (save_problem_report):", err);
+    return await invoke(cmd, args).catch((err) => {
+      console.error(`IPC Execution Error (${cmd}):`, err);
       throw err;
     });
   } finally {
     unlisten?.();
   }
+}
+
+/** Gets a report ready to send, without sending it (#2147): `{ id,
+ *  total_bytes, zip_path, files: [name], left_out: { name, size_bytes } |
+ *  null }`. `request` is report_send_logic.js' sendRequest(). `onProgress`
+ *  gets `{ done_bytes, total_bytes, file }`. Throws the backend's error. */
+export async function prepareReport(request, onProgress) {
+  return invokeWithProgress("prepare_report", { request }, 'report_progress', onProgress);
+}
+
+/** Removes the ready report `id`. Throws the backend's error. */
+export async function discardReadyReport(id) {
+  return invoke("discard_ready_report", { id }).catch((err) => {
+    console.error("IPC Execution Error (discard_ready_report):", err);
+    throw err;
+  });
+}
+
+/** Sends the ready report `id`: `{ status: 'sent' | 'not_yet' | 'refused' |
+ *  'no_longer_waiting', reason, wait_secs, detail }`. One that is 'not_yet' is
+ *  kept and listed by waitingReports(). `onProgress` gets `{ id, sent_bytes,
+ *  total_bytes }`, also for another report being sent. Throws when nothing
+ *  could be sent. */
+export async function sendReadyReport(id, onProgress) {
+  return invokeWithProgress("send_ready_report", { id }, 'report_send_progress', onProgress);
+}
+
+/** Sends the waiting report `id` now; as sendReadyReport(). */
+export async function sendWaitingReport(id, onProgress) {
+  return invokeWithProgress("send_waiting_report", { id }, 'report_send_progress', onProgress);
+}
+
+/** The reports that were sent but haven't arrived: `[{ id, title,
+ *  written_unix_secs }]`, oldest first. An empty list on error. */
+export async function waitingReports() {
+  return invoke("waiting_reports").catch((err) => {
+    console.error("IPC Execution Error (waiting_reports):", err);
+    return [];
+  });
+}
+
+/** Removes the waiting report `id`. Throws the backend's error. */
+export async function deleteWaitingReport(id) {
+  return invoke("delete_waiting_report", { id }).catch((err) => {
+    console.error("IPC Execution Error (delete_waiting_report):", err);
+    throw err;
+  });
+}
+
+/** Studio's start: sends the waiting reports and resolves `{ sent, refused,
+ *  dropped }`: the ones that arrived, and the ones removed because they were
+ *  refused or waited too long. Throws the backend's error. */
+export async function sendWaitingReports() {
+  return invoke("send_waiting_reports").catch((err) => {
+    console.error("IPC Execution Error (send_waiting_reports):", err);
+    throw err;
+  });
+}
+
+/** The crashes Studio asks the user to report: looks for new ones and
+ *  returns `{ prompt: 'ask' | 'off', pending: [{ id, source: 'game' |
+ *  'studio', at_unix_secs, detail, dump }] }`, oldest first. Null on error:
+ *  nothing is asked then, and the look happens again later. */
+export async function crashNotices() {
+  return invoke("crash_notices").catch((err) => {
+    console.error("IPC Execution Error (crash_notices):", err);
+    return null;
+  });
+}
+
+/** The user reviewed or set aside the crash `id`. Throws the backend's
+ *  error. */
+export async function dismissCrashNotice(id) {
+  return invoke("dismiss_crash_notice", { id }).catch((err) => {
+    console.error("IPC Execution Error (dismiss_crash_notice):", err);
+    throw err;
+  });
+}
+
+/** Whether to ask about crashes: 'ask' or 'off'. Throws the backend's
+ *  error. */
+export async function setCrashPrompt(prompt) {
+  return invoke("set_crash_prompt", { prompt }).catch((err) => {
+    console.error("IPC Execution Error (set_crash_prompt):", err);
+    throw err;
+  });
 }

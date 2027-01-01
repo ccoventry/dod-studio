@@ -20,12 +20,13 @@ Why runs: a day's log holds every game started that day, so a plain search or a 
 line matches an earlier run's line (the "waitfor matched an earlier run" trap). Every query
 here stays inside one run.
 
-The log: %APPDATA%\dod-studio\logs\dodstudio_goldsrc_hooks_<YYYYMMDD>.log (DOD_STUDIO_LOG_DIR
-or DS_STUDIO_APPDATA move it; --log PATH or --date YYYYMMDD|today|yesterday pick one). A run
+The log: %APPDATA%\dod-studio\logs\dodstudio_goldsrc_hooks_<YYYYMMDD>.log (DOD_STUDIO_LOG_DIR,
+DOD_STUDIO_DATA_DIR or DS_STUDIO_APPDATA move it; --log PATH or --date YYYYMMDD|today|yesterday pick one). A run
 starts at the hook's "new session" line; the few lines the DLL writes just before it (no demo
 stamp, within 5 s) belong to the new run. The PID comes from the remote pipe's name
 (dodstudio-hl-<pid>). The `[demo N]` stamp is client time since launch, not the viewdemo bar.
-Crashes are named from goldsrc-hooks/tools/crash_report.py's KNOWN table. Only reads.
+Crashes are named as goldsrc-hooks/tools/crash_report.py names them: by where they stopped, and by
+the address read and the stack where its notes need them (#2236). Only reads.
 """
 import argparse
 import importlib.util
@@ -34,7 +35,7 @@ import os
 import re
 import sys
 from datetime import date, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kit_paths  # noqa: E402
@@ -46,9 +47,14 @@ BUILD = re.compile(r"goldsrc-hooks build (\S+)")
 MODULE = re.compile(r"^([A-Za-z_][\w./-]{1,40}?):\s")
 CRASH = re.compile(r"\b(CRASH|PANIC|panicked)\b")
 CRASH_SITE = re.compile(r"CRASH: .* at (\S+\.dll\+0x[0-9a-f]+)", re.I)
-ERROR = re.compile(r"\b(error|failed|fatal|Host_Error|could not|couldn't)\b", re.I)
+# The engine's own error line carries a colon ("Host_Error: ..."); the bare name is also in the
+# hook's start-up line ("demo_damage: watching Host_EndGame (+0x...) and Host_Error (+0x...)"),
+# which every run logs (#2235, as play_through does for #2069).
+ERROR = re.compile(r"\b(error|failed|fatal|could not|couldn't)\b|\bHost_Error:", re.I)
 CAPTURE = re.compile(r"\b(mirv_recordmovie_start|mirv_recordmovie_stop|startmovie|endmovie)\b")
 PRE_SESSION_SECS = 5.0
+# A crash's stack word under its head line, as the hook's crash recorder writes it.
+CRASH_FRAME = re.compile(r"^CRASH:\s+\[esp\+0x[0-9a-f]+\] (\S+\+0x[0-9a-f]+)", re.I)
 
 
 # ── Parsing (pure) ───────────────────────────────────────────────────────────
@@ -135,16 +141,27 @@ def captures(lines):
 
 def crashes(lines, known=None):
     """[(line, what it is or None)] for CRASH/PANIC lines; a crash's register and stack
-    lines are folded into its first line."""
-    known = known or {}
+    lines are folded into its first line. `known(where, detail, frames)` names a crash from
+    where it stopped, the recorder's detail ("reading 0x25") and the stack's frames."""
     out = []
-    for e in lines:
+    for i, e in enumerate(lines):
         if not CRASH.search(e["text"]):
             continue
         if e["text"].startswith("CRASH:   "):
             continue  # registers and stack of the crash above
         site = CRASH_SITE.search(e["text"])
-        out.append((e, known.get(site.group(1).lower()) if site else None))
+        what = None
+        if site and known:
+            detail = e["text"].partition(" -- ")[2] or None
+            frames = []
+            for below in lines[i + 1:]:
+                if not below["text"].startswith("CRASH:   "):
+                    break
+                frame = CRASH_FRAME.match(below["text"])
+                if frame:
+                    frames.append(frame.group(1))
+            what = known(site.group(1).lower(), detail, frames)
+        out.append((e, what))
     return out
 
 
@@ -202,8 +219,15 @@ def grep(lines, pattern):
 # ── Files ────────────────────────────────────────────────────────────────────
 
 def logs_dir(env=os.environ):
+    """DOD_STUDIO_LOG_DIR, else the hook's data folder's logs: DOD_STUDIO_DATA_DIR when it is
+    a full Windows path, as the hook takes it (#1923), else Studio's folder."""
     override = env.get("DOD_STUDIO_LOG_DIR")
-    return Path(override) if override else kit_paths.studio_appdata(env) / "logs"
+    if override:
+        return Path(override)
+    passed = env.get("DOD_STUDIO_DATA_DIR")
+    if passed and PureWindowsPath(passed).is_absolute():
+        return Path(passed) / "logs"
+    return kit_paths.studio_appdata(env) / "logs"
 
 
 def log_for(day, env=os.environ):
@@ -227,15 +251,24 @@ def read_lines(args):
 
 
 def known_crashes():
-    """crash_report.py's KNOWN table (module+offset -> what it is), or {} if it moved."""
+    """A function naming a crash as crash_report.py's known(where, detail, frames) does (None
+    for one it doesn't know yet), or None when crash_report.py can't be loaded. known() is called
+    rather than its KNOWN table read, since some notes are worked out from the address read and
+    the stack: #1851's (HLTV_PRINT_NOTE) and the hook DLL's own reads (KNOWN_HOOK_READS, #1783)
+    (#2236)."""
     path = kit_paths.REPO / "goldsrc-hooks" / "tools" / "crash_report.py"
     try:
         spec = importlib.util.spec_from_file_location("crash_report", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        return {k.lower(): v for k, v in module.KNOWN.items()}
+        name = module.known
     except (OSError, AttributeError, ImportError, SyntaxError):
-        return {}
+        return None
+
+    def note(where, detail, frames):
+        what = name(where, detail, frames)
+        return None if what.startswith("NOT KNOWN") else what
+    return note
 
 
 # ── Command ──────────────────────────────────────────────────────────────────

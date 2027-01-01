@@ -18,7 +18,7 @@ import { createClock } from './progress_view.js';
 import { durationTextMs } from './time_format.js';
 import { clearStepBar, showFillAndSlide } from './step_bar.js';
 import { timeLeftSuffix } from './capture_time_left.js';
-import { setStatusLine } from './status_line.js';
+import { saidElsewhere, setStatusLine } from './status_line.js';
 
 /// Each step's share of the bar, in percent. Reading a demo again happens
 /// only for a project saved before demo-player times existed, and patching
@@ -90,10 +90,13 @@ export function heldView(view, shown) {
 
 /// The line a batch ends on, from its last `capture_status` (`running:
 /// false`) and how long it ran: "Done in …" with the clips that landed, the
-/// error, or "Cancelled", as the toasts say.
+/// error, or "Cancelled", as the toasts say. A cancel before the game started
+/// keeps the step's own line ("Capture cancelled before the game started. ...").
 export function endLine(p, ms) {
   if (p?.error) return STRINGS.CAPTURE.captureErrorStatusText(p.status || STRINGS.CAPTURE.CAPTURE_ERROR_TEXT_DEFAULT);
-  if (p?.status === 'Cancelled') return STRINGS.CAPTURE.CANCELLED;
+  if (isCancel(p)) return p.status || STRINGS.CAPTURE.CANCELLED;
+  if (p?.stopped_for === 'room') return STRINGS.CAPTURE.STOPPED_FOR_ROOM;
+  if (p?.stopped_for === 'after_clip') return STRINGS.CAPTURE.STOPPED_AFTER_CLIP;
   return STRINGS.CAPTURE_PROGRESS.done(durationTextMs(ms), p?.clips_captured ?? null, p?.clips_total ?? null, p?.clips_short ?? 0);
 }
 
@@ -112,10 +115,38 @@ export function completedToast(p) {
   return { text: STRINGS.CAPTURE.BATCH_COMPLETED_TOAST, type: 'success' };
 }
 
+/// The toast for a batch that ended before its end without a failure:
+/// `kind` is `endKind`'s 'cancelled' (the player pressed Cancel), 'clip_stop'
+/// (they had it stop after a clip) or 'room_stop' (Render While Capturing
+/// ended it for lack of room, #1685).
+/// `{ text, type, ms, notifyTitle }`; `ms` is how long it stays, absent for the
+/// default; `notifyTitle` titles the Windows notification that goes with it,
+/// absent for a Cancel: the player who pressed it is at the PC (#1704).
+export function stopToast(kind, p) {
+  if (kind === 'room_stop') {
+    return {
+      text: STRINGS.RENDER_WHILE_CAPTURING.stoppedToast(p?.stopped_clip, p?.stopped_why),
+      type: 'warning',
+      ms: 15000,
+      notifyTitle: STRINGS.NOTIFICATIONS.CAPTURES_STOPPED_TITLE,
+    };
+  }
+  return { text: kind === 'clip_stop' ? STRINGS.CAPTURE.BATCH_STOPPED_AFTER_CLIP_TOAST : STRINGS.CAPTURE.BATCH_CANCELLED_TOAST, type: 'info' };
+}
+
 /// How a batch ended, for the activity log and Last Batch.
 export function endKind(p) {
   if (p?.error) return 'error';
-  return p?.status === 'Cancelled' ? 'cancelled' : 'completed';
+  // Render While Capturing ended it for lack of room, which is not a Cancel (#1685).
+  if (p?.stopped_for === 'room') return 'room_stop';
+  if (p?.stopped_for === 'after_clip') return 'clip_stop';
+  return isCancel(p) ? 'cancelled' : 'completed';
+}
+
+/// The player cancelled the batch: every cancel's last report carries
+/// `cancelled`, whichever step it stopped in and whatever its line says (#1888).
+function isCancel(p) {
+  return p?.cancelled === true;
 }
 
 /// The footer's line and bar. `update(payload)` for every running report
@@ -182,8 +213,9 @@ export function createCaptureProgress({ statusEl, container, now = () => Date.no
       const fill = container?.querySelector('.progress-bar-fill');
       const kind = endKind(p);
       if (fill && kind === 'completed') fill.style.width = '100%';
-      if (fill && kind === 'cancelled') fill.style.width = '0%';
+      if (fill && ['cancelled', 'room_stop', 'clip_stop'].includes(kind)) fill.style.width = '0%';
       setStatusLine(statusEl, endLine(p, ms));
+      saidElsewhere(statusEl);
       if (wasRunning) {
         log(STRINGS.CAPTURE_PROGRESS.endLog(kind, durationTextMs(ms), p?.clips_captured, p?.clips_total ?? null, p?.clips_short ?? 0));
       }

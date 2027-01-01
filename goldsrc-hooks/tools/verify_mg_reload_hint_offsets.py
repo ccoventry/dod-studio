@@ -2,7 +2,7 @@
 """Checks `mg_reload_hint.rs`'s signature against real DoD `client.dll`s (#342).
 
 `mg_reload_hint.rs` points one `call` at a filter of its own while
-`ds_hud_hide_hints` is on, so the machine gun's "Deploy your machine gun to
+`ds_hud_hide_mg_hint` is on, so the machine gun's "Deploy your machine gun to
 Reload!" prompt is never queued. Every constant below is read out of
 `mg_reload_hint.rs` rather than restated.
 

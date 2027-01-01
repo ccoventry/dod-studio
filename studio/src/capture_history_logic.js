@@ -7,8 +7,9 @@
 
 import { STRINGS } from './strings.js';
 import { captureOf } from './take_record.js';
-import { rendersOf as recordedRendersOf } from './take_renders.js';
+import { rendersOf as recordedRendersOf, videoToLocate } from './take_renders.js';
 import { formatWhen, historyLines } from './render_history.js';
+import { killGapsFrom } from './kill_gaps_setting.js';
 
 const MODE_LABELS = () => ({
   frame_sequence: STRINGS.CAPTURE_CONFIG.CAPTURE_MODE_FRAMES,
@@ -66,14 +67,16 @@ export function capturedWithText(record) {
   if (!s || typeof s !== 'object') return { text: H.capturedWith(H.NOT_RECORDED), title: H.NOT_RECORDED_TITLE };
   const lines = Array.isArray(s.lines) ? s.lines : [];
   const commands = Array.isArray(s.commands) ? s.commands : [];
-  const fastForward = s.kill_gaps?.mode === 'fast_forward';
+  // The speed the gaps played at: a take from when the setting took up to 16x
+  // records the number set, not the 4x the game stops at.
+  const gaps = killGapsFrom(s.kill_gaps);
   const parts = [
     s.width > 0 && s.height > 0 ? H.size(s.width, s.height) : '',
     shown(s.fov) ? H.fov(shown(s.fov)) : '',
     s.install || '',
     s.hook ? H.hook(s.hook) : H.NO_HOOK,
     H.clipLength(shown(s.before), shown(s.after)),
-    fastForward ? H.gapsFastForward(shown(s.kill_gaps.speed), shown(s.kill_gaps.over_seconds)) : '',
+    gaps.mode === 'fast_forward' ? H.gapsFastForward(shown(gaps.speed), shown(gaps.over_seconds)) : '',
     H.commandCounts(lines.length, commands.length),
   ];
   const title = [
@@ -111,23 +114,28 @@ export function renderEntriesOf(capture, state) {
   return [...onDisk, ...recordedOnly].sort((a, b) => a.started_unix_ms - b.started_unix_ms);
 }
 
-/** Every finished video of `captures` (one disk state each, in order), once
- *  each, for one `locateRenderedVideos` call. */
-export function videoPathList(captures, states) {
-  const paths = captures.flatMap((capture, i) => renderEntriesOf(capture, states?.[i])
+/** An attempt's key in the answers of `locateRenderedVideos`: its capture's take
+ *  key too, as renders of two captures can start in the same millisecond. Not its
+ *  path, which a later render can have too and Find Moved Videos can change. */
+const videoKey = (takeKey, attempt) => `${takeKey}|${attempt.started_unix_ms}|${attempt.stream}`;
+
+/** Every finished video of `captures` (one disk state each, in order), by its
+ *  key, as one `locateRenderedVideos` call asks about it. */
+export function videosToLocate(captures, states) {
+  return new Map(captures.flatMap((capture, i) => renderEntriesOf(capture, states?.[i])
     .filter((attempt) => attempt.outcome === 'finished' && attempt.output_path)
-    .map((attempt) => attempt.output_path));
-  return [...new Set(paths)];
+    .map((attempt) => [videoKey(capture.takeKey, attempt), videoToLocate(attempt, { bySize: true })])));
 }
 
 /**
- * Where a finished video is now, given `located` (path -> current path, or
- * null when it was looked for and not found). Not looked up yet: the disk's
- * own answer for a take-folder attempt, and no video for a recorded one.
+ * Where a finished video is now, given `located` (its key -> current path, or
+ * null when it was looked for and not found). Not looked up yet: the disk's own
+ * answer for a take-folder attempt, and no video for a recorded one.
  */
-function placeOf(attempt, located) {
-  if (located.has(attempt.output_path)) {
-    const where = located.get(attempt.output_path);
+function placeOf(takeKey, attempt, located) {
+  const key = videoKey(takeKey, attempt);
+  if (located.has(key)) {
+    const where = located.get(key);
     return where ? { path: where, missing: false } : { path: null, missing: true };
   }
   if (attempt.output_exists === undefined) return { path: null, missing: false };
@@ -137,12 +145,12 @@ function placeOf(attempt, located) {
 /** The take's renders, newest first: the attempt's line, the video's path
  *  when it finished and the file is there (or was found again under another
  *  folder), and `missing` when it was moved or deleted and not found. */
-function rendersOf(entries, located, formatSize) {
+function rendersOf(takeKey, entries, located, formatSize) {
   return [...entries].reverse().map((attempt) => {
     if (attempt.outcome !== 'finished') {
       return { text: historyLines([attempt], formatSize)[0], videoPath: null, missing: false };
     }
-    const place = placeOf(attempt, located);
+    const place = placeOf(takeKey, attempt, located);
     const shown = { ...attempt, output_path: place.path || attempt.output_path, output_exists: !place.missing };
     return { text: historyLines([shown], formatSize)[0], videoPath: place.path, missing: place.missing };
   });
@@ -166,6 +174,6 @@ export function describeCapture(capture, uid, state, { labelOfUid, formatSize, l
     status: takeStatus(record, state),
     shared: uids.filter((other) => other !== uid)
       .map((other) => labelOfUid(other) || STRINGS.CAPTURE_HISTORY.UNKNOWN_HIGHLIGHT),
-    renders: rendersOf(renderEntriesOf(capture, state), located, formatSize),
+    renders: rendersOf(takeKey, renderEntriesOf(capture, state), located, formatSize),
   };
 }

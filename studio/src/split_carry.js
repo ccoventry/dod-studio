@@ -27,17 +27,21 @@ import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { isRangeModified, streakUid } from './take_index.js';
 import { highlightStartSeconds } from './highlight_time.js';
 import { clockRound } from './time_format.js';
-import { fileNameOf } from './path_display.js';
+import { fileNameOf, samePath } from './path_display.js';
+import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside, withinRecording } from './set_aside.js';
 import { STRINGS } from './strings.js';
+import { isPicked } from './capture_pick.js';
+import { wasSent } from './batch_highlights.js';
 
 /** Seconds a kill's gap from the first kill may differ by between scans. */
-export const KILL_GAP_TOLERANCE = 0.5;
+const KILL_GAP_TOLERANCE = 0.5;
 /** Seconds a candidate's time offset may differ from the piece's. */
 const OFFSET_TOLERANCE = 1.0;
 
 export const UNCARRIED_REASON = Object.freeze({
   NO_PIECE: 'no-piece',
   NOT_FOUND: 'not-found',
+  OTHER_MOMENT: 'other-moment',
   AMBIGUOUS: 'ambiguous',
   TAKEN: 'taken',
 });
@@ -127,25 +131,100 @@ function rangeTarget(original, place) {
   };
 }
 
+/** `written` (a split's Written list, `[{ path, index }]`; a repair alone is
+ *  index 0) as matchSplitHighlights' pieces: those in `demos`, the queue. */
+export function scannedPieces(written, demos) {
+  return written
+    .map((w) => {
+      const demo = demos.find((d) => samePath(d.path, w.path));
+      return demo && { path: demo.path, map_name: demo.map_name, streaks: demo.streaks, splitIndex: w.index };
+    })
+    .filter(Boolean);
+}
+
+/** `written` at the paths of `rows`, the queue's row for each (queue_swap.js):
+ *  one can be an identical copy of the file, queued from another folder
+ *  (#2444), whose highlights then take the work. */
+export function writtenAt(written, rows) {
+  return written.map((w, i) => ({ ...w, path: rows[i].path }));
+}
+
+/**
+ * Of a split's `written` pieces, the one written for map 0 as it is among
+ * `demos`, or undefined when there is none (a first map under a minute) or
+ * `demos` doesn't hold it. The original stood for its first map only, so that
+ * piece is the same part and takes the original's place in its demo group
+ * (#2263); Split and Repair & Split both use this rule.
+ */
+export function firstMapPieceIn(written, demos) {
+  const first = written.find((w) => w.index === 0);
+  return first && demos.find((d) => samePath(d.path, first.path));
+}
+
 /**
  * Matches the original demo's worked-on highlights to the pieces' highlights.
  * `pieces` are the scanned demos, each with `splitIndex` (the split's
- * `Written.index`) when known. Pure: changes nothing.
+ * `Written.index`) when known. The highlights an earlier rescan set aside
+ * (set_aside.js) are looked for too: Repair can bring back what a damaged
+ * file's scan couldn't read. Those still not found are `uncarried` too: they
+ * go on with another demo, which is news. Pure: changes nothing.
  *
  * Resolves `{ carried: [{ from, to, piece, start_index, end_index, narrowed }],
- * uncarried: [{ from, reason }], withWork }`.
+ * joined, uncarried: [{ from, reason }], setAside, holder, withWork }`:
+ * addSetAside's lists, and the piece to keep `setAside` with, the one that
+ * holds the original's highlights. With no such piece (`holder` null) every
+ * worked-on highlight is `uncarried` and nothing is set aside. `pick` is where the
+ * clip being captured alone, or one a running batch was sent with, went when it has
+ * no work on it, so no count names it.
  */
 export function matchSplitHighlights(original, pieces) {
-  const streaks = original?.streaks || [];
-  const worked = streaks.filter(hasWork);
-  const result = { carried: [], uncarried: [], withWork: worked.length };
-  if (worked.length === 0) return result;
+  const own = (original?.streaks || []).filter(hasWork);
+  // A clip a batch is being checked for alone, or was sent with, may have no work on it.
+  const pick = (original?.streaks || []).filter((s) => (isPicked(s) || wasSent(s)) && !hasWork(s));
+  const aside = highlightsSetAside(original);
   const candidates = candidatePieces(original, pieces || []);
   if (candidates.length === 0) {
-    result.uncarried = worked.map((from) => ({ from, reason: UNCARRIED_REASON.NO_PIECE }));
-    return result;
+    const uncarried = [...own, ...aside].map((from) => ({ from, reason: UNCARRIED_REASON.NO_PIECE }));
+    return { carried: [], joined: [], uncarried, setAside: [], holder: null, withWork: uncarried.length };
   }
-  matchByKills(original, candidates, worked, new Set(), result);
+  const all = { streaks: own.length + aside.length + pick.length > 0 ? allHighlights(original) : [] };
+  const result = { carried: [], uncarried: [], holder: candidates[0] };
+  const found = { carried: [], uncarried: [] };
+  const taken = new Set();
+  matchByKills(all, candidates, own, taken, result);
+  matchByKills(all, candidates, aside, null, found);
+  // By the original's key, as the pieces have their own.
+  const { carried, uncarried } = withinRecording(found, original.file_key);
+  result.uncarried.push(...uncarried.map((u) => ({ reason: UNCARRIED_REASON.OTHER_MOMENT, ...u })));
+  const picked = { carried: [], uncarried: [] };
+  matchByKills(all, candidates, pick, null, picked);
+  return Object.assign(addSetAside(result, { carried, uncarried: [] }, taken), { pick: picked.carried });
+}
+
+/**
+ * A piece of the split may have been in the queue before it, with the user's
+ * own work on it since, newer than the original's: one that was there already
+ * (SplitDone's `already`, #2368), or one written again over a cut-short file.
+ * Each carried entry onto a highlight of such a piece (`queuedPaths`) that has
+ * work of its own becomes `joined`, with `queued` set, so applyMatchedWork
+ * only fills in what it lacks
+ * (covered_demo_work.js's moveWork: its own mark, Kill Range, clip name and
+ * status stay, the notes are joined) and the log names what was left behind.
+ * They go ahead of the work set aside earlier that is `joined` already: the
+ * original's own is newer, so it fills in first, as on a piece not queued.
+ * A highlight with no work of its own, or on a piece that wasn't queued, takes
+ * the work as before. In place; returns `result`.
+ */
+export function keepQueuedPieceWork(result, queuedPaths) {
+  const queued = (piece) => (queuedPaths || []).some((path) => samePath(path, piece.path));
+  const carried = [];
+  const joined = [];
+  result.carried.forEach((c) => {
+    if (queued(c.piece) && hasWork(c.to)) joined.push(Object.assign(c, { queued: true }));
+    else carried.push(c);
+  });
+  result.carried = carried;
+  result.joined = [...joined, ...result.joined];
   return result;
 }
 
@@ -153,7 +232,8 @@ export function matchSplitHighlights(original, pieces) {
  * The kill matcher on its own, for a split and a rescan (rescan_carry.js):
  * finds each of `worked` (highlights of `original`) in `candidates`, never on
  * a highlight already in `taken`, and pushes onto `result.carried` /
- * `result.uncarried`. Adds each match's target to `taken`.
+ * `result.uncarried`. Adds each match's target to `taken`; with `taken` null
+ * any highlight will do.
  */
 export function matchByKills(original, candidates, worked, taken, result) {
   const streaks = original?.streaks || [];
@@ -182,11 +262,11 @@ export function matchByKills(original, candidates, worked, taken, result) {
       return;
     }
     const range = rangeTarget(from, places[0]);
-    if (taken.has(range.target)) {
+    if (taken?.has(range.target)) {
       result.uncarried.push({ from, reason: UNCARRIED_REASON.TAKEN });
       return;
     }
-    taken.add(range.target);
+    taken?.add(range.target);
     result.carried.push({ from, to: range.target, piece: places[0].piece, ...range });
   });
 }
@@ -212,16 +292,29 @@ export function applyCarriedWork(original, carried) {
   return uids;
 }
 
-function workText(s) {
+/** Everything the user set on a highlight, as text for the activity log and
+ *  the question whose marks to use (queue_marks_question.js). A None set by
+ *  hand counts, as in hasWork. */
+export function workText(s) {
   const last = Math.max((s.kills || []).length - 1, 0);
+  const status = s.status ?? HIGHLIGHT_STATUS.NONE;
   return STRINGS.MAIN.splitWorkText({
     curation: s.curation,
-    status: s.status !== HIGHLIGHT_STATUS.NONE ? s.status : undefined,
+    status: status !== HIGHLIGHT_STATUS.NONE || s.statusByHand ? status : undefined,
     picked: s.selected === true,
     range: isRangeModified(s) ? `${(s.start_index ?? 0) + 1}-${(s.end_index ?? last) + 1} of ${last + 1}` : '',
     clipName: s.clipName?.trim(),
     notes: s.notes?.trim(),
   });
+}
+
+/** On how many highlights a queued piece's or repaired demo's own work kept
+ *  the original's out (`keptOwn`), or gave way to it, as the user answered
+ *  (`replaced`, queue_marks_question.js): neither is work set aside earlier. */
+export function queuedPieceCounts(result) {
+  const met = result.joined.filter((j) => j.queued && j.behind?.length > 0);
+  const replaced = met.filter((j) => j.originalWins).length;
+  return { keptOwn: met.length - replaced, replaced };
 }
 
 /**
@@ -232,7 +325,9 @@ function workText(s) {
  */
 export function carryReport(original, result, piecePaths) {
   const name = fileNameOf(original.path);
-  const kept = result.carried.length;
+  const kept = result.carried.length + result.joined.length;
+  const { keptOwn, replaced } = queuedPieceCounts(result);
+  const gaveWay = gaveWayCount(result) - keptOwn - replaced;
   const total = result.withWork;
   if (total === 0) return { toast: null, log: [] };
   const log = [
@@ -244,15 +339,46 @@ export function carryReport(original, result, piecePaths) {
     }),
   ];
   return {
-    toast: { text: STRINGS.MAIN.splitCarryToast(name, kept, total), type: kept === total ? 'success' : 'warning' },
+    toast: {
+      text: STRINGS.MAIN.splitCarryToast(name, kept, total, result.holder && fileNameOf(result.holder.path)) + STRINGS.MAIN.leftOutNote(gaveWay)
+        + STRINGS.COVERED_DEMOS.queuedPieceNote(keptOwn) + STRINGS.COVERED_DEMOS.queuedPieceReplacedNote(replaced),
+      type: kept === total && gaveWay === 0 && keptOwn === 0 ? 'success' : 'warning',
+    },
     log,
   };
+}
+
+/** The activity log lines for work set aside earlier, or the original's work
+ *  onto a piece already in the queue (`queued`), that met other work on its
+ *  highlight: what it left alone, and what it replaced. */
+function joinedLines({ from, to, piece, behind = [], overruled = null, gaveWay = null, queued = false, originalWins = false, own = null }, time, player, repaired) {
+  const S = STRINGS.COVERED_DEMOS;
+  if (queued) {
+    const pieceName = fileNameOf(piece.path);
+    if (originalWins) {
+      return [
+        behind.length > 0 && S.queuedPieceReplacedLog(time, player, pieceName, behind, workText(own), repaired),
+        overruled && S.queuedPieceClipLog(time, player, pieceName, { ...overruled, now: to.status }, repaired),
+      ].filter(Boolean);
+    }
+    return [
+      behind.length > 0 && S.queuedPieceBehindLog(time, player, pieceName, behind, workText(from), repaired),
+      overruled && S.queuedPieceStatusLog(time, player, pieceName, { ...overruled, now: to.status }, repaired),
+    ].filter(Boolean);
+  }
+  return [
+    behind.length > 0 && S.setAsideBehindLog(time, player, behind, workText(from)),
+    overruled && S.setAsideStatusLog(time, player, { ...overruled, now: to.status }),
+    gaveWay && S.savedGaveWayLog(time, player, fileNameOf(piece.path), gaveWay.parts, workText(gaveWay.saved)),
+  ].filter(Boolean);
 }
 
 /**
  * One activity log line per highlight of `original` whose Kill Range was
  * narrowed or whose work didn't carry, naming its time, player and all its
- * work. `words` holds the split's or the rescan's wording.
+ * work, or whose set-aside work met other work on it. `words` holds
+ * the split's, the repair's (with `repaired` set) or the rescan's wording;
+ * `result.holder` says whether what didn't carry is set aside.
  */
 export function workLossLines(original, result, words) {
   const at = (s) => clockRound(highlightStartSeconds(s, original.tickrate));
@@ -261,6 +387,7 @@ export function workLossLines(original, result, words) {
     ...result.carried.filter((c) => c.narrowed)
       .map((c) => words.narrowed(at(c.from), who(c.from), fileNameOf(c.piece.path))),
     ...result.uncarried.map(({ from, reason }) => words.uncarried(at(from), who(from),
-      from.timeline_string || '', words.reasons[reason], workText(from))),
+      from.timeline_string || '', words.reasons[reason], workText(from), !!result.holder)),
+    ...result.joined.flatMap((j) => joinedLines(j, at(j.from), who(j.from), words.repaired)),
   ];
 }

@@ -3,19 +3,19 @@
 //! `engine.rs`), and the module lookups built on what they see.
 
 use std::ffi::{c_char, c_void};
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
 use windows_sys::Win32::Foundation::HMODULE;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleA;
 use windows_sys::Win32::System::Threading::Sleep;
 
 use super::client_exports::{
-    REAL_CALC_REFDEF, REAL_DRAW_TRANSPARENT_TRIANGLES, REAL_F, REAL_GET_STUDIO_MODEL_INTERFACE,
-    REAL_HUD_ADD_ENTITY, REAL_HUD_DIRECTOR_MESSAGE, REAL_HUD_FRAME, REAL_HUD_KEY_EVENT,
-    REAL_HUD_REDRAW, REAL_HUD_SHUTDOWN, REAL_INITIALIZE, hook_f, tramp_calc_refdef,
-    tramp_draw_transparent_triangles, tramp_get_studio_model_interface, tramp_hud_add_entity,
-    tramp_hud_director_message, tramp_hud_key_event, tramp_hud_redraw, tramp_hud_shutdown,
-    tramp_initialize,
+    REAL_CALC_REFDEF, REAL_DRAW_NORMAL_TRIANGLES, REAL_DRAW_TRANSPARENT_TRIANGLES, REAL_F,
+    REAL_GET_STUDIO_MODEL_INTERFACE, REAL_HUD_ADD_ENTITY, REAL_HUD_DIRECTOR_MESSAGE,
+    REAL_HUD_FRAME, REAL_HUD_KEY_EVENT, REAL_HUD_REDRAW, REAL_HUD_SHUTDOWN, REAL_INITIALIZE,
+    hook_f, tramp_calc_refdef, tramp_draw_normal_triangles, tramp_draw_transparent_triangles,
+    tramp_get_studio_model_interface, tramp_hud_add_entity, tramp_hud_director_message,
+    tramp_hud_key_event, tramp_hud_redraw, tramp_hud_shutdown, tramp_initialize,
 };
 use super::frame::tramp_hud_frame;
 use crate::pe;
@@ -33,10 +33,17 @@ pub fn client_module_base() -> Option<usize> {
     (base != 0).then_some(base)
 }
 
+/// Points [`client_module_base`] at memory a test built (#1958).
+#[cfg(test)]
+pub(crate) fn set_client_module_for_test(base: *mut c_void) {
+    CLIENT_DLL.store(base, Ordering::Release);
+}
+
 /// The loaded engine's base address, or `None` before `hw.dll` exists.
 ///
-/// `hw.dll` is loaded once and stays for the session, so asking the loader
-/// each time is both correct and cheap. (`client.dll` is tracked through the
+/// `hw.dll` is loaded once and stays for the session unless the engine
+/// restarts itself ([`engine_loaded_again`]), so asking the loader each time
+/// is both correct and cheap. (`client.dll` is tracked through the
 /// IAT hook instead; it does not reload between demos either, but whatever
 /// else might reload it is untested -- see CLAUDE.md.)
 pub fn engine_module_base() -> Option<usize> {
@@ -49,7 +56,10 @@ pub fn engine_module_base() -> Option<usize> {
 /// version string (`VGUI_Surface026` from `hw.dll`, `VGUI_Panel007` from
 /// `vgui2.dll`), through the module's exported `CreateInterface`. `None`
 /// while the module isn't loaded or doesn't serve that name.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit kill feed calls it")
+)]
 pub fn create_interface(module: &std::ffi::CStr, name: &std::ffi::CStr) -> Option<*mut c_void> {
     use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
     type CreateInterfaceFn = unsafe extern "C" fn(*const c_char, *mut i32) -> *mut c_void;
@@ -72,6 +82,81 @@ static REAL_GET_PROC_ADDRESS: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_
 /// `LoadLibraryA`. Used to tell *its* `GetProcAddress` lookups apart from the
 /// many others `hw.dll` makes against other modules.
 pub(super) static CLIENT_DLL: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+/// Where our `GetProcAddress` hook sits: the slot's offset in `hw.dll`, 0
+/// until it is in.
+static GET_PROC_ADDRESS_SLOT: AtomicUsize = AtomicUsize::new(0);
+/// [`EngineCopy`] as the client shut down; both 0 until then.
+static SHUTDOWN_BASE: AtomicUsize = AtomicUsize::new(0);
+static SHUTDOWN_IMPORT: AtomicUsize = AtomicUsize::new(0);
+
+/// What tells one loaded `hw.dll` from another: its base, and what its
+/// `GetProcAddress` import points at. A copy the engine loads anew doesn't
+/// have our hook there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct EngineCopy {
+    base: usize,
+    import: usize,
+}
+
+impl EngineCopy {
+    /// The copy loaded now, or `None` while there is none, or before our
+    /// hook is in.
+    fn now() -> Option<Self> {
+        let slot = GET_PROC_ADDRESS_SLOT.load(Ordering::Acquire);
+        if slot == 0 {
+            return None;
+        }
+        Self::read(engine_module_base()?, slot)
+    }
+
+    /// The copy at `base`, its import `slot` bytes in. Safe from any thread,
+    /// also while the engine unloads: memory that has gone is a failed read,
+    /// not a fault.
+    fn read(base: usize, slot: usize) -> Option<Self> {
+        use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let mut import = 0usize;
+        // Safety: `import` holds the bytes asked for, and a bad address fails.
+        let ok = unsafe {
+            ReadProcessMemory(
+                GetCurrentProcess(),
+                base.wrapping_add(slot) as *const c_void,
+                (&raw mut import).cast(),
+                size_of::<usize>(),
+                std::ptr::null_mut(),
+            )
+        };
+        (ok != 0).then_some(Self { base, import })
+    }
+}
+
+/// Whether `now` is another engine than the one the client shut down in. With
+/// no engine to compare, the game is most likely quitting.
+fn is_another_engine(at_shutdown: Option<EngineCopy>, now: Option<EngineCopy>) -> bool {
+    matches!((at_shutdown, now), (Some(then), Some(now)) if then != now)
+}
+
+/// Notes which engine the client shuts down in, for [`engine_loaded_again`].
+pub(super) fn note_engine_at_shutdown() {
+    if let Some(copy) = EngineCopy::now() {
+        SHUTDOWN_IMPORT.store(copy.import, Ordering::Relaxed);
+        SHUTDOWN_BASE.store(copy.base, Ordering::Release);
+    }
+}
+
+/// Whether the engine has restarted itself in this process, which a video
+/// mode change does (#2354): `hw.dll` was loaded again after the client shut
+/// down, without our hooks. Safe from any thread; one atomic load until
+/// `HUD_Shutdown`.
+pub fn engine_loaded_again() -> bool {
+    let base = SHUTDOWN_BASE.load(Ordering::Acquire);
+    if base == 0 {
+        return false;
+    }
+    let import = SHUTDOWN_IMPORT.load(Ordering::Relaxed);
+    is_another_engine(Some(EngineCopy { base, import }), EngineCopy::now())
+}
 
 /// The engine loads the mod's client DLL by a path relative to the game exe
 /// (e.g. `dod\cl_dlls\client.dll`), never by the bare filename -- so this
@@ -96,6 +181,10 @@ unsafe extern "system" fn hook_load_library_a(lp_lib_file_name: *const u8) -> HM
         && unsafe { path_basename_eq_ignore_ascii_case(lp_lib_file_name, "client.dll") }
     {
         CLIENT_DLL.store(result, Ordering::Release);
+        // Before the engine's first call into it.
+        if crate::other_desktop::is_other() {
+            crate::behind_imports::install_loaded();
+        }
         unsafe {
             crate::debug::report(&format!(
                 "LoadLibraryA: client.dll loaded at {result:p}, watching its GetProcAddress lookups"
@@ -138,7 +227,7 @@ unsafe extern "system" fn hook_get_proc_address(module: HMODULE, name: *const u8
     };
 
     // "F" is the secured single-callback export, and is what DoD 1.3 actually
-    // uses; the ten named entries below are the classic convention, kept so
+    // uses; the eleven named entries below are the classic convention, kept so
     // this works unchanged on a non-secured client.dll too.
     match requested {
         "F" => {
@@ -168,11 +257,17 @@ unsafe extern "system" fn hook_get_proc_address(module: HMODULE, name: *const u8
         }
         "V_CalcRefdef" => {
             REAL_CALC_REFDEF.store(result, Ordering::Release);
+            crate::spec_xray::mark_view_hooked();
             tramp_calc_refdef as *mut c_void
         }
         "HUD_AddEntity" => {
             REAL_HUD_ADD_ENTITY.store(result, Ordering::Release);
             tramp_hud_add_entity as *mut c_void
+        }
+        "HUD_DrawNormalTriangles" => {
+            REAL_DRAW_NORMAL_TRIANGLES.store(result, Ordering::Release);
+            crate::spec_xray::mark_flush_hooked();
+            tramp_draw_normal_triangles as *mut c_void
         }
         "HUD_DrawTransparentTriangles" => {
             REAL_DRAW_TRANSPARENT_TRIANGLES.store(result, Ordering::Release);
@@ -260,6 +355,12 @@ pub fn install() {
         hook_get_proc_address as *mut c_void,
         &REAL_GET_PROC_ADDRESS,
     );
+    if hooked_gpa
+        && let Some(slot) =
+            unsafe { pe::find_iat_slot(hw as *mut u8, "KERNEL32.dll", "GetProcAddress") }
+    {
+        GET_PROC_ADDRESS_SLOT.store((slot as usize).wrapping_sub(hw as usize), Ordering::Release);
+    }
     let hooked_lla = hook_import(
         hw,
         "LoadLibraryA",
@@ -281,5 +382,49 @@ pub fn install() {
                 "goldsrc-hooks: an IAT slot wasn't found -- sound/animation fixes are inactive this session.",
             )
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EngineCopy, is_another_engine};
+
+    #[test]
+    fn an_engine_copy_is_read_from_memory_that_may_be_gone() {
+        let mut module = [0usize, 0x5000_0010];
+        let base = &raw mut module as usize;
+        let ours = EngineCopy::read(base, size_of::<usize>());
+        assert_eq!(
+            ours,
+            Some(EngineCopy {
+                base,
+                import: 0x5000_0010
+            })
+        );
+        // Safety: the array above, through the pointer it was read by.
+        unsafe { (base as *mut usize).add(1).write_volatile(0x7700_1230) };
+        assert!(is_another_engine(
+            ours,
+            EngineCopy::read(base, size_of::<usize>())
+        ));
+        // The first 64 KB are never mapped.
+        assert_eq!(EngineCopy::read(0x1000, 8), None);
+    }
+
+    #[test]
+    fn only_an_engine_loaded_anew_counts_as_another() {
+        const HOOK: usize = 0x5000_0010;
+        const REAL: usize = 0x7700_1230;
+        let ours = Some(EngineCopy {
+            base: 0x100_0000,
+            import: HOOK,
+        });
+        let fresh = |base| Some(EngineCopy { base, import: REAL });
+        assert!(is_another_engine(ours, fresh(0x100_0000)), "same place");
+        assert!(is_another_engine(ours, fresh(0x200_0000)), "moved");
+        // A quit: the same engine still there, then none.
+        assert!(!is_another_engine(ours, ours));
+        assert!(!is_another_engine(ours, None));
+        assert!(!is_another_engine(None, fresh(0x100_0000)));
     }
 }

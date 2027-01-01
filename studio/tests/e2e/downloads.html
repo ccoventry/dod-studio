@@ -25,19 +25,36 @@
     import { initUpdater } from '/src/updater_pane.js';
     import { initMapWarnings, refreshMapWarnings } from '/src/map_warnings.js';
 
-    // A download the test finishes by hand: `window.__finishMap()`.
+    // A download the test finishes by hand: `window.__finishMap()`. The map
+    // check answers from what has been installed, as the real one does: the
+    // banner checks its maps again after a download (#1594).
+    const installed = new Set();
     window.__mockInvokeHandlers.check_demo_maps = () => [
-      { state: 'missing', mapName: 'dod_x', demoName: 'a.dem', expectedChecksum: 1 },
-      { state: 'missing', mapName: 'dod_y', demoName: 'b.dem', expectedChecksum: 2 },
-    ];
-    window.__mockInvokeHandlers.download_map = () =>
-      new Promise((resolve) => {
-        window.__finishMap = () => resolve({ alreadyCorrect: false, replacedPath: null });
+      { state: 'missing', mapName: 'dod_x', demoName: 'a.dem', demoPath: 'a.dem', expectedChecksum: 1 },
+      { state: 'missing', mapName: 'dod_y', demoName: 'b.dem', demoPath: 'b.dem', expectedChecksum: 2 },
+    ].map((row) => (installed.has(row.mapName) ? { ...row, state: 'ok' } : row));
+    // The jobs each download and each Cancel named, and a Cancel stopping
+    // the download in hand as the backend does (#1616).
+    window.__jobs = { download: [], cancel: [] };
+    let stopCurrent = null;
+    window.__mockInvokeHandlers.download_map = ({ mapName, job }) =>
+      new Promise((resolve, reject) => {
+        window.__jobs.download.push(job);
+        stopCurrent = () => reject({ message: 'Download cancelled', cancelled: true });
+        window.__finishMap = () => {
+          installed.add(mapName);
+          resolve({ alreadyCorrect: false, replacedPath: null });
+        };
       });
+    window.__mockInvokeHandlers.cancel_map_download = ({ job }) => {
+      window.__jobs.cancel.push(job);
+      stopCurrent?.();
+    };
 
     await initUpdater({ auto_check_updates: false }, null);
     initMapWarnings(() => 'C:/Games/Half-Life/hl.exe');
     await refreshMapWarnings(['a.dem', 'b.dem'], 'C:/Games/Half-Life/hl.exe');
+    window.__refresh = () => refreshMapWarnings(['a.dem', 'b.dem'], 'C:/Games/Half-Life/hl.exe');
     window.__harnessReady = true;
   </script>
 </body>

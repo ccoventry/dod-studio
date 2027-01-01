@@ -5,7 +5,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn() }));
 vi.mock('./ipc_bridge.js', () => ({
   filesExist: vi.fn(),
   readProjectFile: vi.fn(async () => JSON.stringify({ version: '0.12.0', demos: [] })),
@@ -15,8 +14,7 @@ vi.mock('./ipc_bridge.js', () => ({
   logFrontendEvent: vi.fn(),
 }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
-vi.mock('./pick_path.js', () => ({ pickPath: vi.fn() }));
-vi.mock('./dialog_wait.js', () => ({ whileDialogOpens: (open) => open() }));
+vi.mock('./pick_path.js', () => ({ pickPath: vi.fn(), pickSaveFile: vi.fn() }));
 vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: () => {} }));
 vi.mock('./master_pane.js', () => ({ clearCheckedPaths: () => {} }));
 vi.mock('./nav.js', () => ({ switchNavTab: () => {} }));

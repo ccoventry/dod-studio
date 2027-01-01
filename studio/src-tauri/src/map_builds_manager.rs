@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::game_folder::game_root;
 use native::log_markdown;
 use native::maps::build_placement::Placement;
 use serde::Serialize;
@@ -17,15 +18,6 @@ use serde::Serialize;
 /// keeps the build however long it takes; this only covers a launch through
 /// WMI whose process takes a moment to show.
 const PREVIEW_START_WAIT: Duration = Duration::from_secs(15);
-
-/// The folder holding `hl.exe` for a configured game path.
-fn game_root(game_path: &str) -> Result<PathBuf, String> {
-    Path::new(game_path)
-        .parent()
-        .filter(|root| native::shared::paths::mod_dir(root).is_dir())
-        .map(Path::to_path_buf)
-        .ok_or_else(|| crate::messages::no_game_folder_beside(game_path))
-}
 
 /// What adding a build did, for the map warnings.
 #[derive(Debug, Clone, Serialize)]
@@ -289,12 +281,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_game_path_with_no_game_folder_says_so() {
-        let err = game_root("Z:/nowhere/hl.exe").unwrap_err();
-        assert!(err.contains("Z:/nowhere/hl.exe"), "{err}");
-    }
-
     fn job(demo: &str, clips: usize) -> native::patch::PatchJob {
         native::patch::PatchJob {
             source_demo: demo.into(),
@@ -319,6 +305,8 @@ mod tests {
                     record_stop_tick: 1,
                     ramped_gaps: 0,
                     plan: None,
+                    planned_bytes: None,
+                    route_link: None,
                 })
                 .collect(),
         }

@@ -126,7 +126,7 @@ pub(crate) fn restate_damaged_views(demo: &mut Demo) -> usize {
         let judged: Vec<Option<(ViewKind, bool)>> = entry.frames.iter().map(judge).collect();
         for (damaged, source) in view_sources(&judged) {
             // Only the view is cloned: a network frame's messages can be
-            // kilobytes, and a ramp is up to 3,000 frames.
+            // kilobytes, and a ramp is up to 30,000 frames.
             let clean = match &entry.frames[source].frame_data {
                 FrameData::NetworkMessage(n) => CleanView::Info(Box::new(n.1.info.clone())),
                 FrameData::ClientData(c) => CleanView::ClientData(c.clone()),

@@ -83,13 +83,8 @@ unsafe extern "C" fn wrapped() {
         return;
     };
     if super::refuses(command) {
-        crate::commands::console_print(&super::console_note(command));
-        unsafe {
-            crate::debug::report(&format!(
-                "review_lock: refused \"{}\" during a review",
-                argv.join(" ")
-            ))
-        };
+        crate::commands::console_notice(&super::console_note(command));
+        unsafe { crate::debug::report(&refused_line(&argv)) };
         return;
     }
     unsafe { call_real(&REAL[i]) };
@@ -98,6 +93,21 @@ unsafe extern "C" fn wrapped() {
     if ARMED.load(Ordering::Relaxed) {
         note_cvars();
     }
+}
+
+/// The hook log's line for a locked command refused during a review: its
+/// name and how many arguments it had, never the arguments, which a person
+/// typed and which could hold a password (#1955).
+fn refused_line(argv: &[String]) -> String {
+    let Some((name, args)) = argv.split_first() else {
+        return "review_lock: refused a command during a review".to_string();
+    };
+    let count = args.len();
+    format!(
+        "review_lock: refused \"{}\" with {count} {} during a review",
+        name.escape_debug(),
+        if count == 1 { "argument" } else { "arguments" }
+    )
 }
 
 /// Whether the cvar guard holds this review's values.
@@ -161,7 +171,7 @@ fn guard_cvars() {
         }
         // Once per review: HLAE recording sets host_framerate every frame.
         if !NOTED[i].swap(true, Ordering::Relaxed) {
-            crate::commands::console_print(&super::console_note(cvar_name));
+            crate::commands::console_notice(&super::console_note(cvar_name));
             unsafe {
                 crate::debug::report(&format!(
                     "review_lock: {cvar_name} changed to {now} during a review; put back to {kept}"
@@ -220,5 +230,33 @@ pub fn poll() {
             super::forget_own();
         }
         (false, false) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn argv(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| (*w).to_string()).collect()
+    }
+
+    /// What a person typed after the command could hold a password: the
+    /// line names the command and counts the rest (#1955).
+    #[test]
+    fn a_refused_command_is_logged_without_its_arguments() {
+        let line = refused_line(&argv(&["viewdemo", "rcon_password", "hunter2"]));
+        assert_eq!(
+            line,
+            "review_lock: refused \"viewdemo\" with 2 arguments during a review"
+        );
+        assert_eq!(
+            refused_line(&argv(&["dem_jump", "12"])),
+            "review_lock: refused \"dem_jump\" with 1 argument during a review"
+        );
+        assert_eq!(
+            refused_line(&argv(&["stopdemo"])),
+            "review_lock: refused \"stopdemo\" with 0 arguments during a review"
+        );
     }
 }

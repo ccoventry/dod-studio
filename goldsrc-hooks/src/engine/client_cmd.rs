@@ -19,8 +19,6 @@ static REAL_CLIENT_CMD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut())
 /// Runs `line` as a console command through the engine's `pfnClientCmd`, as
 /// if `client.dll` had issued it. Main thread only, like every engine call.
 /// False before the engine's function table is captured.
-// Only 32-bit code (`remote`, `demo_reload`) calls it.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 pub(crate) fn client_cmd(line: &std::ffi::CStr) -> bool {
     let Some(engfuncs) = engfuncs() else {
         return false;
@@ -64,12 +62,7 @@ unsafe extern "C" fn hook_client_cmd(text: *const c_char) {
                 )
             };
         } else {
-            unsafe {
-                crate::debug::report(&format!(
-                    "client.dll ClientCmd: \"{}\"",
-                    trimmed.escape_debug()
-                ))
-            };
+            unsafe { crate::debug::report(&ran_line(trimmed)) };
         }
     }
 
@@ -78,6 +71,17 @@ unsafe extern "C" fn hook_client_cmd(text: *const c_char) {
         let real: ClientCmdFn = unsafe { std::mem::transmute(real) };
         unsafe { real(text) };
     }
+}
+
+/// The hook log's line for a command `client.dll` ran: a password's value is
+/// hidden (#1955). The command is client.dll's own, or the line of a command
+/// menu item (`commandmenu.txt`), which a person writes and which could set
+/// one.
+fn ran_line(command: &str) -> String {
+    format!(
+        "client.dll ClientCmd: \"{}\"",
+        crate::command_mask::masked(command).escape_debug()
+    )
 }
 
 /// Finds `client.dll`'s own copy of `cl_enginefunc_t` by reading it straight
@@ -121,7 +125,6 @@ unsafe fn find_gengfuncs(real_initialize: *const u8) -> Option<*mut *mut c_void>
 /// `client.dll`'s own `cl_enginefunc_t` copy, once the real `Initialize` is
 /// known (see [`find_gengfuncs`]); `hud_sprites` patches its `SPR_*`
 /// pointers the way [`watch_client_commands`] patches `pfnClientCmd`.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 pub(crate) fn client_gengfuncs() -> Option<*mut *mut c_void> {
     let real_initialize = REAL_INITIALIZE.load(Ordering::Acquire) as *const u8;
     if real_initialize.is_null() {
@@ -136,7 +139,6 @@ pub(crate) fn client_gengfuncs() -> Option<*mut *mut c_void> {
 /// # Safety
 /// `gengfuncs` is the live copy from [`client_gengfuncs`], and `hook` has
 /// the slot's signature.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 pub(crate) unsafe fn patch_gengfuncs_slot(
     gengfuncs: *mut *mut c_void,
     slot: usize,
@@ -196,5 +198,21 @@ pub(super) unsafe fn watch_client_commands() {
         crate::debug::report(&format!(
             "client-cmd watch: gEngfuncs at {gengfuncs:p}, pfnClientCmd was {real:p} -- now logging what client.dll runs"
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A command menu item can set a password; the log keeps the command and
+    /// hides the value (#1955).
+    #[test]
+    fn a_password_command_is_logged_without_its_value() {
+        assert_eq!(
+            ran_line("rcon_password hunter2; say hi"),
+            "client.dll ClientCmd: \"rcon_password <hidden>; say hi\""
+        );
+        assert_eq!(ran_line("slot1"), "client.dll ClientCmd: \"slot1\"");
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! Runs the pipeline's own window derivation and clean over a demo and prints a
 //! single TSV line. Written to answer "did that change help or hurt", which for
-//! this feature is never obvious from reading: the five demos in `local/demos`
+//! this feature is never obvious from reading: a sample of five demos
 //! once said tiling gave 4/5 full sweeps while an 85-demo sample across the
 //! real library said a third of demos were getting essentially no flush.
 //!

@@ -1,11 +1,17 @@
 // strings/report.js: the app's text for Help > Report a problem / Suggest
-// something (#934). Part of the STRINGS catalog that ../strings.js
+// something (#934) and its Send to DoD Studio (#2147). Part of the STRINGS catalog that ../strings.js
 // assembles (#604).
+
+import { counted, plural } from '../plural.js';
+
+/** `text` as the end of a sentence. A clock time can bring its own full stop
+ *  ("8:27 p.m." in some of Windows' languages), and then gets no second one. */
+const ended = (text) => (text.endsWith('.') ? text : `${text}.`);
 
 export const REPORT_STRINGS = {
   REPORT: {
     MENU_ITEM: 'Report a problem / Suggest something…',
-    MENU_ITEM_TITLE: 'Write what happened or what you would like, and save it with the logs you choose, to post on GitHub or send to someone',
+    MENU_ITEM_TITLE: 'Write what happened or what you would like, and send it to DoD Studio with the logs you choose, or save it to post on GitHub or give to someone',
     TITLE: 'Report a problem or suggest something',
     KIND_LABEL: 'This is',
     KIND_PROBLEM: 'A problem',
@@ -17,13 +23,17 @@ export const REPORT_STRINGS = {
     DESCRIPTION_LABEL: 'What happened, or what would you like?',
     DESCRIPTION_PLACEHOLDER_PROBLEM: 'What you did, what you expected, and what happened instead. The demo and the time in it help a lot.',
     DESCRIPTION_PLACEHOLDER_SUGGESTION: 'What you would like Studio to do, and what it would help you make.',
+    DISCORD_LABEL: "Discord name, if you'd like a reply",
+    DISCORD_NOTE: 'Optional. It goes only with Send to DoD Studio, never in a saved report.',
     FILES_LABEL: 'Attach',
     FILES_NONE: 'No logs from today or yesterday were found.',
     FILES_READING: 'Looking for the logs…',
     // One line per kind of file, under its name.
     KIND_ACTIVITY_LOG: "Studio's activity log: what Studio did, step by step",
     KIND_HOOK_LOG: "The game's DoD Studio log: what happened inside the game",
-    KIND_CRASH_DUMP: "Crash dump: a copy of the program's memory when it crashed or froze. Large, and it can hold anything that was in memory, so only send it when asked",
+    KIND_CONSOLE_LOG: "The game's console: what it showed in the last game Studio started, with any chat and server addresses. Only that part of the file goes in, never a game started outside Studio, such as from Steam.",
+    KIND_CRASH_DUMP: "Crash dump: a copy of the program's memory when it crashed or froze. Large, and it can hold anything that was in memory, so only send it when asked.",
+    KIND_TOO_LARGE_TO_SEND: 'This one is too large for Send to DoD Studio and goes only in a saved report.',
     fileSizeCut: (size, kept) => `${size}; only its last ${kept} goes in`,
     // A crash dump's size and when it was written: the newest can be weeks old.
     fileSizeDated: (size, date) => `${size}, from ${date}`,
@@ -31,8 +41,77 @@ export const REPORT_STRINGS = {
     SHOW_FILE_TITLE: 'Show this file in Explorer',
     VERSIONS_LABEL: 'Always included',
     VERSIONS_READING: 'Reading the versions…',
-    PRIVACY: 'Your Windows user name is taken out of the paths in every log before it is saved. The logs still name the demos, maps and players you worked with. A crash dump has your user name, PC name and Steam sign-in masked, but it can still hold anything else that was in memory. Nothing is sent: you save one file and choose where it goes.',
+    // What a report holds and who gets a sent one, in short; the exact rules
+    // are in the fold under it (PRIVACY_EXACT_*). Sentry keeps a
+    // report 30 days on its free plan, 90 on a trial, Team and Business.
+    PRIVACY_INTRO: 'Nothing is sent until you press Send now, and you can open its text and logs before that. A saved report stays on this PC until you send the file yourself.',
+    PRIVACY_WHO_LABEL: 'Who gets a sent report:',
+    PRIVACY_WHO: 'only the people who work on DoD Studio, in a private project at Sentry (sentry.io), a service for collecting reports. It is deleted after 90 days at most, and your internet address is not kept with it.',
+    PRIVACY_LOGS_LABEL: 'In the logs:',
+    PRIVACY_LOGS: 'what Studio and the game did, with demo, map and player names. The game\'s console log also holds chat and server addresses, and only the last game Studio started goes in. Studio doesn\'t write your passwords in its logs. The console can show one, such as after rcon_password or in chat, and Studio hides it where it recognizes it.',
+    PRIVACY_REMOVED_LABEL: 'Taken out of the logs:',
+    PRIVACY_REMOVED: 'your Windows user name, your PC name, email addresses, sign-in tokens and, in a sent report, folder paths (D:\\Videos\\Match 1\\a.mp4 becomes a.mp4). Now and then one can slip through.',
+    PRIVACY_DUMPS_LABEL: 'Crash dumps:',
+    PRIVACY_DUMPS: "a copy of the program's memory. Studio hides your Windows user name, your PC name, email addresses, passwords and sign-in tokens where it recognizes them, but it can't find them all. A dump may still hold private values, above all a detailed one (about 40 MB). Tick one only when asked.",
+    PRIVACY_EXACT_SUMMARY: 'Exactly what is and is not taken out',
+    PRIVACY_EXACT_NAMES: 'Names: your Windows user name is taken out of every log before it is saved or sent: from paths, from file names (jane_star.png), and as a word of its own, so a player with the same name is hidden too. Other player names stay. In a full path, the folder name of another Windows account is taken out too: under Users right on a drive, or, when your own profile is kept in another folder, beside it (there any folder counts). Your PC name is masked where it names the PC: as a network PC or a whole folder in a path, as the PC in PC\\user, after an @, and after a user, account, login, computer or host label, with or without the word name after it (User name:, Host Name:). Anywhere else a log keeps it, so a demo, map or player name elsewhere in a line keeps its name.',
+    PRIVACY_EXACT_FOLDERS: 'Folder paths: in the logs of a sent report only the file or folder at the end of a path stays, so D:\\Videos\\Match 1\\a.mp4 becomes a.mp4 and D:\\Videos\\Match 1 becomes Match 1. A few can stay, such as one written without a drive that names no file. A saved report keeps them all.',
+    PRIVACY_EXACT_STEAM_NAMES: 'Steam account names: Studio doesn\'t write them itself, but one can get into a log as an old Steam folder named after an account. The ones this PC remembers are masked in the same places as the PC name.',
+    PRIVACY_EXACT_PASSWORDS: "Passwords: Studio doesn't write yours, but a console command in a log can set one, such as rcon_password. A password setting's value is hidden: a setting whose name holds password or passwd, or pw, pwd, pass, key or token joined to another word by _ (like _pw or cl_pass2), and key, pass, pw, pwd or token on its own, or a name holding rcon or secret, when quoted or right before =. In the game's console log, everything on a line after a password's name goes, and after pw, pwd, pass or rcon too. So does what follows the address in a link that joins a server.",
+    PRIVACY_EXACT_EMAILS: 'Email addresses and sign-in tokens: an email address in a log or a crash dump is masked where Studio recognizes it, and so is a player name written like one. A token or a key is masked when it shows what it is by how it starts, as those of GitHub, Slack and many others do. An address you write in the report yourself stays.',
+    PRIVACY_EXACT_DUMPS: "Crash dumps: Windows hands every program a list of settings, the environment variables, and other programs can keep a password or a token there. Their values are masked, all but a few about Windows, the processor and the game's Steam number, and so is other text after an equals sign, since it can't always be told apart. Studio also looks for copies of these values without their name, but it can miss some: short ones, plain words, file and folder names, and a part of a value or one that was partly overwritten. A detailed dump (DOD_STUDIO_DETAILED_DUMPS) holds much more of the memory than a normal one, so more can stay in it. Password settings are hidden as in the logs, your user name as in the logs, any folder name right before \\AppData, and your PC name and the Steam account names as words. A dump keeps the other folder paths and anything else that was in memory.",
+    PRIVACY_EXACT_LEFT: 'What can stay in a log or a dump: a user name that is an everyday word such as user, admin or game; a user name with two letters, with only digits or the letters a to f, or that the logs use as a word (such as will or max), where it is not in a file name\'s own word or next to a folder path\'s \\ or /; a user name in a map, setting or weapon name (dod_charlie, cl_bob); a PC name under 6 letters outside a network path, a Steam account name under 6 letters outside Steam\'s own setting, a name run together with other letters or digits, a PC name or Steam account name right before .dll or .exe, and in a log a PC name or Steam account name as the last folder of a path without quotes, right before a space. So can an old Steam account name that this PC no longer remembers. A password or a token can stay where nothing marks it as one, such as a password given in chat without the word password. In a dump, so can a part of a user name, a password, a token or an email address that was cut off, and an email address written in another alphabet, such as Cyrillic.',
     SAVE_BUTTON: 'Save report…',
+    SEND_BUTTON: 'Send to DoD Studio…',
+    SEND_TITLE: 'Gets the report ready and shows you what is in it. Nothing is sent yet',
+    SEND_TITLE_READY: 'The report is ready, above',
+    SEND_TITLE_WAITING: 'This report is waiting to be sent, above',
+    // The report that is ready (report_send.js).
+    STATUS_READYING: 'Getting the report ready…',
+    readyFailed: (err) => `The report could not be got ready: ${err}`,
+    ready: (size) => `Ready to send (${size}). Nothing has been sent yet. It holds:`,
+    READY_TEXT: 'What you wrote and the versions above',
+    READY_TEXT_AND_DISCORD: 'What you wrote, the versions above and your Discord name',
+    readyCrash: (place) => `Where it crashed or froze: ${place}`,
+    READY_CHANGE_NOTE: 'To leave something out, untick it above. Changes you make to the .zip itself are not sent.',
+    dumpLeftOut: (name, size, limit) => `${name} (${size}) stays on this PC: it would take the report over the ${limit} that can be sent. Save report… can include it.`,
+    SEND_NOW: 'Send now',
+    READY_OPEN: 'See what is in it',
+    READY_OPEN_TITLE: 'Shows the .zip with your text and the logs, exactly as they would be sent. Changes you make to it are not sent.',
+    DONT_SEND: "Don't send",
+    STATUS_SENDING: 'Sending the report…',
+    statusSending: (pct) => `Sending the report… ${pct}%`,
+    STATUS_WAITING_ANSWER: 'Waiting for an answer…',
+    sendFailed: (err) => `The report was not sent: ${err}`,
+    sent: (id) => `Sent. Report ID ${id}. Give this ID if you ask about the report.`,
+    COPY_ID: 'Copy the ID',
+    idCopied: (id) => `Report ID ${id} copied`,
+    idNotCopied: (err) => `The ID could not be copied: ${err}`,
+    NOT_SENT_NO_CONNECTION: 'Not sent: there is no connection to DoD Studio.',
+    NOT_SENT_BROKE_OFF: 'Not sent: the connection was lost or too slow for this report.',
+    NOT_SENT_TOO_MANY: 'Not sent: DoD Studio has all the reports it can take for now.',
+    NOT_SENT_UNAVAILABLE: "Not sent: DoD Studio can't take reports right now.",
+    waitMinutes: (minutes) => `You can try again in ${counted(minutes, 'minute', 'minutes')}.`,
+    waitHours: (hours) => `You can try again in ${counted(hours, 'hour', 'hours')}.`,
+    NOT_SENT_KEPT: 'The report is kept on this PC, and Studio sends it the next time it starts.',
+    NO_LONGER_WAITING: 'This report is no longer waiting: it was sent a moment ago, or removed.',
+    SEND_REFUSED: 'The report was not accepted, and sending it again will not help. Use Save report… instead.',
+    WAITING_LABEL: 'Waiting to be sent',
+    waitingRow: (title, date) => (date ? `${title} (${date})` : title),
+    TRY_NOW: 'Try now',
+    TRY_NOW_TITLE: 'Sends this report now',
+    DELETE_WAITING: 'Delete',
+    START_SENDING_TITLE: 'Studio is sending the waiting reports now',
+    DELETE_WAITING_TITLE: 'Removes this report from this PC, so it is never sent',
+    deleteWaitingFailed: (err) => `The waiting report could not be deleted: ${err}`,
+    // Named by date and ID, not by the user's words: a message is logged.
+    waitingSent: (date, id) => `Your report from ${date} has been sent. Report ID ${id}.`,
+    waitingRefused: (date, id) => `Your report from ${date} (ID ${id}) was not accepted and has been removed. Please report it again.`,
+    waitingDropped: (date, id) => `Your report from ${date} (ID ${id}) could not be sent for two weeks and has been removed.`,
+    // Shown only while the form is what the saved zip holds, so nothing
+    // unsaved is cleared (#1621).
+    NEW_BUTTON: 'Start a new report',
+    NEW_TITLE: 'Clears the text and the saved report, and ticks the logs again, for another report',
     SAVE_TITLE_NEEDS_TEXT: 'Write what happened first',
     CLOSE_BUTTON: 'Close',
     SAVE_DIALOG_TITLE: 'Save the report',
@@ -69,6 +148,7 @@ export const REPORT_STRINGS = {
     textEngine: (engine) => `Game engine: ${engine}`,
     textHlae: (hlae) => `HLAE: ${hlae}`,
     textWindows: (windows) => `Windows: ${windows}`,
+    textDiscord: (name) => `Discord name: ${name}`,
     TEXT_FILES: 'Attached files',
     TEXT_NO_FILES: 'No files attached.',
     TEXT_MISSING: 'Ticked but gone when the report was saved (not attached)',
@@ -78,11 +158,32 @@ export const REPORT_STRINGS = {
     TEXT_ZIP_HINT: '(The logs are in the .zip attached below.)',
     textCut: (name) => `(Cut to fit a web address: the whole text is ${name} in the .zip.)`,
     UNKNOWN_VERSION: 'unknown',
+    // The crash prompt (crash_notice.js): a toast at start or when Studio
+    // comes back to the front after the game or Studio closed unexpectedly.
+    crashToast: (what, time, more) => `${ended(`${what} closed unexpectedly at ${time}`)}${more ? ` ${more}` : ''} Report it?`,
+    CRASH_WHAT_GAME: 'The game',
+    CRASH_WHAT_STUDIO: 'DoD Studio',
+    crashMore: (count) => `${count} more waiting.`,
+    CRASH_REVIEW: 'Review',
+    CRASH_NOT_NOW: 'Not now',
+    CRASH_NEVER: "Don't ask again",
+    // The description a crash's report starts with; the user adds what they
+    // were doing.
+    crashDescription: (what, time, detail) => `${ended(`${what} closed unexpectedly at ${time}${detail ? ` (${detail})` : ''}`)}\n\nWhat I was doing: `,
+    CRASH_PROMPT_LABEL: 'After a crash',
+    CRASH_PROMPT_ASK: 'Ask me to report it',
+    CRASH_PROMPT_OFF: "Don't ask",
+    crashPromptFailed: (err) => `The crash setting could not be saved: ${err}`,
     // Log lines (#873).
     openedLog: 'Report a problem: opened',
+    newReportLog: 'Report a problem: started a new report',
     githubLog: 'Report a problem: opened the GitHub issue page',
     otherWayLog: 'Report a problem: showed the file and copied the text',
     githubFailedLog: (err) => `Report a problem: the GitHub issue page could not be opened: ${err}`,
-    filesGoneLog: (count) => `Report a problem: ${count} ticked file(s) were gone when saving; the report says so`,
+    filesGoneLog: (count) => `Report a problem: ${count} ticked ${plural(count, 'file was', 'files were')} gone when saving; the report says so`,
+    dontSendLog: (id) => `Report a problem: report ${id} was not sent, the user chose Don't send`,
+    showedReadyLog: 'Report a problem: showed the report that is ready',
+    crashReviewLog: (id) => `Report a problem: opened for crash ${id}`,
+    crashNotNowLog: (id) => `Report a problem: crash ${id} set aside for now`,
   },
 };

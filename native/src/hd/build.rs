@@ -19,7 +19,6 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -219,9 +218,14 @@ impl Drop for TreeGuard {
 /// Runs the build and waits for it. `game_exe` is the `hl.exe` the app
 /// launches, and `realesrgan` the upscaler folder
 /// ([`super::upscaler::resolve`]); `progress` is called at each step and log
-/// line (a few times a minute, so no throttling is needed).
-// One-call entry point; every argument is an independent input.
-#[allow(clippy::too_many_arguments)]
+/// line (a few times a minute, so no throttling is needed). `is_cancelled`
+/// is asked each time the build is polled; once it answers yes the process
+/// tree is ended and the run stops with
+/// [`crate::messages::HD_SETUP_CANCELLED`] (what was built stays).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one-call entry point; every argument is an independent input"
+)]
 pub fn run(
     request: &BuildRequest,
     python: &Using,
@@ -229,7 +233,7 @@ pub fn run(
     realesrgan: &Path,
     scripts: &Path,
     game_exe: &Path,
-    cancel: &AtomicBool,
+    is_cancelled: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(&BuildProgress),
 ) -> Result<BuildOutcome, String> {
     let mine = super::hd_root(game_exe)
@@ -244,6 +248,11 @@ pub fn run(
     let game_dir = game_exe
         .parent()
         .ok_or_else(|| crate::messages::HD_BUILD_NO_GAME_FOLDER.to_string())?;
+    // A Cancel that reached the backend before the build began (#1712)
+    // starts nothing: no `.pth` written, no Python launched.
+    if is_cancelled() {
+        return Err(crate::messages::HD_SETUP_CANCELLED.to_string());
+    }
     if python.source == PythonSource::App {
         python::write_pth(hd_tools, scripts)?;
     }
@@ -340,7 +349,7 @@ pub fn run(
     };
 
     let status = loop {
-        if cancel.load(Ordering::Relaxed) {
+        if is_cancelled() {
             guard.kill();
             let _ = child.wait();
             return Err(crate::messages::HD_SETUP_CANCELLED.to_string());
@@ -401,7 +410,7 @@ pub(in crate::hd) mod tests {
                 "plain      sky     exit 0, 0 new, 198 total, 0s".into()
             ))
         );
-        assert_eq!(parse_line("wrote 3 replacement(s)"), None);
+        assert_eq!(parse_line("wrote 3 replacements"), None);
         assert_eq!(parse_line("@@step x 35 remacri world"), None);
         assert_eq!(parse_line("[not a time] hello"), None);
     }
@@ -470,6 +479,44 @@ pub(in crate::hd) mod tests {
         assert!(script.contains(r#"os.path.join(C.HERE, "valve_models.txt")"#));
     }
 
+    /// #1712: a Cancel already pressed when the build begins stops it
+    /// before Python is launched. The Python named here doesn't exist, so
+    /// a launch would fail with its own error instead.
+    #[test]
+    fn a_cancel_already_pressed_when_the_build_begins_launches_nothing() {
+        let scratch = Scratch::new("hd_build_cancelled_first");
+        let hd_tools = scratch.join("tools");
+        let realesrgan = setup::realesrgan_dir(&hd_tools);
+        let game_exe = scratch.join("game").join("hl.exe");
+        let python = Using {
+            source: PythonSource::Found,
+            probe: python::Probe {
+                exe: scratch.join("no-python.exe").display().to_string(),
+                version: "3.12.0".into(),
+                missing: Vec::new(),
+            },
+        };
+        let request = BuildRequest {
+            styles: vec!["plain".into()],
+            types: vec!["sky".into()],
+            cap: 1024,
+        };
+        let outcome = run(
+            &request,
+            &python,
+            &hd_tools,
+            &realesrgan,
+            &scratch.join("scripts"),
+            &game_exe,
+            &|| true,
+            &mut |_| {},
+        );
+        assert_eq!(
+            outcome.err().as_deref(),
+            Some(crate::messages::HD_SETUP_CANCELLED)
+        );
+    }
+
     #[test]
     fn requests_are_checked_before_anything_runs() {
         let tools = Scratch::new("hd_build_check");
@@ -532,15 +579,30 @@ anime = realesrgan-x4plus-anime
         }
     }
 
+    /// Held by each test that runs a real build. The scripts share one
+    /// scratch folder per style (`hdcommon.work_dir`, `world_plain` here), so
+    /// two at once clear and remake each other's (#2159). Studio itself runs
+    /// one build at a time.
+    pub(in crate::hd) static REAL_BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// The real thing: whatever Python this PC resolves to runs a real
     /// `build_all.py` against a tiny fake install (one embedded-texture map,
     /// nothing else), with the plain style, so no GPU or upscaler is needed.
     #[test]
-    #[ignore = "needs a Python with numpy, Pillow and SciPy"]
+    #[ignore = "needs a Python 3.10 or newer that imports numpy, Pillow and SciPy: the py launcher's default (py -3), else python.exe on PATH; no GPU or upscaler"]
     fn a_plain_build_runs_for_real() {
+        let _one_at_a_time = lock_recover::lock_or_recover(&REAL_BUILD);
         let tools = Scratch::new("hd_build_real_tools");
         let status = python::resolve(&tools);
-        let using = status.using.expect("a usable Python on this PC");
+        let using = status.using.clone().unwrap_or_else(|| {
+            panic!(
+                "no Python 3.10 or newer with numpy, Pillow and SciPy (tried py -3, then python.exe on PATH); unusable: {}",
+                status
+                    .found_unusable
+                    .as_ref()
+                    .map_or_else(|| "none found".to_string(), |p| format!("{p:?}"))
+            )
+        });
 
         let game = Scratch::new("hd_build_real_game");
         let maps = game.join("dod").join("maps");
@@ -561,7 +623,7 @@ anime = realesrgan-x4plus-anime
             &setup::realesrgan_dir(&tools),
             &dev_scripts_dir(),
             &game.join("hl.exe"),
-            &AtomicBool::new(false),
+            &|| false,
             &mut |p| seen.push(p.clone()),
         )
         .unwrap();

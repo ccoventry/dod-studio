@@ -12,7 +12,7 @@
 		"enabled"		"1"
 		"labelText"		"No review running."
 		"textAlignment"		"west"
-		"helptext"		"Which highlight this is, and how many are left to answer."
+		"helptext"		"Which demo and highlight this is, its place in the whole review, and how many are left to answer."
 	}
 	"ReviewDetail"
 	{
@@ -106,7 +106,7 @@
 		"enabled"		"1"
 		"labelText"		"Note"
 		"textAlignment"		"west"
-		"helptext"		"A note for the Notes column."
+		"helptext"		"A note for the highlight, kept with it in Highlight Details."
 	}
 	"ReviewNote"
 	{
@@ -118,7 +118,7 @@
 		"tall"		"24"
 		"visible"		"1"
 		"enabled"		"1"
-		"helptext"		"A note for the Notes column. Yes, Maybe or No saves it."
+		"helptext"		"A note for the highlight, kept with it in Highlight Details. Yes, Maybe or No saves it."
 	}
 	"YesButton"
 	{
@@ -237,7 +237,7 @@
 		"enabled"		"1"
 		"labelText"		"While a highlight plays or at its end: Y Yes, M Maybe, N No, R Replay, B Back, Space Next, S Stop."
 		"textAlignment"		"west"
-		"helptext"		"The keys answer on the game screen while a highlight plays or waits at its end, after a second's pause at each start so a double press can't answer the next one, and never while typing in a box. E opens a small form over the demo for the kill range and note, without this menu. X turns X-ray on and off. ds_ui_review_keys 0 turns them off."
+		"helptext"		"The keys work on the game screen while a highlight plays or waits at its end, never while typing in a box. Y, M, N, R, B, Space, PgUp and PgDn answer or move after a second's pause at each start, so a double press can't answer the next one; S, X, Up/Down and E work at once. PgDn and PgUp go to the first highlight of the next or previous demo. E opens a small form over the demo for the kill range and note, without this menu. X turns X-ray on and off. With Greek or Cyrillic letters, the box on the game screen shows yours. ds_ui_review_keys 0 turns them off."
 	}
 	"FromStartButton"
 	{

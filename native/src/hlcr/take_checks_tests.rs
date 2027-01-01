@@ -1,6 +1,6 @@
 use super::*;
 use crate::hlcr::take_meta;
-use crate::test_support::Scratch;
+use crate::test_support::{Scratch, test_ffmpeg};
 use std::sync::atomic::Ordering;
 
 /// Trimmed from a real run over a 19.33 s, 300 fps HLAE take.
@@ -165,6 +165,36 @@ fn a_sequence_input_follows_hlaes_numbering() {
     assert_eq!(sequence_input(&[], 300.0), None);
 }
 
+/// FFmpeg reads a `%` anywhere in the path as part of the number pattern.
+/// Skipped (passes) where no FFmpeg runs.
+#[test]
+fn a_sequence_in_a_folder_with_a_percent_sign_is_read() {
+    let Some(ffmpeg) = test_ffmpeg() else {
+        eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+        return;
+    };
+    let root = Scratch::new("take_checks_percent");
+    for name in ["100% frags", "100%done"] {
+        let folder = root.join(name).join("all");
+        std::fs::create_dir_all(&folder).unwrap();
+        let made = std::process::Command::new(&ffmpeg)
+            .current_dir(&folder)
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .args(["testsrc2=size=64x48:rate=30", "-frames:v", "5"])
+            .args(["-start_number", "0", "%05d.bmp"])
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let picture = sequence_input(&[folder.join("00000.bmp")], 30.0).unwrap();
+        let pass = std::process::Command::new(&ffmpeg)
+            .args(pass_args(&picture, None))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&pass.stderr);
+        assert!(pass.status.success(), "{name}: {log}");
+    }
+}
+
 #[test]
 fn the_pass_reads_hlaes_wav_or_the_videos_own_sound() {
     let video = PictureInput::Video(PathBuf::from("v.avi"));
@@ -178,6 +208,44 @@ fn the_pass_reads_hlaes_wav_or_the_videos_own_sound() {
     assert_eq!(obs.last().unwrap(), "-");
     // The video decodes on a few cores, not all of them.
     assert!(obs.windows(2).any(|w| w == ["-threads", "4"]));
+}
+
+/// #2300: an HLAE take with its sound off (a frame sequence, no wav) is
+/// checked like any other, and the pass says it has no sound rather than
+/// failing on the missing track. Skipped (passes) where no FFmpeg runs.
+#[test]
+fn a_take_with_no_sound_is_reported_as_no_sound_by_a_real_pass() {
+    let Some(ffmpeg) = test_ffmpeg() else {
+        eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+        return;
+    };
+    let take = Scratch::new("take_checks_no_sound");
+    let made = std::process::Command::new(&ffmpeg)
+        .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+        .args(["testsrc2=size=64x48:rate=30", "-frames:v", "30"])
+        .args(["-start_number", "0"])
+        .arg(take.join("%05d.bmp"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut files: Vec<PathBuf> = std::fs::read_dir(take.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    files.sort();
+    let picture = sequence_input(&files, 30.0).expect("HLAE's numbering");
+    let pass = std::process::Command::new(&ffmpeg)
+        .args(pass_args(&picture, None))
+        .output()
+        .unwrap();
+    assert!(
+        pass.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pass.stderr)
+    );
+    let report = parse_report(&String::from_utf8_lossy(&pass.stderr), Some(1.0));
+    let found = findings(&report);
+    assert!(found.iter().any(|f| f.check == Check::NoSound), "{found:?}");
 }
 
 #[test]
@@ -214,6 +282,8 @@ fn plan(length_secs: f64, kills: &[f64]) -> TakePlan {
         length_secs,
         kill_offsets_secs: kills.to_vec(),
         sped_up: Vec::new(),
+        lead_secs: None,
+        kills: Vec::new(),
     }
 }
 
@@ -273,6 +343,23 @@ fn a_take_without_a_plan_gets_one_unknown_note_never_a_warning() {
     assert_eq!((found[0].warn, found[0].cause), (false, Cause::Unknown));
 }
 
+/// The last kill at the plan's very end, after three fast-forwarded gaps: HLAE
+/// records each a little shorter, which is no kill missed.
+#[test]
+fn a_kill_at_the_end_of_a_take_with_sped_up_gaps_is_inside_it() {
+    let mut planned = plan(70.0, &[70.0]);
+    planned.sped_up = [5.0, 25.0, 45.0]
+        .map(|from_secs| take_plan::SpedUp {
+            from_secs,
+            to_secs: from_secs + 12.0,
+            speed: 4.0,
+        })
+        .to_vec();
+    // 43 s planned, 42.84 s recorded.
+    let found = plan_findings(Some(&planned), Some(60.0), Some(2570), None);
+    assert!(found.is_empty(), "{found:?}");
+}
+
 #[test]
 fn nothing_measured_means_no_plan_findings() {
     assert!(plan_findings(Some(&plan(19.0, &[30.0])), None, None, None).is_empty());
@@ -313,28 +400,131 @@ fn results_made_for_another_plan_are_not_reused() {
     assert_eq!(read_cached(take, "all"), None);
 }
 
+/// #2357: a take captured before plans held OBS's lead-in, its file beside
+/// it holding a 10 s plan without one, the capture's mode and a 4 s
+/// pre-roll, at 120 fps.
+fn old_take(name: &str, mode: &str) -> Scratch {
+    let take = Scratch::new(name);
+    let meta = take_meta::SessionMeta {
+        plan: Some(plan(10.0, &[2.0, 8.0])),
+        settings: Some(crate::hlcr::take_settings::CaptureSettings {
+            mode: mode.to_string(),
+            fps: 120,
+            before: 4.0,
+            ..Default::default()
+        }),
+        ..take_meta::SessionMeta::new("s", 120)
+    };
+    take_meta::write(take.path(), &meta).unwrap();
+    take
+}
+
+/// The plan findings for the take in `folder` with `frames` frames at 120 fps.
+fn old_take_findings(folder: &Path, frames: u64) -> Vec<Finding> {
+    let (plan, _) = recorded_plan(folder);
+    plan_findings(plan.as_ref(), Some(120.0), Some(frames), None)
+}
+
+#[test]
+fn an_old_obs_take_holding_the_usual_lead_in_reads_ok() {
+    let take = old_take("take_checks_old_obs_ok", "obs");
+    // 10 s of record window and the second from AUDIO_SYNC: 1323 frames, as
+    // the PC run's takes had. Against the plan as written it was a warning.
+    let (plan, fps) = recorded_plan(take.path());
+    assert_eq!(fps, Some(120.0));
+    assert!((plan.unwrap().lead_secs.unwrap() - 1.0).abs() < 1e-9);
+    assert!(old_take_findings(take.path(), 1323).is_empty());
+    assert_eq!(
+        kinds(&plan_findings(
+            Some(&plan_as_written()),
+            Some(120.0),
+            Some(1323),
+            None
+        )),
+        vec![Check::Length]
+    );
+}
+
+#[test]
+fn a_truly_short_old_obs_take_is_still_flagged() {
+    let take = old_take("take_checks_old_obs_short", "obs");
+    // Step 6's take: cut to 7.7 s, which also loses the kill at 8 s (9 s
+    // into the video).
+    let found = old_take_findings(take.path(), 924);
+    assert_eq!(
+        kinds(&found),
+        vec![Check::Length, Check::KillOutside],
+        "{found:?}"
+    );
+    assert_eq!(found[0].planned_frames, Some(1320));
+    assert_eq!(found[0].frames, Some(924));
+    assert!(found[0].warn);
+}
+
+#[test]
+fn an_old_take_of_another_mode_is_unchanged() {
+    for mode in ["frame_sequence", "direct_to_video"] {
+        let take = old_take(&format!("take_checks_old_{mode}"), mode);
+        assert_eq!(recorded_plan(take.path()).0, Some(plan_as_written()));
+        assert!(old_take_findings(take.path(), 1200).is_empty());
+        let found = old_take_findings(take.path(), 1323);
+        assert_eq!(kinds(&found), vec![Check::Length], "{mode}: {found:?}");
+        assert_eq!(found[0].planned_frames, Some(1200));
+    }
+}
+
+#[test]
+fn an_old_take_without_saved_settings_keeps_its_plan() {
+    let take = Scratch::new("take_checks_old_no_settings");
+    let meta = take_meta::SessionMeta {
+        plan: Some(plan_as_written()),
+        ..take_meta::SessionMeta::new("s", 120)
+    };
+    take_meta::write(take.path(), &meta).unwrap();
+    assert_eq!(recorded_plan(take.path()).0, Some(plan_as_written()));
+}
+
+#[test]
+fn an_old_obs_takes_results_cached_before_the_lead_in_are_made_again() {
+    let take = old_take("take_checks_old_obs_cache", "obs");
+    let take = take.path();
+    std::fs::create_dir_all(take.join("all")).unwrap();
+    std::fs::write(take.join("all").join("video.mp4"), b"video").unwrap();
+    let media = take_frames::stream_media(&take.join("all")).unwrap();
+    // What an earlier build cached: the plan as written and its warning.
+    let checks = TakeChecks {
+        version: CHECKS_VERSION,
+        stream: "all".to_string(),
+        source: take_frames::source_stamp(&media),
+        sound: None,
+        duration_secs: Some(11.025),
+        frames: Some(1323),
+        plan: Some(plan_as_written()),
+        peak_db: None,
+        rms_db: None,
+        findings: plan_findings(Some(&plan_as_written()), Some(120.0), Some(1323), None),
+    };
+    let dir = take_frames::cache_dir(take, "all");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(CHECKS_FILE),
+        serde_json::to_string(&checks).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(read_cached(take, "all"), None);
+}
+
+/// The plan `old_take` writes, as it is on disk.
+fn plan_as_written() -> TakePlan {
+    plan(10.0, &[2.0, 8.0])
+}
+
 #[test]
 fn progress_lines_give_seconds_done() {
     assert_eq!(progress_secs("out_time_us=1500000"), Some(1.5));
     assert_eq!(progress_secs("out_time_us=N/A"), None);
     assert_eq!(progress_secs("out_time_us=-9223372036854775807"), None);
     assert_eq!(progress_secs("frame=10"), None);
-}
-
-/// FFmpeg for the tests that need it: `DODSTUDIO_TEST_FFMPEG`, else
-/// `ffmpeg` on PATH. `None` when neither runs.
-fn test_ffmpeg() -> Option<PathBuf> {
-    let candidate = std::env::var_os("DODSTUDIO_TEST_FFMPEG")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("ffmpeg"));
-    std::process::Command::new(&candidate)
-        .arg("-version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .ok()
-        .filter(|s| s.success())
-        .map(|_| candidate)
 }
 
 /// A take made with FFmpeg: 6 s of moving test picture with 2 s of black
@@ -427,6 +617,8 @@ async fn checks_a_real_take_and_caches_the_result() {
         length_secs: 20.0,
         kill_offsets_secs: vec![2.0, 9.0],
         sped_up: Vec::new(),
+        lead_secs: None,
+        kills: Vec::new(),
     };
     let meta = take_meta::SessionMeta {
         plan: Some(plan),
@@ -476,9 +668,10 @@ async fn checks_a_real_take_and_caches_the_result() {
 
 /// The live check: `DS_TAKE_CHECKS_TAKES` lists take folders (HLAE's
 /// `take0000`, `;`-separated) to check, each printed with its findings
-/// and how long the pass took. Needs FFmpeg (`DODSTUDIO_TEST_FFMPEG`).
+/// and how long the pass took. Needs FFmpeg (`DODSTUDIO_TEST_FFMPEG`, or
+/// `ffmpeg` on PATH).
 #[tokio::test]
-#[ignore = "needs real takes: set DS_TAKE_CHECKS_TAKES and DODSTUDIO_TEST_FFMPEG"]
+#[ignore = "needs real takes and FFmpeg: set DS_TAKE_CHECKS_TAKES, and DODSTUDIO_TEST_FFMPEG unless ffmpeg is on PATH"]
 async fn real_takes() {
     let ffmpeg = test_ffmpeg().expect("no FFmpeg: set DODSTUDIO_TEST_FFMPEG");
     let list = std::env::var("DS_TAKE_CHECKS_TAKES").expect("DS_TAKE_CHECKS_TAKES is not set");
@@ -507,4 +700,61 @@ async fn real_takes() {
             Err(e) => println!("  error: {e}"),
         }
     }
+}
+
+#[test]
+fn check_timeout_keeps_the_floor_for_a_short_take() {
+    assert_eq!(check_timeout(0), CHECK_TIMEOUT_FLOOR);
+    // Fewer frames than one second of the allowance add nothing.
+    assert_eq!(check_timeout(1), CHECK_TIMEOUT_FLOOR);
+}
+
+#[test]
+fn check_timeout_grows_with_a_long_take() {
+    // 27,000 frames (90 s at 300 fps) at the 2 fps allowance: 3 h 45 min more.
+    assert_eq!(
+        check_timeout(27_000),
+        CHECK_TIMEOUT_FLOOR + Duration::from_secs(13_500)
+    );
+    assert!(check_timeout(60_000) > check_timeout(27_000));
+}
+
+#[test]
+fn expected_frames_counts_a_sequence_and_a_video() {
+    let seq = StreamMedia::Sequence(vec![PathBuf::from("0.bmp"), PathBuf::from("1.bmp")]);
+    assert_eq!(expected_frames(&seq, Some(99.0), Some(300.0)), 2);
+    let video = StreamMedia::Video(PathBuf::from("v.avi"));
+    assert_eq!(expected_frames(&video, Some(90.0), Some(300.0)), 27_000);
+    // Rate not reported: assume the usual capture rate.
+    assert_eq!(expected_frames(&video, Some(10.0), None), 3_000);
+    assert_eq!(expected_frames(&video, Some(10.0), Some(f64::NAN)), 3_000);
+    assert_eq!(expected_frames(&video, None, Some(60.0)), 0);
+}
+
+#[test]
+fn check_timeout_has_a_ceiling() {
+    assert_eq!(check_timeout(u64::MAX), CHECK_TIMEOUT_CEILING);
+    // A broken probe length: a huge product saturates, never panics.
+    let video = StreamMedia::Video(PathBuf::from("v.avi"));
+    let frames = expected_frames(&video, Some(f64::MAX), Some(300.0));
+    assert_eq!(check_timeout(frames), CHECK_TIMEOUT_CEILING);
+}
+
+#[test]
+fn pass_timeout_uses_the_frames_of_the_media() {
+    let video = StreamMedia::Video(PathBuf::from("v.avi"));
+    assert_eq!(
+        pass_timeout(&video, Some(90.0), Some(300.0)),
+        check_timeout(27_000)
+    );
+    // The video's own rate, not an assumed one.
+    assert_eq!(
+        pass_timeout(&video, Some(90.0), Some(1000.0)),
+        check_timeout(90_000)
+    );
+    let seq = StreamMedia::Sequence(vec![PathBuf::from("0.bmp"); 1]);
+    assert_eq!(
+        pass_timeout(&seq, Some(999.0), Some(1000.0)),
+        CHECK_TIMEOUT_FLOOR
+    );
 }

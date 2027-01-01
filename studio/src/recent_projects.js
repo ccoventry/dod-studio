@@ -10,6 +10,8 @@ import { filesExist } from './ipc_bridge.js';
 import { themedConfirm } from './themed_confirm.js';
 import { fileNameOf, folderOf, shortFolder, samePath } from './path_display.js';
 import { STRINGS } from './strings.js';
+import { recentRowKey } from './app_menu_logic.js';
+import { MENU_OPEN_EVENT } from './app_menu.js';
 
 export const RECENT_PROJECTS_CAP = 10;
 
@@ -35,6 +37,15 @@ export function normalizeRecent(raw, cap = RECENT_PROJECTS_CAP) {
   return out.slice(0, cap);
 }
 
+/** A menu row's label: its first character is the row's key in the open
+ *  menu (app_menu.js, #2060). */
+function menuLabel(text) {
+  const label = document.createElement('span');
+  label.className = 'menu-label';
+  label.textContent = text;
+  return label;
+}
+
 /**
  * @param {object} app  What this needs from main.js: openProject(path) from
  *   project_session.js, which asks about unsaved changes first and resolves
@@ -58,17 +69,28 @@ export function createRecentProjects({
   const panel = document.querySelector('#recent-projects-panel');
   const row = document.querySelector('#recent-projects-menu');
 
+  /** Which row has the focus, by its path or id, or null when none does. */
+  function focusedRowKey() {
+    const active = document.activeElement;
+    if (!panel.contains(active)) return null;
+    return active.dataset?.path ?? (active.id || null);
+  }
+
   function render() {
     if (!panel) return;
+    // The missing-file check can land while the keys work the list (Alt + F,
+    // O, before the check is back): the same row keeps the focus rather than
+    // losing it to the page with the old rows (#2060).
+    const focusKey = focusedRowKey();
     panel.replaceChildren();
     if (recent.length === 0) {
       const empty = document.createElement('button');
       empty.className = 'menu-dropdown-item';
       empty.disabled = true;
-      empty.textContent = STRINGS.NAV.OPEN_RECENT_EMPTY;
+      empty.append(menuLabel(STRINGS.NAV.OPEN_RECENT_EMPTY));
       panel.appendChild(empty);
     }
-    recent.forEach((path) => {
+    recent.forEach((path, index) => {
       const item = document.createElement('button');
       item.className = 'menu-dropdown-item recent-project-item';
       item.dataset.path = path;
@@ -83,7 +105,11 @@ export function createRecentProjects({
       const folder = document.createElement('span');
       folder.className = 'recent-project-folder';
       folder.textContent = shortFolder(folderOf(path));
-      item.append(name, folder);
+      // Numbered as Windows numbers recent files: the digit picks the row
+      // from the keys (app_menu.js, #2060).
+      const number = menuLabel(recentRowKey(index) ?? '');
+      number.classList.add('recent-project-number');
+      item.append(number, name, folder);
       item.addEventListener('click', () => openRecent(path));
       panel.appendChild(item);
     });
@@ -93,11 +119,12 @@ export function createRecentProjects({
     const clear = document.createElement('button');
     clear.className = 'menu-dropdown-item';
     clear.id = 'clear-recent-projects-btn';
-    clear.textContent = STRINGS.NAV.CLEAR_RECENT;
+    clear.append(menuLabel(STRINGS.NAV.CLEAR_RECENT));
     clear.disabled = recent.length === 0;
     clear.title = recent.length === 0 ? STRINGS.NAV.CLEAR_RECENT_EMPTY_TITLE : '';
     clear.addEventListener('click', () => clearRecent());
     panel.appendChild(clear);
+    if (focusKey) [...panel.children].find((el) => (el.dataset.path ?? el.id) === focusKey)?.focus();
   }
 
   /** Looks up which entries are gone and dims them. */
@@ -165,7 +192,9 @@ export function createRecentProjects({
   row?.addEventListener('click', (e) => {
     if (!e.composedPath().includes(panel)) e.stopPropagation();
   });
-  document.querySelector('#file-menu-btn')?.addEventListener('click', () => {
+  // However File opened: a click, the mouse from Help, or Alt + F, which
+  // reaches the rows from the keys too (app_menu.js, #2060).
+  row?.closest('.menu-dropdown')?.addEventListener(MENU_OPEN_EVENT, () => {
     refreshMissing();
   });
 

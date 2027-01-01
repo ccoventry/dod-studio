@@ -19,7 +19,6 @@
 //! skins, world sprites and the stock HUD sheets keep the engine's state.
 //! It is read back, so `ds_debug_status` counts only biases the
 //! driver took.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 

@@ -1,6 +1,8 @@
 // strings/hd.js: the app's text for the HD Textures page.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { counted, plural } from '../plural.js';
+
 export const HD_STRINGS = {
   // ── hd_pane.js: the HD Textures page (#372) ─────────────────────────────
   HD: {
@@ -59,9 +61,9 @@ export const HD_STRINGS = {
     // Asset types, as the hook's folder names.
     TYPE_NAMES: { world: 'Map textures', models: 'Model skins', sprites: 'Sprites', decals: 'Decals', detail: 'Detail textures', sky: 'Skies' },
     NOTHING_BUILT: 'Nothing yet',
-    cellSummary: (files, size) => `${files.toLocaleString()} files, ${size}`,
+    cellSummary: (files, size) => `${files.toLocaleString()} ${plural(files, 'file', 'files')}, ${size}`,
     // #426: how much of the game a style covers.
-    cellSummaryOf: (files, most, size) => `${files.toLocaleString()} of ${most.toLocaleString()} files, ${size}`,
+    cellSummaryOf: (files, most, size) => `${files.toLocaleString()} of ${most.toLocaleString()} ${plural(most, 'file', 'files')}, ${size}`,
     CELL_OF_TITLE: 'Fewer files than the fullest style has for this type. Wherever this style has none, the game shows the stock texture.',
     largestSize: (width, height) => `up to ${width}×${height}`,
     LARGEST_SIZE_TITLE: "The size of this style's biggest file of this type.",
@@ -117,6 +119,10 @@ export const HD_STRINGS = {
     GL_MAX_SIZE_FIX_INITIAL: 'Raise it in Initial Commands (Configuration), or take that line out and set it in movie.cfg.',
     // #1155: a style built with an older version of the app's scripts (native::hd::outdated).
     outdatedSteps: { killfeed_icons: 'the new kill-feed icons (about 5 minutes)' },
+    // #2086: a style built before it draws the shared kill-feed atlas; its rebuild gives it its own, with new icons.
+    outdatedNotes: {
+      killfeed_icons: (style) => `The even kill feed (ds_hud_deathmsg layout even) changes to the new icons with that build: to keep today's look for a project you are capturing, freeze it first with killfeed_icons.py <dod_addon>\\dodstudio_hd\\sprites --to-overrides ${style}, adding --from-shared while ${style} has no kill-feed atlas of its own yet (built before #2086). A style that shows the game's kill-feed layout today has nothing to keep (HD tools README, overrides).`,
+    },
     outdatedStyle: (style, what) => `${style} was built with an older version: build it again to get ${what}.`,
     hdRootFound: (path) => `HD folder: ${path}`,
     hdRootMissing: (path) => `No HD folder yet. The build creates ${path}.`,
@@ -179,8 +185,8 @@ export const HD_STRINGS = {
     mapPickedByTitle: (patterns, own) => `Matched by ${own ? 'its own line and by ' : ''}the pattern${patterns.length > 1 ? 's' : ''} ${patterns.join(' and ')}. To leave this map out, change or remove ${patterns.length > 1 ? 'those lines' : 'that line'}${own ? '; unticking alone would not' : ''}.`,
     MAPS_NONE_FOUND: 'No maps found in dod\\maps. Check the Half-Life Executable on the Configuration page.',
     MAPS_NO_MATCH: 'No map matches the search.',
-    mapsSummaryEvery: (count) => `All ${count} maps get map textures and skies.`,
-    mapsSummary: (picked, count) => `${picked} of ${count} maps get map textures and skies.`,
+    mapsSummaryEvery: (count) => `${plural(count, 'The 1 map gets', `All ${count} maps get`)} map textures and skies.`,
+    mapsSummary: (picked, count) => `${picked} of ${counted(count, 'map', 'maps')} ${plural(picked, 'gets', 'get')} map textures and skies.`,
     MAPS_UNSAVED: 'Not saved yet: builds still use the saved list.',
     MAPS_TICK_OWN: 'its own line',
     MAPS_TICK_PATTERN: 'a pattern',
@@ -236,7 +242,7 @@ export const HD_STRINGS = {
           : `${textures} texture${textures === 1 ? '' : 's'} kept their original.${mapCount > 1 ? ' One used on several maps is listed under each.' : ''}`}`,
     missesMap: (map, total, onPurpose) => `${map}: ${total} kept their original${onPurpose ? `, ${onPurpose} of them on purpose` : ''}`,
     MISSES_ONLY_ON_PURPOSE: 'Only textures left alone on purpose.',
-    missesLoads: (loads, type) => (type === 'sprite' ? `${loads} frames` : `${loads} loads`),
+    missesLoads: (loads, type) => (type === 'sprite' ? counted(loads, 'frame', 'frames') : counted(loads, 'load', 'loads')),
     missesAlsoOn: (count) => `also on ${count} other map${count === 1 ? '' : 's'}`,
     // What to do about each reason, after the hook's own heading.
     MISSES_ADVICE: {

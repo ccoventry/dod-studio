@@ -7,20 +7,28 @@
 // once the process is gone nothing of it was left behind, so an unmatched take
 // or an ordering bug could not be looked into after the fact.
 //
-// Written twice per batch: once when the batch is planned (`outcome:
-// "planned"`, no verdicts), and again when it ends (`"complete"`,
-// `"cancelled"`, or `"error"` for one that failed after a demo played, with
-// each block's verification verdict). A batch that dies in between, or fails
-// before the game played anything, leaves the planned file, which is itself the useful signal. Since
+// Written when the batch is planned (`outcome: "planned"`, no verdicts),
+// again as `"planned"` each time Render While Capturing sends a clip to
+// another capture drive (#1489) or the batch turns out to run on patched
+// demos (`patched_route`), and once more when it ends (`"complete"`,
+// `"cancelled"`, `"stopped"` (the app stopped it for lack of room, or the user after a
+// clip), or `"error"`,
+// with each block's verification verdict once the game ran). A batch that
+// ends before its game starts rewrites it as `"cancelled"` or `"error"` with
+// no verdicts (#1888). One that dies in between leaves the planned file,
+// which is itself the useful signal. Since
 // #545 it is also how Studio catches up on a batch that ran while it was
 // closed (`batch_catch_up`), which rewrites the file as `"unwatched"`, and
 // offers to capture the clips it never got to (`batch_resume.js`, #20).
 //
 // Best-effort throughout: a failed write is logged and never fails a batch.
 
+use crate::capture_batch_end::PreGameEnd;
 use crate::capture_manager::{CaptureManifest, VerifiedBlock};
+use lock_recover::lock_or_recover;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// Manifests kept; older ones are deleted when a new one is written.
 const KEEP_MANIFESTS: usize = 50;
@@ -28,7 +36,7 @@ const KEEP_MANIFESTS: usize = 50;
 #[derive(Serialize)]
 struct ManifestFile<'a> {
     session_id: &'a str,
-    /// "planned", "complete", "cancelled", "error" or "unwatched".
+    /// "planned", "complete", "cancelled", "stopped", "error" or "unwatched".
     outcome: &'a str,
     /// Seconds since the Unix epoch.
     written_at_unix: u64,
@@ -40,6 +48,7 @@ struct ManifestFile<'a> {
     /// watching can be caught up on after a restart (#545).
     streak_uids: &'a [String],
     streak_sources: &'a [String],
+    one_alone: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     project_path: Option<&'a str>,
     /// What the batch captured with (part of #1085), so a batch caught up
@@ -87,6 +96,29 @@ pub fn write(manifest: &CaptureManifest, outcome: &str, verified: Option<&[Verif
     write_in(&manifests_dir(), manifest, outcome, verified);
 }
 
+/// Closes the manifest file of a batch that ended before its game started
+/// with `end`'s outcome (#1888), so the next start's catch-up doesn't check
+/// it. `written` is the slot holding this batch's manifest, or `None` before
+/// it wrote one: the slot then still holds the last batch's, which must stay.
+pub(crate) fn close_before_game(
+    written: Option<&Mutex<Option<CaptureManifest>>>,
+    end: &PreGameEnd,
+) {
+    close_before_game_in(&manifests_dir(), written, end);
+}
+
+fn close_before_game_in(
+    dir: &Path,
+    written: Option<&Mutex<Option<CaptureManifest>>>,
+    end: &PreGameEnd,
+) {
+    if let Some(slot) = written
+        && let Some(manifest) = lock_or_recover(slot).as_ref()
+    {
+        write_in(dir, manifest, end.outcome(), None);
+    }
+}
+
 pub(crate) fn write_in(
     dir: &Path,
     manifest: &CaptureManifest,
@@ -103,6 +135,7 @@ pub(crate) fn write_in(
         blocks: &manifest.blocks,
         streak_uids: &manifest.streak_uids,
         streak_sources: &manifest.streak_sources,
+        one_alone: manifest.one_alone,
         project_path: manifest.project_path.as_deref(),
         settings: manifest.settings.as_ref(),
         verified,
@@ -191,6 +224,7 @@ mod tests {
             agr_fps: 0,
             streak_uids: Vec::new(),
             streak_sources: Vec::new(),
+            one_alone: false,
             project_path: None,
             settings: None,
         }
@@ -202,6 +236,7 @@ mod tests {
         let mut open = manifest("session_open");
         open.streak_uids = vec!["a.dem#1#10#20".to_string()];
         open.streak_sources = vec!["a.dem".to_string()];
+        open.one_alone = true;
         open.project_path = Some("p.json".to_string());
         open.capture_mode = "agr".to_string();
         open.agr_fps = 60;
@@ -215,11 +250,46 @@ mod tests {
         assert_eq!(m.session_id, "session_open");
         assert_eq!(m.streak_uids, open.streak_uids);
         assert_eq!(m.streak_sources, open.streak_sources);
+        assert!(m.one_alone);
         assert_eq!(m.project_path.as_deref(), Some("p.json"));
         assert_eq!(
             (m.capture_mode.as_str(), m.agr_fps, m.capture_fps),
             ("agr", 60, 300)
         );
+    }
+
+    /// #1888: a batch that ended before its game started closes the
+    /// manifest it wrote with the end's outcome, and the next start's
+    /// catch-up no longer reads it back.
+    #[test]
+    fn a_manifest_closed_before_the_game_is_not_read_back() {
+        for end in [
+            PreGameEnd::Cancelled("Cancelled".into()),
+            PreGameEnd::Failed("no room".into()),
+        ] {
+            let dir = Scratch::new("manifest_file_closed_before_game");
+            let m = manifest("session_early_end");
+            write_in(&dir, &m, "planned", None).expect("written");
+            assert_eq!(read_planned_in(&dir).len(), 1);
+            let slot = Mutex::new(Some(m));
+            close_before_game_in(&dir, Some(&slot), &end);
+            let file = std::fs::read_to_string(dir.path().join("session_early_end.json")).unwrap();
+            assert!(file.contains(&format!("\"{}\"", end.outcome())), "{file}");
+            assert!(read_planned_in(&dir).is_empty(), "{end:?}");
+        }
+    }
+
+    /// #1888: before this batch wrote its manifest the slot holds the last
+    /// batch's, and an end then leaves every file as it was.
+    #[test]
+    fn an_end_before_the_manifest_is_written_leaves_the_last_batchs_file() {
+        let dir = Scratch::new("manifest_file_end_before_written");
+        let last = manifest("session_last");
+        let path = write_in(&dir, &last, "complete", Some(&[])).expect("written");
+        let before = std::fs::read(&path).unwrap();
+        let _slot = Mutex::new(Some(last));
+        close_before_game_in(&dir, None, &PreGameEnd::Cancelled("Cancelled".into()));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
     #[test]

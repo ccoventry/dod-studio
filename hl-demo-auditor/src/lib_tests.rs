@@ -146,50 +146,42 @@ fn collect_demos_takes_files_and_folders_and_reports_the_rest() {
     assert_eq!(missing, [nowhere]);
 }
 
+/// Two demos of one size are not copies when their first 64 KB differ, even by
+/// one byte: here a real demo and the same one with a byte of its header changed.
 #[test]
-fn test_demos_are_unique() {
-    let demos_dir = Path::new("../local/demos");
-    if !demos_dir.exists() {
-        return;
-    }
+fn a_real_demo_and_one_of_its_size_that_starts_differently_are_not_duplicates() {
+    let d = Demos::new("same_size");
+    let mut bytes = fs::read(fixture_path()).unwrap();
+    d.file("a.dem", &bytes);
+    bytes[20] ^= 1;
+    d.file("b.dem", &bytes);
     let mut files = vec![];
     let cancel = AtomicBool::new(false);
-    scan_dir(demos_dir, &mut files, &cancel, &None);
+    scan_dir(&d.0, &mut files, &cancel, &None);
+    assert_eq!(files.len(), 2);
 
-    let (_, duplicates, dup_count, wasted) = find_duplicates(files, &cancel, &None);
+    let (unique, duplicates, dup_count, wasted) = find_duplicates(files, &cancel, &None);
 
-    // Assert that none of our test demos (including both allied/axis POVs) are duplicates
-    assert_eq!(
-        dup_count, 0,
-        "Demos in test folder should all be unique, but found duplicates: {:?}",
-        duplicates
-    );
-    assert_eq!(wasted, 0);
+    assert_eq!(unique.len(), 2);
+    assert_eq!((dup_count, wasted), (0, 0), "{duplicates:?}");
 }
 
+/// A path listed twice is one file, not a file and its copy.
 #[test]
-fn test_duplicate_paths_deduplicated() {
-    let demos_dir = Path::new("../local/demos");
-    if !demos_dir.exists() {
-        return;
-    }
+fn a_demo_listed_twice_is_not_its_own_duplicate() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../test-fixtures");
     let mut files = vec![];
     let cancel = AtomicBool::new(false);
-    scan_dir(demos_dir, &mut files, &cancel, &None);
+    scan_dir(&fixtures, &mut files, &cancel, &None);
+    let found = files.len();
+    assert!(found > 0, "no demos in {}", fixtures.display());
+    let mut listed_twice = files.clone();
+    listed_twice.extend(files);
 
-    // Intentionally duplicate the entire list of file paths
-    let mut duplicated_list = files.clone();
-    duplicated_list.extend(files);
+    let (unique, duplicates, dup_count, wasted) = find_duplicates(listed_twice, &cancel, &None);
 
-    let (_, duplicates, dup_count, wasted) = find_duplicates(duplicated_list, &cancel, &None);
-
-    // They should be deduplicated by path, resulting in 0 duplicate groups
-    assert_eq!(
-        dup_count, 0,
-        "Duplicate paths should be resolved and not reported as duplicates: {:?}",
-        duplicates
-    );
-    assert_eq!(wasted, 0);
+    assert_eq!(unique.len(), found);
+    assert_eq!((dup_count, wasted), (0, 0), "{duplicates:?}");
 }
 
 #[cfg(windows)]
@@ -901,7 +893,7 @@ fn a_walk_and_key_pass_on_a_hard_disk_find_what_the_pool_finds() {
 /// hl-demo-auditor -- --ignored --nocapture drives_say`.
 #[cfg(windows)]
 #[test]
-#[ignore]
+#[ignore = "prints what this PC's drives say, for a person to read"]
 fn print_what_this_pcs_drives_say() {
     for letter in b'a'..=b'z' {
         let drive = format!("{}:", letter as char);

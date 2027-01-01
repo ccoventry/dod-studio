@@ -162,9 +162,7 @@ impl std::error::Error for BspError {
 }
 
 fn rd_i32(b: &[u8], at: usize) -> Result<i32, BspError> {
-    b.get(at..at + 4)
-        .map(|s| i32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-        .ok_or(BspError::Truncated { at })
+    dod::le::i32_at(b, at).ok_or(BspError::Truncated { at })
 }
 
 fn rd_u32(b: &[u8], at: usize) -> Result<u32, BspError> {
@@ -172,9 +170,7 @@ fn rd_u32(b: &[u8], at: usize) -> Result<u32, BspError> {
 }
 
 fn rd_i16(b: &[u8], at: usize) -> Result<i16, BspError> {
-    b.get(at..at + 2)
-        .map(|s| i16::from_le_bytes([s[0], s[1]]))
-        .ok_or(BspError::Truncated { at })
+    dod::le::i16_at(b, at).ok_or(BspError::Truncated { at })
 }
 
 fn rd_u16(b: &[u8], at: usize) -> Result<u16, BspError> {

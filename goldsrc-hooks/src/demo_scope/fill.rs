@@ -541,7 +541,7 @@ fn fill_table(engine_tri: *mut TriangleApiPartial) {
 /// Runs `draw` (the client's `HUD_DrawTransparentTriangles`) with the black
 /// fill around the scope when a demo plays with the setting on, else as is.
 pub fn with_black_fill(draw: impl FnOnce()) {
-    if !super::ON.load(Ordering::Relaxed) || !super::playing_demo() {
+    if !super::ON.load(Ordering::Relaxed) || !crate::engine::playing_demo() {
         draw();
         return;
     }

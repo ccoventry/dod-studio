@@ -1,6 +1,7 @@
-# Publishes docs/wiki/ (plus the Commands page generated from
-# docs/dodstudio_commands.md) to the GitHub wiki, so wiki content goes through
-# PR review like the rest of the repo (#355, decided D26: on push to main).
+# Publishes docs/wiki/, a page per console command and their lists included
+# (.github/scripts/build_wiki.py), to the GitHub wiki, so wiki content goes
+# through PR review like the rest of the repo (#355, decided D26: on push to
+# main).
 name: Sync wiki
 
 on:
@@ -8,7 +9,8 @@ on:
     branches: [main]
     paths:
       - docs/wiki/**
-      - docs/dodstudio_commands.md
+      - goldsrc-hooks/ui/Commands.txt
+      - goldsrc-hooks/src/old_names.rs
       - .github/scripts/build_wiki.py
       - .github/workflows/sync_wiki.yml
   workflow_dispatch:
@@ -23,20 +25,18 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
-      - name: Build the wiki pages
-        run: python3 .github/scripts/build_wiki.py "$RUNNER_TEMP/wiki-out"
-
-      - name: Push them to the wiki repo
+      - name: Build the pages and push them to the wiki repo
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git clone --depth 1 "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git" "$RUNNER_TEMP/wiki"
-          # Only pages the build produced are replaced; any other page on the
-          # wiki is left as it is.
-          cp "$RUNNER_TEMP"/wiki-out/*.md "$RUNNER_TEMP/wiki/"
+          # Into the clone: the build also removes the pages it wrote before for
+          # what's gone or renamed. A page made by hand is left as it is.
+          python3 .github/scripts/build_wiki.py "$RUNNER_TEMP/wiki"
           cd "$RUNNER_TEMP/wiki"
           git add -A
           if git diff --cached --quiet; then

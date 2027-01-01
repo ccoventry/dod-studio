@@ -43,9 +43,6 @@
 //! `Host_NextDemo` queues `playdemo %s` as console text (pre-Anniversary
 //! `hw.dll+0x5d035`, Anniversary `+0x1ce6a9`), which runs the wrapped command.
 
-// Only the 32-bit build installs anything; a host check still compiles it.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::cell::RefCell;
 use std::ffi::{CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -381,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn a_launch_preview_command_line_gives_its_demo() {
+    fn a_viewdemo_command_line_gives_its_demo() {
         let line = "hl.exe -game dod -insecure -demoedit -windowed -w 1280 -h 720 \
                     -afxForceAlpha8 1 -condebug \
                     +viewdemo k4_ktps9w1_gskill_allies_preview";

@@ -2,15 +2,59 @@
 //! console log, then the hook's events pipe), what the listener is told
 //! about each, and OBS mode's go-ahead to the hook's batch.
 
+mod batch_problem;
 mod clip_summary;
+mod game_freeze;
 mod killfeed_layout;
 
+pub use batch_problem::BatchProblem;
 pub use clip_summary::ClipSummary;
+pub use game_freeze::GameFreeze;
 
 use super::EngineEvent;
 use crate::log_markdown;
 use std::path::Path;
 use std::sync::{Arc, atomic::AtomicBool, mpsc::Sender};
+
+/// Whether `label` is the hook's word that the game froze or came back
+/// (#2388): news about the game, never a sign of the batch's progress.
+pub(crate) fn is_game_freeze(label: &str) -> bool {
+    game_freeze::parse(label).is_some()
+}
+
+/// Why the hook refused to start a batch, if `label` says so.
+pub(super) fn batch_refusal(label: &str) -> Option<String> {
+    batch_problem::refusal(label)
+}
+
+/// Whether `label` says that the hook's batch skipped a demo and goes on.
+pub(super) fn is_skipped_demo(label: &str) -> bool {
+    batch_problem::is_skipped_demo(label)
+}
+
+/// The hook's news about a demo's data (`goldsrc-hooks`' `demo_damage.rs`) and
+/// how the kill feed draws (`deathmsg/layout_report.rs`).
+const SIDE_NEWS: [&str; 3] = ["DEMO_DAMAGED", "DEMO_ENTITY_LIMIT", "KILLFEED_LAYOUT"];
+
+/// Whether `label` is the hook's news about the game, a demo, the kill feed
+/// or a review (`REVIEW` and its `REVIEW_` kin, `crate::review_queue`): it
+/// comes whether or not the batch moves, so it is never a sign of the batch's
+/// progress.
+pub(super) fn is_side_news(label: &str) -> bool {
+    let head = label.split('\t').next().unwrap_or_default().trim();
+    is_game_freeze(label)
+        || SIDE_NEWS.contains(&head)
+        || head == "REVIEW"
+        || head.starts_with("REVIEW_")
+}
+
+/// The demo `label` says the hook's batch skipped (#2025): its number,
+/// 1-based, and how many the batch has.
+pub(crate) fn skipped_demo(label: &str) -> Option<(u32, u32)> {
+    let problem = batch_problem::parse(label)?;
+    let (demo, of, _) = batch_problem::skipped(&problem.line)?;
+    Some((demo, of))
+}
 
 /// The listener's event for one console marker, if it has one: progress,
 /// clip recordings, holds, the kill feed's layout. The hook's per-clip
@@ -32,6 +76,30 @@ pub(super) fn marker_event(marker: &crate::obs::Marker) -> Option<EngineEvent> {
         log_markdown(&layout.log_line());
         return Some(EngineEvent::KillfeedLayout(layout.warning()));
     }
+    // A demo the game skipped, and why (#2025): otherwise only the game's
+    // console and the hook's log say.
+    if marker.kind == MarkerKind::Other
+        && let Some(problem) = batch_problem::parse(&marker.label)
+    {
+        log_markdown(&problem.log_line());
+        return Some(EngineEvent::BatchProblem(problem));
+    }
+    // The game drew no frame for a while, or came back (#2388): the hook
+    // only logged it before.
+    if marker.kind == MarkerKind::Other
+        && let Some(freeze) = game_freeze::parse(&marker.label)
+    {
+        log_markdown(&freeze.log_line());
+        return Some(EngineEvent::GameFreeze(freeze));
+    }
+    if marker.kind == MarkerKind::Other
+        && batch_problem::unknown_batch_label(&marker.label, &KNOWN_BATCH_LABELS)
+    {
+        log_markdown(&crate::messages::batch_problems::unknown_label(
+            &marker.label,
+        ));
+        return None;
+    }
     match marker.kind {
         MarkerKind::DemoStart => marker
             .demo_progress
@@ -45,11 +113,18 @@ pub(super) fn marker_event(marker: &crate::obs::Marker) -> Option<EngineEvent> {
         }
         MarkerKind::StartRecord => Some(EngineEvent::ClipStarted(marker.tick)),
         MarkerKind::StopRecord => Some(EngineEvent::ClipRecorded(marker.tick)),
-        MarkerKind::Other if marker.label == "BATCH_HELD" => Some(EngineEvent::Held),
-        MarkerKind::Other if marker.label == "BATCH_GOING" => Some(EngineEvent::Going),
+        MarkerKind::Other if marker.label == BATCH_HELD => Some(EngineEvent::Held),
+        MarkerKind::Other if marker.label == BATCH_GOING => Some(EngineEvent::Going),
         _ => None,
     }
 }
+
+pub(super) const BATCH_HELD: &str = "BATCH_HELD";
+pub(super) const BATCH_GOING: &str = "BATCH_GOING";
+
+/// The hook's `BATCH_` labels the capture loop reads (`BATCH_COMPLETE` has a
+/// kind of its own, `BATCH_PROBLEM` its parser); any other is logged.
+const KNOWN_BATCH_LABELS: [&str; 3] = [BATCH_HELD, BATCH_GOING, WAITING_FOR_RECORDING];
 
 /// How long the capture loop's end waits for markers still on their way:
 /// the log delivers them 21-40 ms after the game runs them, the pipe within
@@ -213,6 +288,87 @@ mod tests {
         assert!(matches!(
             event("[dod-studio] KILLFEED_LAYOUT\teven"),
             Some(EngineEvent::KillfeedLayout(None))
+        ));
+    }
+
+    /// What the activity log holds, for the lines a marker wrote: every day's
+    /// file, so a write just before midnight is still found just after it.
+    fn activity_log() -> String {
+        let dir = crate::activity_log_path()
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default();
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("activity_"))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .collect()
+    }
+
+    /// A word no earlier run left in today's log, so a line found there was
+    /// written by this run.
+    fn probe() -> String {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        format!("probe{}x{nanos}", std::process::id())
+    }
+
+    /// #2025: a demo the game skipped reaches the listener with its number
+    /// and reason, and the hook's line reaches the activity log, as the
+    /// events pipe delivers it (a pipe marker is parsed as a log one is).
+    #[test]
+    fn a_skipped_demo_reaches_the_listener_and_the_activity_log() {
+        let why = format!("the demo stopped playing ({})", probe());
+        let got = event(&format!(
+            "[dod-studio] BATCH_PROBLEM\tdemo 3 of 4 skipped: {why}"
+        ));
+        assert!(matches!(
+            got,
+            Some(EngineEvent::BatchProblem(ref p)) if p.demo == Some(3) && p.why == why
+        ));
+        assert!(
+            activity_log().contains(&format!("demo 3 of 4 skipped: {why}")),
+            "the hook's line is not in {}",
+            crate::activity_log_path().display()
+        );
+    }
+
+    /// #2025: a `BATCH_` line this Studio doesn't know is logged, not
+    /// dropped, and still makes no event.
+    #[test]
+    fn an_unknown_batch_line_is_logged() {
+        let word = probe();
+        assert!(event(&format!("[dod-studio] BATCH_FROM_A_NEWER_HOOK\t{word}")).is_none());
+        assert!(activity_log().contains(&format!("BATCH_FROM_A_NEWER_HOOK {word}")));
+        // The known ones are not called unknown.
+        assert!(matches!(
+            event("[dod-studio] BATCH_HELD"),
+            Some(EngineEvent::Held)
+        ));
+        assert!(event("[dod-studio] BATCH_WAITING_FOR_RECORDING").is_none());
+        assert!(
+            !activity_log().contains("does not read: `BATCH_WAITING_FOR_RECORDING`"),
+            "the go-ahead wait is a known line"
+        );
+    }
+
+    /// #2388: the hook's word that the game froze, and that it came back,
+    /// reaches the listener with its seconds.
+    #[test]
+    fn a_freeze_and_its_end_reach_the_listener() {
+        use super::GameFreeze;
+        use std::time::Duration;
+        assert!(matches!(
+            event("[dod-studio] GAME_FROZEN\t20.5"),
+            Some(EngineEvent::GameFreeze(GameFreeze::Frozen(d))) if d == Duration::from_millis(20_500)
+        ));
+        assert!(matches!(
+            event("[dod-studio] GAME_RESUMED\t41.0"),
+            Some(EngineEvent::GameFreeze(GameFreeze::Resumed(d))) if d == Duration::from_secs(41)
         ));
     }
 

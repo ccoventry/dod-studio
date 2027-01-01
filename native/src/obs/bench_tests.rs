@@ -261,6 +261,7 @@ fn streak(kill_times: &[f32]) -> CaptureStreak {
         spectated: false,
         steam_id: None,
         recorded_this_demo: true,
+        headshots: Vec::new(),
     }
 }
 

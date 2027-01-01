@@ -1,15 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  visibleFiles, pretickedPaths, canSave, issueTitle, reportText, issueUrl, defaultReportName,
+  crashIdFor, visibleFiles, pretickedPaths, canSave, issueTitle, reportText, issueUrl, defaultReportName,
   defaultReportPath, tooBigForGitHub, fileDateText, MAX_ISSUE_URL_CHARS, MAX_TITLE_CHARS, ISSUE_NEW_URL,
-  REPORT_TEXT_NAME,
+  REPORT_TEXT_NAME, sameReportForm,
 } from './report_logic.js';
 
 const FILES = [
   { path: 'L/activity_20261130.md', name: 'activity_20261130.md', kind: 'activity_log', size_bytes: 2048, kept_bytes: null },
   { path: 'L/activity_20261129.md', name: 'activity_20261129.md', kind: 'activity_log', size_bytes: 1024, kept_bytes: null },
   { path: 'L/dodstudio_goldsrc_hooks_20261130.log', name: 'dodstudio_goldsrc_hooks_20261130.log', kind: 'hook_log', size_bytes: 20 * 1024 * 1024, kept_bytes: 8 * 1024 * 1024 },
+  { path: 'G/qconsole.log', name: 'qconsole.log', kind: 'console_log', size_bytes: 4096, kept_bytes: null },
   { path: 'D/hl.exe.5328.dmp', name: 'hl.exe.5328.dmp', kind: 'crash_dump', size_bytes: 46 * 1024 * 1024, kept_bytes: null },
 ];
 
@@ -17,19 +18,34 @@ const VERSIONS = { studio: '0.2.1-17', channel: 'experimental', engine: '25th An
 
 const paramsOf = (url) => new URL(url).searchParams;
 
+describe('which crash a report is about (#2147)', () => {
+  const crash = { id: 'crash_1.dmp', text: 'The game closed unexpectedly at 9:42 PM (x).\n\nWhat I was doing: ' };
+
+  it('is the one the prompt opened it with, whatever is written after its line', () => {
+    expect(crashIdFor(crash, crash.text)).toBe('crash_1.dmp');
+    expect(crashIdFor(crash, `Hi! ${crash.text}a jump`)).toBe('crash_1.dmp');
+  });
+
+  it('is none once that line is gone, or when no prompt opened it', () => {
+    expect(crashIdFor(crash, 'The queue is empty')).toBeNull();
+    expect(crashIdFor(null, 'It froze')).toBeNull();
+    expect(crashIdFor({ id: 'crash_1.dmp', text: '' }, 'It froze')).toBeNull();
+  });
+});
+
 describe('which files are ticked (#934)', () => {
   it('a problem in Studio ticks the activity logs only', () => {
     expect(pretickedPaths(FILES, { kind: 'problem', where: 'studio' })).toEqual(['L/activity_20261130.md', 'L/activity_20261129.md']);
   });
 
-  it('a problem in the game ticks the hook log and the activity logs', () => {
+  it('a problem in the game ticks the hook log, the console log and the activity logs', () => {
     expect(pretickedPaths(FILES, { kind: 'problem', where: 'game' }).sort()).toEqual([
-      'L/activity_20261129.md', 'L/activity_20261130.md', 'L/dodstudio_goldsrc_hooks_20261130.log',
+      'G/qconsole.log', 'L/activity_20261129.md', 'L/activity_20261130.md', 'L/dodstudio_goldsrc_hooks_20261130.log',
     ]);
   });
 
-  it('a capture or render ticks both logs', () => {
-    expect(pretickedPaths(FILES, { kind: 'problem', where: 'capture' })).toHaveLength(3);
+  it('a capture or render ticks every log', () => {
+    expect(pretickedPaths(FILES, { kind: 'problem', where: 'capture' })).toHaveLength(4);
   });
 
   it('a suggestion ticks nothing', () => {
@@ -43,7 +59,7 @@ describe('which files are ticked (#934)', () => {
   });
 
   it('the crash dump is offered on a problem only', () => {
-    expect(visibleFiles(FILES, 'problem')).toHaveLength(4);
+    expect(visibleFiles(FILES, 'problem')).toHaveLength(5);
     expect(visibleFiles(FILES, 'suggestion').map((f) => f.kind)).not.toContain('crash_dump');
   });
 });
@@ -172,5 +188,43 @@ describe('a crash dump row', () => {
   it('shows no date when it is unknown', () => {
     expect(fileDateText(0)).toBe('');
     expect(fileDateText(undefined)).toBe('');
+  });
+});
+
+describe('whether the form is what the last zip holds (#1621)', () => {
+  const saved = { description: 'It froze', kind: 'problem', where: 'game', ticked: ['b', 'a'] };
+
+  it('is the same form with the ticks in another order', () => {
+    expect(sameReportForm(saved, { ...saved, ticked: ['a', 'b'] })).toBe(true);
+  });
+
+  it('differs on more text, another pick or another tick', () => {
+    expect(sameReportForm(saved, { ...saved, description: 'It froze. Then more.' })).toBe(false);
+    expect(sameReportForm(saved, { ...saved, kind: 'suggestion' })).toBe(false);
+    expect(sameReportForm(saved, { ...saved, where: 'studio' })).toBe(false);
+    expect(sameReportForm(saved, { ...saved, ticked: ['a'] })).toBe(false);
+  });
+
+  it('is never the same as no saved form', () => {
+    expect(sameReportForm(null, saved)).toBe(false);
+  });
+});
+
+describe('the Discord name (#2147)', () => {
+  const report = { kind: 'problem', where: 'game', description: 'It froze', versions: VERSIONS, files: [], missing: [] };
+
+  it('is in the report\'s text only when it is given', () => {
+    expect(reportText(report)).not.toContain('Discord');
+    expect(reportText({ ...report, discordName: 'm00cat' })).toContain('\nDiscord name: m00cat\n');
+  });
+
+  it('never goes in the public GitHub issue', () => {
+    expect(decodeURIComponent(issueUrl({ ...report, discordName: 'm00cat' }))).not.toContain('m00cat');
+  });
+
+  it('makes a form another one when it changes', () => {
+    const form = { description: 'x', kind: 'problem', where: 'game', ticked: [] };
+    expect(sameReportForm({ ...form, discordName: '' }, form)).toBe(true);
+    expect(sameReportForm({ ...form, discordName: 'm00cat' }, form)).toBe(false);
   });
 });

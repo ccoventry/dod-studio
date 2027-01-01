@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { headshotCounts, hasHeadshot, headshotsPlaceholder, headshotsCell } from './headshots.js';
+import { headshotCounts, hasHeadshot, headshotsPlaceholder } from './headshots.js';
 
 const streak = (headshots, extra = {}) => ({ headshots, start_index: 0, end_index: headshots.length - 1, ...extra });
 
@@ -41,14 +41,5 @@ describe('headshotsPlaceholder', () => {
   it('has no value when nothing is known', () => {
     expect(headshotsPlaceholder(streak(['unknown', 'unknown']))).toBeNull();
     expect(headshotsPlaceholder({})).toBeNull();
-  });
-});
-
-describe('headshotsCell', () => {
-  it('shows the count, marks unknown kills, and a dash for no data', () => {
-    expect(headshotsCell(streak(['yes', 'no']))).toBe('1');
-    expect(headshotsCell(streak(['yes', 'unknown']))).toBe('1+?');
-    expect(headshotsCell(streak(['unknown']))).toBe('?');
-    expect(headshotsCell({})).toBe('–');
   });
 });

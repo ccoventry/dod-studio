@@ -30,9 +30,10 @@
 //! The settings are atomics: the draws read them on the engine's thread every
 //! frame, and the console writes them on the same thread.
 
-// The GL calls run only in the 32-bit DLL; a host build keeps the parsing and
-// the geometry for the unit tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the GL calls are 32-bit only")
+)]
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
@@ -42,8 +43,8 @@ pub(super) const MAX_OUTLINE: i32 = 4;
 /// The boxes' padding when none is typed, and the most a box takes.
 pub(super) const DEFAULT_PADDING: i32 = 4;
 pub(super) const MAX_PADDING: i32 = 64;
-/// The gap left between the boxes of two lines, which `Draw` steps by
-/// exactly the line's height.
+/// The gap left between the boxes of two lines whose icon is as tall as the
+/// name or taller; `Draw` steps by the icon, so shorter ones overlap.
 const LINE_GAP: i32 = 2;
 
 use super::colour::{self, Rgb};
@@ -130,7 +131,8 @@ pub(super) fn team_shade(name: Rgb, allies: Option<Rgb>, axis: Option<Rgb>) -> R
 }
 
 /// A line's box: `left..right` padded, the line's own height less a small
-/// gap at the bottom, so two lines' translucent boxes never overlap.
+/// gap at the bottom, so two lines' translucent boxes only overlap where the
+/// name is taller than the icon `Draw` steps by.
 pub(super) fn line_box(left: i32, right: i32, y: i32, height: i32, padding: i32) -> [i32; 4] {
     [
         left - padding,
@@ -465,8 +467,6 @@ pub(crate) unsafe fn fill(rect: [i32; 4], rgb: Rgb, alpha: i32) {
 mod gl {
     use std::sync::OnceLock;
 
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
-
     use super::Rgb;
 
     const GL_TEXTURE_2D: u32 = 0x0de1;
@@ -550,13 +550,7 @@ mod gl {
     static GL: OnceLock<Option<Gl>> = OnceLock::new();
 
     fn load() -> Option<Gl> {
-        let module = unsafe { GetModuleHandleA(c"opengl32.dll".as_ptr() as *const u8) };
-        if module.is_null() {
-            return None;
-        }
-        let proc = |name: &std::ffi::CStr| unsafe {
-            GetProcAddress(module, name.as_ptr() as *const u8).map(|p| p as usize)
-        };
+        let proc = |name: &std::ffi::CStr| crate::opengl::export(name).ok();
         // Safety: opengl32.dll's exports, with these (stdcall) signatures.
         unsafe {
             Some(Gl {

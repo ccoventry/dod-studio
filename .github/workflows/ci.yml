@@ -10,7 +10,14 @@ name: CI
 
 on:
   pull_request:
-    branches: [dev, main]
+    # A release branch takes fixes by PR, held to the same checks as dev
+    # (docs/versioning_and_releases.md, "Release branches").
+    branches: [dev, main, "release/*"]
+    # The default three, and "ready for review": a draft's pushes run only the
+    # quick Linux checks (ci_changes.py, HELD_ON_DRAFT), and marking it ready
+    # starts the full run. Labels are not a trigger: every label event would
+    # start a run that cancels the PR's own.
+    types: [opened, synchronize, reopened, ready_for_review]
     # Deliberately no paths-ignore for **.md/docs/**: dev-protection's
     # ruleset requires these three checks by name on every PR, and GitHub
     # only skips a workflow when *every* changed file matches
@@ -32,6 +39,19 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR, or marking it ready, cancels that PR's older run, which
+# nobody reads any more (#2155). Pushes to dev each get a group of their own
+# (the commit), so a dev run is never cancelled or held back: each one saves the
+# Rust cache PRs restore.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Every job sets timeout-minutes (#2155): without it a hang runs to GitHub's
+# 6-hour default (Frontend lint's unit tests on dev run 50123370396 held the
+# merge train for 45 minutes). Each limit is about 3x the job's longest run in
+# the 2026-12 dev and PR runs, at least 10 minutes; the Rust jobs allow for a
+# build with no cache (8-10 minutes, see `push:` above).
 jobs:
   # Which expensive jobs this run needs, from the files a PR changes
   # (.github/scripts/ci_changes.py has the areas and their reasons). A job whose
@@ -41,7 +61,8 @@ jobs:
   # required checks "expected" for ever. Fails open: if this job fails, every
   # job runs (`needs.changes.result != 'success'` in each `if:`). Everything
   # runs on the push to dev, on PRs into main, and when a build input or CI
-  # itself changes. Source checks and Frontend lint always run.
+  # itself changes. A draft into dev or a release branch runs only the Linux
+  # ones. Source checks, Frontend lint and Relay tests always run.
   #
   # The PR's merge commit has the base as its first parent, so a two-commit
   # checkout and `HEAD^1..HEAD` list exactly what the PR changes against its
@@ -49,11 +70,20 @@ jobs:
   changes:
     name: Changed areas
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Reads the commit's earlier check runs (full_run_done.py).
+    permissions:
+      contents: read
+      checks: read
     outputs:
       rust: ${{ steps.areas.outputs.rust }}
       hooks: ${{ steps.areas.outputs.hooks }}
       frontend: ${{ steps.areas.outputs.frontend }}
       web_python: ${{ steps.areas.outputs.web_python }}
+      hd_tools: ${{ steps.areas.outputs.hd_tools }}
+      ffmpeg: ${{ steps.areas.outputs.ffmpeg }}
+      rust_waits: ${{ steps.areas.outputs.rust_waits }}
+      frontend_waits: ${{ steps.areas.outputs.frontend_waits }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -65,13 +95,25 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          ACTION: ${{ github.event.action }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$EVENT" = "pull_request" ]; then
             git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
           else
             : > "$RUNNER_TEMP/changed.txt"
           fi
-          python3 .github/scripts/ci_changes.py --event "$EVENT" --base "$BASE" \
+          # Marked ready with no new push: the commit may have had its full
+          # tests. A failed lookup gives no "true", so the tests run.
+          tested=false
+          if [ "$ACTION" = "ready_for_review" ]; then
+            tested="$(gh api "repos/$REPO/commits/$HEAD/check-runs?per_page=100" \
+              | python3 .github/scripts/full_run_done.py)" || tested=false
+          fi
+          python3 .github/scripts/ci_changes.py --event "$EVENT" --base "$BASE" --draft "$DRAFT" --tested "$tested" \
             --files "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
 
   # The workspace's tests in three jobs side by side. As one job they took
@@ -86,13 +128,17 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true') }}
     runs-on: windows-latest
+    timeout-minutes: 30
     strategy:
       # Let every part finish, so one red run shows every failing part.
       fail-fast: false
       matrix:
         include:
           - part: native
-            packages: -p native
+            # opt-level 0 for native's test build only (Cargo.toml keeps 3 for
+            # the app): compile 4-5 min -> 1.5-2 min, the test run 48 s -> 70-80 s (#2097, #2103,
+            # docs/dev_workflow.md).
+            packages: -p native --config profile.test.package.native.opt-level=0
           - part: studio
             packages: -p desktop-studio
           - part: rest
@@ -106,9 +152,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.98.1
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.part }}
           save-if: ${{ github.ref == 'refs/heads/dev' }}
@@ -131,15 +179,80 @@ jobs:
       # 64-bit here only lengthened the slowest job.
       #
       # --lib --bins --tests: a plain `cargo test` also builds and links every
-      # example (114 R&D probes in native/ and analysis/), which run no tests;
-      # Clippy's --all-targets still checks that they compile. The doc tests
-      # (only dem-patch has any) run in a step of their own.
+      # example (the R&D probes in native/ and analysis/), which run no tests;
+      # Clippy's --all-targets still checks that they compile.
+      # The doc tests (only dem-patch has any) run in a step of their own.
       - name: cargo test (${{ matrix.part }})
         run: cargo test ${{ matrix.packages }} --lib --bins --tests --locked
 
       - name: cargo test --doc (dem-patch)
         if: matrix.part == 'rest'
         run: cargo test -p dem --doc --locked
+
+  # The tests that run a real FFmpeg (#1687): every codec's arguments, the HUD
+  # merge, segments and joins, on each FFmpeg version Studio is tested with. No
+  # other job has an FFmpeg, and there these tests are skipped, so they pass
+  # whatever a change broke. One job per version, since versions do differ:
+  # FFmpeg 9 refuses `-thread_queue_size` on an input, which failed every render
+  # (#1657), and 9.1 follows a colour tag 8.1 ignores (#1680). Not required
+  # checks: the rulesets get them only once this workflow is on dev
+  # (docs/ci_rules.md).
+  ffmpeg-tests:
+    name: FFmpeg tests (${{ matrix.ffmpeg }})
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.ffmpeg == 'true') }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      # Let every version finish, so one red run shows which ones are affected.
+      fail-fast: false
+      matrix:
+        ffmpeg: ["7.1", "8.1", "9.1"]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+
+      # Each package in the list is pinned by its SHA-256, which conda (on the
+      # runner image already) checks: another file fails the job. FFmpeg finds
+      # its DLLs beside itself. The channel is named so that conda leaves its own
+      # default ones, which have terms to accept, out of it.
+      - name: Get FFmpeg ${{ matrix.ffmpeg }}
+        shell: bash
+        run: |
+          "$CONDA/condabin/conda.bat" create --yes --quiet --override-channels --channel conda-forge --prefix "$RUNNER_TEMP/ffmpeg" --file .github/ffmpeg/${{ matrix.ffmpeg }}.txt
+          ffmpeg="$RUNNER_TEMP/ffmpeg/Library/bin/ffmpeg.exe"
+          "$ffmpeg" -hide_banner -version | head -1 | tee version.txt
+          grep -q "^ffmpeg version ${{ matrix.ffmpeg }}" version.txt
+          echo "DODSTUDIO_TEST_FFMPEG=$ffmpeg" >> "$GITHUB_ENV"
+          # A render test writes here: the temp folder is on the Windows drive,
+          # which Studio keeps 50 GB free on, more than the runner has.
+          echo "DOD_RENDER_TEST_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.98.1
+
+      # The cache Rust tests (native) saves from dev: the same crates, built the
+      # same way. `shared-key` is the name that job's own key comes to; if it
+      # changes there, this job only compiles longer.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: native-rust-tests-part
+          save-if: false
+
+      # By name, the ignored ones too. A test skips on its own only with no
+      # FFmpeg at all: one that DODSTUDIO_TEST_FFMPEG names and that doesn't run
+      # fails it. The last line fails the job when a listed test did not run.
+      # `shell: bash` adds pipefail, so a failing test still fails through tee.
+      - name: FFmpeg tests
+        shell: bash
+        run: |
+          names="$(python .github/scripts/ffmpeg_tests.py list | tr -d '\r')"
+          # shellcheck disable=SC2086 # one argument per test
+          cargo test -p native --config profile.test.package.native.opt-level=0 --lib --test render_exit --locked -- --include-ignored $names 2>&1 | tee ffmpeg-tests.log
+          python .github/scripts/ffmpeg_tests.py check ffmpeg-tests.log
 
   # The "files in step" checks, which read source files and compile nothing:
   # file-size ceilings, a test fn that lost its #[test], the console-name table
@@ -151,10 +264,13 @@ jobs:
   source-checks:
     name: Source checks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.98.1
 
       - name: cargo test (source-checks)
         run: cargo test -p source-checks --locked
@@ -162,48 +278,72 @@ jobs:
   # The check the rulesets require by this name: green only when every part
   # passed, or when the parts were skipped because `changes` succeeded and found
   # no Rust change. Keeping the name means no ruleset change; a part that failed
-  # or was cancelled turns it red.
+  # or was cancelled turns it red. On a draft that owes these tests it reports
+  # under another name, so the required one stays missing: that blocks a merge
+  # without a red check on every draft, which a skipped Clippy or Hooks 32-bit
+  # (both count as passed) would not. It keeps the required name only on a plain
+  # 'false' or a failed `changes`: an answer that got lost, or a cancelled run,
+  # holds the merge back too.
+  #
+  # It answers for Clippy and Hooks 32-bit as well: re-running a draft's old
+  # quick run reports both as skipped, over a red one of the full run, and only
+  # this name is one no quick run reports.
   rust-tests:
-    name: Rust workspace tests
-    needs: [changes, rust-tests-part]
+    name: ${{ (needs.changes.outputs.rust_waits == 'false' || needs.changes.result == 'failure') && 'Rust workspace tests' || 'Rust tests wait until ready for review' }}
+    needs: [changes, rust-tests-part, clippy, hooks-32bit]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Every part passed, or none was needed
+      - name: Every Rust job passed, or wasn't needed
         shell: bash
         env:
-          PARTS: ${{ needs.rust-tests-part.result }}
           CHANGES: ${{ needs.changes.result }}
-          NEEDED: ${{ needs.changes.outputs.rust }}
+          PARTS: ${{ needs.rust-tests-part.result }}
+          CLIPPY: ${{ needs.clippy.result }}
+          HOOKS: ${{ needs.hooks-32bit.result }}
+          RUST_NEEDED: ${{ needs.changes.outputs.rust }}
+          HOOKS_NEEDED: ${{ needs.changes.outputs.hooks }}
         run: |
-          echo "parts: $PARTS, changes: $CHANGES, rust changed: $NEEDED"
-          [ "$PARTS" = "success" ] || { [ "$PARTS" = "skipped" ] && [ "$CHANGES" = "success" ] && [ "$NEEDED" = "false" ]; }
+          echo "changes: $CHANGES"
+          bad=0
+          check() {
+            echo "$1: $2, needed: $3"
+            [ "$2" = "success" ] || { [ "$2" = "skipped" ] && [ "$CHANGES" = "success" ] && [ "$3" = "false" ]; } || bad=1
+          }
+          check "Rust tests" "$PARTS" "$RUST_NEEDED"
+          check "Clippy" "$CLIPPY" "$RUST_NEEDED"
+          check "Hooks 32-bit" "$HOOKS" "$HOOKS_NEEDED"
+          exit "$bad"
 
   clippy:
     name: Clippy
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true') }}
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
-      # Pinned, unlike the test job above, which stays on `stable` on purpose --
-      # a new Rust breaking the build is something we want to hear about. A lint
-      # gate is different: every Rust release ships new clippy lints, so
-      # `@stable` + `-D warnings` means a PR that was green yesterday goes red
-      # today with nobody having touched the code. That happened on the first
-      # run of this job (PR #232): local clippy was 1.96.1, CI's stable had
+      # Every job here, and both release workflows, use this one Rust, so what
+      # ships is built by the compiler its tests ran on (#2158). A lint gate
+      # needs the pin for its own sake too: every Rust release ships new clippy
+      # lints, so `stable` + `-D warnings` means a PR that was green yesterday
+      # goes red today with nobody having touched the code. That happened on the
+      # first run of this job (PR #232): local clippy was 1.96.1, CI's stable had
       # moved to 1.98.1, and `chunks_exact_to_as_chunks` -- new in 1.98 -- failed
       # it in eleven places.
       #
-      # Bumping this is a deliberate act: raise the version, run it, fix or
-      # allow what the new release found, in its own commit. To reproduce a
-      # failure locally without changing your default toolchain:
+      # Bumping it is a deliberate act: raise it in every workflow at once
+      # (docs/ci_rules.md), run it, fix or allow what the new release found, in
+      # its own PR. To reproduce a failure locally without changing your default
+      # toolchain:
       #
       #   rustup toolchain install 1.98.1 --component clippy --profile minimal
       #   rustup run 1.98.1 cargo clippy --workspace --all-targets -- -D warnings
-      - uses: dtolnay/rust-toolchain@1.98.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: 1.98.1
           components: clippy, rustfmt
 
       # First, and before the build: it needs no compile, so a formatting slip
@@ -213,7 +353,7 @@ jobs:
       - name: cargo fmt --check
         run: cargo fmt --all --check
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/dev' }}
 
@@ -239,19 +379,20 @@ jobs:
       - name: cargo clippy -D warnings
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-  # The e2e suite in two shards on two runners: 561 tests took ~250 s on one
-  # 4-core runner with 2 workers, ~200 s with 4 (the browsers and the Vite
-  # server share the cores), and about half that per shard. The check the
-  # rulesets require by the old name is the job below it.
+  # The e2e suite in five shards on five runners, dealt out test by test
+  # (e2e_shard.py): on 2026-12-29 its 1,431 tests took 23 minutes of one 4-core
+  # runner with 4 workers, and Playwright's own three shards took 12, 7 and 7.
+  # The check the rulesets require by the old name is the job below it.
   frontend-tests-shard:
     name: Frontend e2e shard ${{ matrix.shard }}
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.frontend == 'true') }}
     runs-on: windows-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4, 5]
     defaults:
       run:
         working-directory: studio
@@ -272,16 +413,25 @@ jobs:
       # doesn't need that feature to run these tests.
       - run: npx playwright install chromium
 
-      - run: npx playwright test --shard=${{ matrix.shard }}/2
+      - name: Page tests, every fifth
+        shell: bash
+        run: |
+          npx playwright test --list > "$RUNNER_TEMP/all.txt"
+          python ../.github/scripts/e2e_shard.py "$RUNNER_TEMP/all.txt" "${{ matrix.shard }}/5" > "$RUNNER_TEMP/mine.txt"
+          # Playwright says nothing of a listed test it can't find.
+          npx playwright test --test-list "$RUNNER_TEMP/mine.txt" --list > "$RUNNER_TEMP/found.txt"
+          python ../.github/scripts/e2e_shard.py --check "$RUNNER_TEMP/mine.txt" "$RUNNER_TEMP/found.txt"
+          npx playwright test --test-list "$RUNNER_TEMP/mine.txt"
 
-  # The check the rulesets require by this name: green only when both shards
+  # The check the rulesets require by this name: green only when every shard
   # passed, or were skipped with no frontend change (the same pattern as
-  # `rust-tests`).
+  # `rust-tests`, a draft's other name included).
   frontend-tests:
-    name: Frontend e2e tests
+    name: ${{ (needs.changes.outputs.frontend_waits == 'false' || needs.changes.result == 'failure') && 'Frontend e2e tests' || 'Page tests wait until ready for review' }}
     needs: [changes, frontend-tests-shard]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Every shard passed, or none was needed
         shell: bash
@@ -298,10 +448,11 @@ jobs:
   # (no Windows code involved), so it adds no wall-clock time; npm is cached
   # the way the e2e job does. Runs on every PR, never skipped: the unit tests
   # are seconds, and several read Rust and web-analyzer files to check a
-  # mirrored constant or copy, so no file area could safely skip them.
+  # mirrored constant or a shared module, so no file area could safely skip them.
   frontend-lint:
     name: Frontend lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: studio
@@ -320,6 +471,24 @@ jobs:
 
       - run: npm run test:unit
 
+  # The report relay's unit tests (relay/, #2147). Node's own test runner and no
+  # packages, so the job is the checkout plus about a second of tests, and runs
+  # on every PR like Source checks. Not a required check: the rulesets get it
+  # only once this workflow is on dev (docs/ci_rules.md).
+  relay-tests:
+    name: Relay tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: node --test
+        run: node --test "relay/tests/*.test.mjs"
+
   # The hook DLL ships as 32-bit, so its tests run here, as 32-bit, and only
   # here; Clippy above lints it as 64-bit too (it is a workspace member).
   # Three of its tests are `#[cfg(target_arch = "x86")]`, and its 32-bit-only
@@ -331,19 +500,21 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.hooks == 'true') }}
     runs-on: windows-latest
+    timeout-minutes: 15
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
 
-      # Pinned for clippy, as in the Clippy job; the tests run on it too.
-      - uses: dtolnay/rust-toolchain@1.98.1
+      # The same Rust as every other job (see Clippy above).
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: 1.98.1
           components: clippy
           targets: i686-pc-windows-msvc
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/dev' }}
 
@@ -353,15 +524,17 @@ jobs:
       - name: cargo clippy -D warnings (i686)
         run: cargo clippy -p goldsrc-hooks --target i686-pc-windows-msvc --all-targets --locked -- -D warnings
 
-  # Two things nothing checked before a merge: the web analyzer's wasm build
-  # (only deploy_web.yml built it, after a push to main) and its node tests
-  # (ran nowhere), and the Python that Studio ships in hd-scripts/. Linux,
-  # since neither depends on Windows, and it is the quicker runner.
+  # The web analyzer, built and tested as deploy_web.yml does it (that workflow
+  # only runs after a push to main), and the Python that Studio ships in
+  # hd-scripts/. Linux, since neither depends on Windows, and it is the quicker
+  # runner. The site is tested here rather than in a job of its own because it
+  # needs this job's wasm build.
   web-and-python:
     name: Web analyzer and Python
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web_python == 'true') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -375,27 +548,77 @@ jobs:
       - name: Release notes collector tests
         run: python3 -m unittest discover -s .github/scripts -p "test_*.py"
 
+      # The tests beside the hook tools in goldsrc-hooks/tools/ (crash reports,
+      # ELF symbols, game_probe, name_hw_dll's map merge); all standard library
+      # only, so a skip means a test lost its import and fails the step (#1780).
+      # discover does not enter tools/hd/, whose tests need numpy, scipy and
+      # pillow and run in HD texture tools tests (#1797), except
+      # test_setup_tools.py, which needs none: the HD tools download's
+      # https-only redirects (#2188). Runs on the runner's own python3, printed
+      # first.
+      # `shell: bash` adds pipefail, so a failing test still fails through tee.
+      - name: Hook tools tests
+        shell: bash
+        run: |
+          python3 --version
+          python3 -m unittest discover -s goldsrc-hooks/tools -p "test_*.py" 2>&1 | tee hook-tools-tests.log
+          python3 -m unittest discover -s goldsrc-hooks/tools/hd -p "test_setup_tools.py" 2>&1 | tee -a hook-tools-tests.log
+          if grep -q "skipped=" hook-tools-tests.log; then
+            echo "::error::a hook tools test was skipped; they need only the standard library"
+            exit 1
+          fi
+
       - name: Web analyzer node tests
         run: node --test web-analyzer/tests/export.test.mjs
 
-      - uses: dtolnay/rust-toolchain@stable
+      # The site as deploy_web.yml builds it: the page draws its report with
+      # Studio's modules (#238), so a change to studio/src alone can break it.
+      - uses: ./.github/actions/build-web-analyzer
+
+  # The HD texture scripts' tests in goldsrc-hooks/tools/hd/ (#1797), which
+  # need numpy, Pillow and SciPy. Their own job, so the Python job above stays
+  # standard library only, and a skip there still means a lost import. The
+  # versions are the wheels the app downloads for its own Python
+  # (native/src/hd/python.rs, read by hd_tools_pins.py), so the scripts are
+  # tested with what ships. Python 3.12 too, not the runner's newer one: the
+  # app's own copy is the 3.12 embeddable build (PYTHON_ZIP_URL there), the one
+  # every user without their own numpy and SciPy runs, so a script using
+  # anything newer fails here as it would there; and the pinned cp312 wheels
+  # stay installable when the runner image moves on. pip's prebuilt wheels, no
+  # cache: the download takes seconds. Not a required check: a red run shows
+  # on the PR without blocking the merge train.
+  hd-tools-tests:
+    name: HD texture tools tests
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.hd_tools == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
         with:
-          targets: wasm32-unknown-unknown
+          python-version: "3.12"
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
+      # A venv, so the packages stay out of the toolcache's Python.
+      - name: Install numpy, Pillow and SciPy
+        shell: bash
+        run: |
+          python --version
+          python -m venv "$RUNNER_TEMP/hd-venv"
+          pins="$(python .github/scripts/hd_tools_pins.py)"
+          echo "$pins"
+          # shellcheck disable=SC2086 # one argument per pin
+          "$RUNNER_TEMP/hd-venv/bin/python" -m pip install --quiet --only-binary=:all: $pins
 
-      # The same build and bindings step deploy_web.yml runs, so a PR that
-      # would break the deploy fails here instead. A prebuilt wasm-bindgen
-      # (seconds) rather than `cargo install` (minutes); its version must
-      # match Cargo.lock's wasm-bindgen.
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: wasm-bindgen@0.2.126
-
-      - name: Build web-analyzer (wasm32, release)
-        run: cargo build -p web-analyzer --target wasm32-unknown-unknown --release --locked
-
-      - name: Generate JS bindings
-        run: wasm-bindgen --target web --out-dir "$RUNNER_TEMP/pkg" target/wasm32-unknown-unknown/release/web_analyzer.wasm
+      # Every test in hd/, test_setup_tools.py too (it also runs in the Python
+      # job). Nothing there skips by design, so a skip fails the step.
+      # `shell: bash` adds pipefail, so a failing test still fails through tee.
+      - name: HD tools tests
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/hd-venv/bin/python" -m unittest discover -s goldsrc-hooks/tools/hd -p "test_*.py" 2>&1 | tee hd-tools-tests.log
+          if grep -q "skipped=" hd-tools-tests.log; then
+            echo "::error::an HD tools test was skipped; this job installs everything they need"
+            exit 1
+          fi

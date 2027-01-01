@@ -73,6 +73,8 @@ describe('queue_progress (#951)', () => {
   it('counts the demos checked for being new, between looking and reading', () => {
     const view = scanStepView({ keying: true, keyed: 300, total: 1200, scanned: 0, status: 'x' });
     expect(view).toEqual({ step: 'keying', text: 'Checking which demos are new: 300 of 1,200', pct: 25, indeterminate: false });
+    expect(scanStepView({ keying: true, keyed: 3, total: 9, reading_whole: 'stick.dem' }).text)
+      .toBe('Checking which demos are new: 3 of 9, reading all of stick.dem to tell it from a copy');
     // After looking's share of the bar and before reading's, so it never goes back.
     expect(placed(nest({ range: [0, 100] }, SCAN_STEPS.keying), view).pct).toBe(6.25);
     expect(SCAN_STEPS.looking[1]).toBe(SCAN_STEPS.keying[0]);
@@ -155,6 +157,17 @@ describe('queue_progress (#951)', () => {
     expect(doc.bar().hidden).toBe(true);
   });
 
+  it('a scan run during a review leaves its result for when the review ends (#1962)', () => {
+    const doc = fakeDoc('Ready');
+    const progress = createQueueProgress({ doc });
+    const review = progress.begin({ text: 'Checking a.dem' });
+    const scan = progress.begin();
+    progress.end(scan, 'Done in 2.0 s: 4 demos added');
+    expect(doc.line()).toBe('Checking a.dem · 0:00');
+    progress.end(review);
+    expect(doc.line()).toBe('Done in 2.0 s: 4 demos added');
+  });
+
   it('a job under another that ends meanwhile leaves its last line for the end', () => {
     const doc = fakeDoc('Ready');
     const progress = createQueueProgress({ doc });
@@ -165,5 +178,16 @@ describe('queue_progress (#951)', () => {
     progress.end(split);
     expect(doc.line()).toBe('Done in 2.0 s: 4 demos added');
     expect(doc.spinner()).toBe('none');
+  });
+
+  it('a job that ends with a line while one under it runs leaves that newer line (#1964)', () => {
+    const doc = fakeDoc('Opened the project: 2 demos');
+    const progress = createQueueProgress({ doc });
+    const look = progress.begin({ text: 'Checking…' });
+    const opening = progress.begin({ text: 'Opening the project…' });
+    progress.end(opening, 'Opened the project: 6 demos');
+    expect(doc.line()).toBe('Checking… · 0:00');
+    progress.end(look);
+    expect(doc.line()).toBe('Opened the project: 6 demos');
   });
 });

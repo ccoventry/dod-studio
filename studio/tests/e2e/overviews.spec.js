@@ -61,7 +61,7 @@ async function loadHarness(page, { edits = null, scene = SCENE } = {}) {
       }),
       overview_export_hd: (bytes) => {
         window.__hdBytes = bytes.length;
-        return 'C:/games/Half-Life/dod_addon/overviews/dod_test_hd.tga';
+        return { written: ['C:/games/Half-Life/dod_addon/overviews/dod_test_hd.tga'], backed_up: [], removed: [] };
       },
     };
   }, { installs: INSTALLS, maps: MAPS, scene, edits });
@@ -287,7 +287,15 @@ test('a map clicked while another is building is highlighted at once and wins', 
   await loadHarness(page);
   await page.evaluate(() => {
     const build = window.__mockInvokeHandlers.overview_scene;
-    window.__mockInvokeHandlers.overview_scene = (a) => new Promise((done) => setTimeout(() => done(build(a)), 400));
+    // A map's build finishes only when the test says so: a timer would let a
+    // slow runner finish it before the progress event, and the bar is gone.
+    // One gate per map, so the test can finish them in the order it needs.
+    window.__finishBuild = {};
+    const gates = {};
+    window.__mockInvokeHandlers.overview_scene = (a) => {
+      gates[a.map] = new Promise((open) => { window.__finishBuild[a.map] = open; });
+      return gates[a.map].then(() => build(a));
+    };
   });
   await page.locator('.ov-map-row', { hasText: 'dod_anzio' }).click();
   await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();
@@ -302,9 +310,15 @@ test('a map clicked while another is building is highlighted at once and wins', 
   // Progress for a map no longer asked for is ignored.
   await page.evaluate(() => window.__mockEmit('overview_progress', { map: 'dod_anzio', fraction: 0.9 }));
   await expect(page.locator('#ov-building-text')).toContainText('50%');
+  // The wanted map finishes first, then the one dropped: its late answer
+  // must not take the page over.
+  await page.evaluate(() => window.__finishBuild.dod_test());
   await expect(page.locator('#ov-canvas')).toBeVisible();
   await expect(page.locator('#ov-building')).toBeHidden();
+  await page.evaluate(() => window.__finishBuild.dod_anzio());
+  await expect(page.locator('#ov-map-title')).toHaveText('dod_test');
   await expect(page.locator('.ov-map-row.active')).toHaveText(/dod_test/);
+  await expect(page.locator('#ov-canvas')).toBeVisible();
 });
 
 test('a slope you slide on is outlined, not filled, and can be turned off', async ({ page }) => {
@@ -758,6 +772,44 @@ test("the title card's second line is the map's credit, typed over or cleared, w
   await reset.click();
   await expect.poll(saved).toBeNull();
   await expect(credit).toHaveValue('by Holeman');
+});
+
+test('a Start over the backend refuses says so and keeps the edits (#1836)', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.overview_reset_edits = () => { throw new Error('disk full'); };
+  });
+  await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();
+  await page.click('#ov-reset-btn');
+  await expect(page.locator('#themed-confirm-message')).toContainText('dod_test');
+  await page.click('#themed-confirm-ok-btn');
+  await expect(page.locator('.toast-error')).toContainText('Could not reset the overview edits');
+  // Still marked edited: nothing was thrown away on the page.
+  await expect(page.locator('.ov-map-row', { hasText: 'dod_test' })).toContainText('edited');
+});
+
+test('the line after Save counts the backups of both steps, in either folder, and the tooltip lists them (#783)', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.overview_export = (args) => ({
+      written: [`C:/games/Half-Life/dod/overviews/${args.request.map}.tga`],
+      // An older copy of ours removed from dod_addon, backed up there.
+      backed_up: ['C:/games/Half-Life/dod_addon/overviews/dodstudio_backup/dod_test.txt'],
+      removed: ['C:/games/Half-Life/dod_addon/overviews/dod_test.txt'],
+    });
+    window.__mockInvokeHandlers.overview_export_hd = () => ({
+      written: ['C:/games/Half-Life/dod_addon/overviews/dod_test_hd.tga'],
+      backed_up: ['C:/games/Half-Life/dod_addon/overviews/dodstudio_backup/dod_test_hd.tga'],
+      removed: [],
+    });
+  });
+  await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();
+  await page.click('#ov-save-btn');
+  const status = page.locator('#ov-save-status');
+  await expect(status).toContainText("Kept 2 files that weren't DoD Studio's last save in dodstudio_backup first (hover for where).");
+  await expect(status).not.toContainText('Your own overview');
+  await expect(status).toHaveAttribute('title', /Saved:\n[^]*dod_addon\/overviews\/dod_test_hd\.tga/);
+  await expect(status).toHaveAttribute('title', /Kept first:\nC:\/games\/Half-Life\/dod_addon\/overviews\/dodstudio_backup\/dod_test\.txt\nC:\/games\/Half-Life\/dod_addon\/overviews\/dodstudio_backup\/dod_test_hd\.tga$/);
 });
 
 test('Save says which of its two steps it is on, with the sliding block (#958)', async ({ page }) => {

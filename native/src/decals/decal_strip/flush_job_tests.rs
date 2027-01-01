@@ -31,6 +31,8 @@ fn block(block_index: usize, record_start_tick: i32, record_stop_tick: i32) -> C
         start_tick: record_start_tick,
         end_tick: record_stop_tick,
         plan: None,
+        planned_bytes: None,
+        route_link: None,
         record_start_tick,
         record_stop_tick,
         ramped_gaps: 0,
@@ -105,6 +107,30 @@ fn an_init_command_states_the_ring_and_the_sweep_is_sized_to_it() {
 
     assert_eq!(ring_limit(&config), 512);
     assert_eq!(flush_options(&config).ring_limit, 512);
+}
+
+#[test]
+fn the_sweep_is_sized_to_the_configs_r_decals_studio_sends_after_the_demo_loads() {
+    // #2057: a start-up config's r_decals does not survive demo load (the
+    // demo sets it to mp_decals), so Studio sends it again; the sweep has to
+    // be sized to that command's value, not to a ring the game never uses.
+    let (_root, exe) =
+        crate::test_support::fake_game("flush_resend", "exec movie.cfg\n", Some("r_decals 300\n"));
+    let config = PatcherConfig {
+        game_path: exe.to_string_lossy().to_string(),
+        decal_ring_limit: 128,
+        decal_flush: true,
+        ..PatcherConfig::default()
+    };
+
+    let ring = flush_options(&config).ring_limit;
+
+    assert_eq!(ring, 300);
+    let sent: Vec<String> = crate::game_config::final_init_commands(&config)
+        .into_iter()
+        .filter(|c| c.starts_with("r_decals "))
+        .collect();
+    assert_eq!(sent, [format!("r_decals {ring}")]);
 }
 
 #[test]

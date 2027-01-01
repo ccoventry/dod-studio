@@ -8,22 +8,39 @@
 //! - a `HANG:` block in the hook log, in the shape `tools/crash_report.py`
 //!   reads: the registers, the return addresses up the `ebp` chain, then every
 //!   stack dword that points into a module (the same scan `crash.rs` does,
-//!   since GoldSrc omits frame pointers in places);
+//!   since GoldSrc omits frame pointers in places), each address followed by
+//!   the function it is in where the project has named it (`in
+//!   Cbuf_Execute+0x1a`, [`names`], #1406);
 //! - a minidump in `<log folder>\dumps\` ([`dump_dir`]), the newest
 //!   [`MAX_DUMPS`] kept, with every thread's stack and the modules' data
 //!   sections, so a debugger can walk the stack properly and read
-//!   `DemoPlayer.dll`'s globals.
+//!   `DemoPlayer.dll`'s globals. A freeze `ds_debug_hang_test` makes on
+//!   purpose ([`test_command`]) says so on its `HANG:` line, and its dump is
+//!   a `hangtest_` one, of which only the newest is kept, apart from the
+//!   real ones.
 //!
 //! Then one `HANG-END:` line if frames come back, saying how long they were
 //! gone. A hang reported with no `HANG-END:` after it is one the game never
-//! came out of.
+//! came out of. During a capture batch Studio hears of both over the events
+//! pipe and shows a warning ([`freeze_notice`], #2388).
 //!
 //! ## Heartbeat and watchdog
 //!
 //! `commands::poll` calls [`beat`] on every frame `HUD_Frame` runs: one atomic
-//! add, plus a load to see whether the thread is known yet. No lock, no
-//! allocation. A thread of its own ([`watch`]) wakes every
-//! [`WATCH_INTERVAL_MS`] and compares the count.
+//! add, a load to see whether the thread is known yet, and a copy of the
+//! cvar's value. No lock, no allocation. A thread of its own ([`watch`]) wakes
+//! every [`WATCH_INTERVAL_MS`] and compares the count.
+//!
+//! The watchdog reads that copy, never the cvar: the engine frees its cvars as
+//! the game quits, while the watchdog is still running, and reading one then
+//! crashed the game whenever the process outlived the free by up to
+//! [`WATCH_INTERVAL_MS`] (#2358).
+//!
+//! It keeps watching after `HUD_Shutdown`, since a quit can freeze too. When
+//! the engine restarts itself instead (a video mode change, #2354), the new
+//! `hw.dll` runs without our hooks and no frame reaches [`beat`] again though
+//! the game is fine, so the watchdog stops once it sees that one
+//! (`engine::engine_loaded_again`).
 //!
 //! ## Never in the way
 //!
@@ -85,8 +102,18 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::minidump::{DumpKind, Dumper};
 use crate::names::console_name;
 use crate::setting::Cvar;
+
+use freeze_notice::{FreezeNotice, Hang};
+use names::Kind;
+
+mod freeze_notice;
+mod names;
+#[rustfmt::skip]
+mod names_table;
+pub mod test_command;
 
 pub const NAME: &str = console_name!("debug_hang_report_seconds");
 
@@ -147,12 +174,26 @@ const MAX_SCAN_FRAMES: usize = 24;
 /// a hang has time to be thorough).
 const SCAN_DWORDS: usize = 1024;
 
-/// Dumps kept in [`dump_dir`]; the oldest go first.
+/// A real freeze's dump: the newest [`MAX_DUMPS`] are kept.
+const REAL_DUMPS: DumpKind = DumpKind {
+    prefix: "hang_",
+    keep: MAX_DUMPS,
+};
+/// A freeze `ds_debug_hang_test` made on purpose: its own prefix and only the
+/// newest one kept, so checking the reporter never prunes a real freeze's dump.
+const TEST_DUMPS: DumpKind = DumpKind {
+    prefix: "hangtest_",
+    keep: 1,
+};
 const MAX_DUMPS: usize = 5;
-const DUMP_PREFIX: &str = "hang_";
-const DUMP_SUFFIX: &str = ".dmp";
+/// Set by `ds_debug_hang_test` for as long as it holds the engine thread, so
+/// the report says the freeze was made on purpose and its dump is a test's.
+pub(crate) static TEST_STALL: AtomicBool = AtomicBool::new(false);
 
 pub static CVAR: Cvar = Cvar::new();
+
+/// [`CVAR`]'s value as of the last frame, as `f32` bits, for the watchdog.
+static SECONDS: AtomicU32 = AtomicU32::new(DEFAULT_SECONDS.to_bits());
 
 /// Frames drawn, bumped by [`beat`].
 static HEARTBEAT: AtomicU32 = AtomicU32::new(0);
@@ -193,7 +234,27 @@ pub fn beat() {
         let id = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
         MAIN_THREAD_ID.store(id, Ordering::Relaxed);
     }
+    copy_seconds(&CVAR, &SECONDS);
     HEARTBEAT.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Copies `cvar`'s value to `copy`, which keeps its last value while the cvar
+/// isn't registered. On the engine's thread only.
+#[inline]
+fn copy_seconds(cvar: &Cvar, copy: &AtomicU32) {
+    if let Some(seconds) = cvar.value() {
+        copy.store(seconds.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// The threshold for the watchdog's thread, from the copy [`beat`] keeps.
+fn watched_threshold(seconds: &AtomicU32) -> Option<Duration> {
+    threshold(Some(f32::from_bits(seconds.load(Ordering::Relaxed))))
+}
+
+/// The engine's thread, once it has drawn a frame; 0 before that.
+pub(crate) fn engine_thread_id() -> u32 {
+    MAIN_THREAD_ID.load(Ordering::Relaxed)
 }
 
 /// Starts the watchdog thread, once. Called from `commands::install`.
@@ -203,7 +264,7 @@ pub fn start() {
     }
     let spawned = std::thread::Builder::new()
         .name("ds_hang_watch".into())
-        .spawn(watch);
+        .spawn(|| watch(&SECONDS));
     let how = match spawned {
         Ok(_) => "watching for frames that stop",
         Err(_) => "the watchdog thread did not start -- a freeze will leave no record",
@@ -338,8 +399,9 @@ impl Watch {
     }
 }
 
-/// The watchdog thread's body. Never returns.
-fn watch() {
+/// The watchdog thread's body, given [`beat`]'s copy of the threshold.
+/// Returns once the engine has restarted itself, never at a quit.
+fn watch(seconds: &AtomicU32) {
     WATCHING.store(true, Ordering::Relaxed);
     let epoch = Instant::now();
     let mut state = Watch::new(Duration::ZERO);
@@ -347,8 +409,19 @@ fn watch() {
     let mut stack = vec![0u8; STACK_COPY_BYTES];
     let dumper = Dumper::load();
     let mut thread = MainThread::default();
+    let mut notice = FreezeNotice::default();
     loop {
         std::thread::sleep(Duration::from_millis(WATCH_INTERVAL_MS));
+        if crate::engine::engine_loaded_again() {
+            WATCHING.store(false, Ordering::Relaxed);
+            unsafe {
+                crate::debug::report(
+                    "hang reporter: stopped -- the engine restarted itself, and its frames no \
+                     longer reach the hook",
+                )
+            };
+            return;
+        }
         // Nothing to watch until the engine thread has drawn a frame.
         let id = MAIN_THREAD_ID.load(Ordering::Relaxed);
         if id == 0 {
@@ -356,9 +429,30 @@ fn watch() {
         }
         let count = HEARTBEAT.load(Ordering::Relaxed);
         let loads = LOAD_STEPS.load(Ordering::Relaxed);
-        match state.step(count, loads, epoch.elapsed(), threshold(CVAR.value())) {
-            Event::Nothing => {}
+        match state.step(count, loads, epoch.elapsed(), watched_threshold(seconds)) {
+            Event::Nothing => {
+                if state.reported
+                    && let Some(label) = notice.still_hung(
+                        epoch.elapsed().saturating_sub(state.since),
+                        crate::events::studio_connected(),
+                    )
+                {
+                    crate::events::send(&label);
+                }
+            }
             Event::Hung(stalled) => {
+                // A crash's dump being written stops frames too; that is
+                // not a freeze, and dbghelp can't write two dumps at once.
+                // The clock starts again, so frames that come back after the
+                // dump log no HANG-END for a HANG never written, and the
+                // dump's own time is never taken for a freeze after it.
+                if crate::crash_dump::writing() {
+                    let now = epoch.elapsed();
+                    state.since = now;
+                    state.moved = now;
+                    state.reported = false;
+                    continue;
+                }
                 // Safety: no arguments.
                 if unsafe { windows_sys::Win32::System::Diagnostics::Debug::IsDebuggerPresent() }
                     != 0
@@ -366,10 +460,22 @@ fn watch() {
                     continue;
                 }
                 HANGS.fetch_add(1, Ordering::Relaxed);
+                // Studio first: the report's dump can take seconds.
+                let hang = Hang {
+                    stalled,
+                    on_purpose: TEST_STALL.load(Ordering::Relaxed),
+                    studio_listening: crate::events::studio_connected(),
+                };
+                if let Some(label) = notice.on_hang(hang) {
+                    crate::events::send(&label);
+                }
                 report_hang(id, stalled, thread.handle(id), &mut stack, dumper.as_ref());
             }
             Event::Resumed(stalled) => {
                 RESUMED.fetch_add(1, Ordering::Relaxed);
+                if let Some(label) = notice.on_resumed(stalled, crate::events::studio_connected()) {
+                    crate::events::send(&label);
+                }
                 unsafe {
                     crate::debug::report(&format!(
                         "HANG-END: frames resumed after {:.1} s",
@@ -407,10 +513,19 @@ fn report_hang(
     stack: &mut [u8],
     dumper: Option<&Dumper>,
 ) {
+    // Read before the capture, which takes time, while a test stall that
+    // only just passed the threshold is still on.
+    let on_purpose = TEST_STALL.load(Ordering::Relaxed);
     let snapshot = handle.and_then(|h| capture(h, stack));
+    let dumps = if on_purpose { &TEST_DUMPS } else { &REAL_DUMPS };
     let head = format!(
-        "HANG: no frame for {:.1} s (engine thread {id})",
-        stalled.as_secs_f32()
+        "HANG: no frame for {:.1} s (engine thread {id}{})",
+        stalled.as_secs_f32(),
+        if on_purpose {
+            ", made on purpose by ds_debug_hang_test"
+        } else {
+            ""
+        }
     );
     let Some(snapshot) = snapshot else {
         unsafe {
@@ -418,13 +533,14 @@ fn report_hang(
                 "{head} -- its stack could not be read (thread not opened or not suspended)"
             ))
         };
-        write_dump(dumper);
+        write_dump(dumper, dumps);
         return;
     };
     unsafe {
         crate::debug::report(&format!(
-            "{head} at {}",
-            crate::crash::describe_address(snapshot.eip)
+            "{head} at {}{}",
+            crate::crash::describe_address(snapshot.eip),
+            names::suffix(snapshot.eip, Kind::Current)
         ))
     };
     unsafe { crate::debug::report(&format!("HANG:   {}", snapshot.registers)) };
@@ -434,7 +550,10 @@ fn report_hang(
         .enumerate()
     {
         let line = match crate::crash::locate(address) {
-            Some((module, rva)) => format!("HANG:   [ebp#{n:02}] {module}+{rva:#x}"),
+            Some((module, rva)) => format!(
+                "HANG:   [ebp#{n:02}] {module}+{rva:#x}{}",
+                names::suffix(address, Kind::Return)
+            ),
             None => format!("HANG:   [ebp#{n:02}] {address:#x} (no module)"),
         };
         unsafe { crate::debug::report(&line) };
@@ -443,7 +562,10 @@ fn report_hang(
     for (offset, value) in stack_dwords(copied, SCAN_DWORDS) {
         if let Some((module, rva)) = crate::crash::locate(value) {
             unsafe {
-                crate::debug::report(&format!("HANG:   [esp+{offset:#05x}] {module}+{rva:#x}"))
+                crate::debug::report(&format!(
+                    "HANG:   [esp+{offset:#05x}] {module}+{rva:#x}{}",
+                    names::suffix(value, Kind::Scanned)
+                ))
             };
             shown += 1;
             if shown == MAX_SCAN_FRAMES {
@@ -451,14 +573,14 @@ fn report_hang(
             }
         }
     }
-    write_dump(dumper);
+    write_dump(dumper, dumps);
 }
 
 /// Writes the minidump and logs where it went, or why it didn't.
-fn write_dump(dumper: Option<&Dumper>) {
+fn write_dump(dumper: Option<&Dumper>, kind: &DumpKind) {
     let line = match dumper {
         None => "HANG:   no dump: dbghelp.dll's MiniDumpWriteDump did not load".to_string(),
-        Some(dumper) => match dumper.write() {
+        Some(dumper) => match dumper.write(kind, None, true) {
             Ok((path, bytes)) => format!(
                 "HANG:   dump {} ({:.1} MB)",
                 path.display(),
@@ -468,45 +590,6 @@ fn write_dump(dumper: Option<&Dumper>) {
         },
     };
     unsafe { crate::debug::report(&line) };
-}
-
-/// Where the dumps go: `dumps\` in the hook log's folder
-/// (`%APPDATA%\dod-studio\logs\dumps\`, or under `DOD_STUDIO_LOG_DIR`), so
-/// the log line that names a dump and the dump travel together when the
-/// logs folder is zipped for a bug report.
-fn dump_dir() -> Option<std::path::PathBuf> {
-    crate::debug::log_dir().map(|dir| dir.join("dumps"))
-}
-
-/// `hang_YYYYMMDD_HHMMSS_<pid>.dmp`, so file order is time order.
-fn dump_file_name(time: &windows_sys::Win32::Foundation::SYSTEMTIME, pid: u32) -> String {
-    format!(
-        "{DUMP_PREFIX}{:04}{:02}{:02}_{:02}{:02}{:02}_{pid}{DUMP_SUFFIX}",
-        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond
-    )
-}
-
-/// Deletes all but the newest `keep` dumps of ours in `dir`.
-fn prune_dumps(dir: &std::path::Path, keep: usize) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut dumps: Vec<std::path::PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with(DUMP_PREFIX) && n.ends_with(DUMP_SUFFIX))
-        })
-        .collect();
-    dumps.sort();
-    if dumps.len() > keep {
-        for old in &dumps[..dumps.len() - keep] {
-            // Best-effort cleanup of a dump this module wrote.
-            let _ = std::fs::remove_file(old);
-        }
-    }
 }
 
 /// Return addresses up the saved-`ebp` chain, read from `stack`, a copy of
@@ -555,7 +638,10 @@ fn dword_at(stack: &[u8], offset: usize) -> Option<usize> {
 
 /// A thread handle the watchdog owns.
 #[derive(Clone, Copy)]
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit DLL reads it")
+)]
 struct Handle(windows_sys::Win32::Foundation::HANDLE);
 
 /// The engine thread's handle, opened the first time it is needed and kept.
@@ -660,7 +746,10 @@ fn capture(_thread: Handle, _stack: &mut [u8]) -> Option<Snapshot> {
 
 /// Copies the readable part of the stack from `esp` up into `out`; returns
 /// how many bytes. No allocation: runs while the engine thread is suspended.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit DLL calls it")
+)]
 fn copy_stack(esp: usize, out: &mut [u8]) -> usize {
     use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
     use windows_sys::Win32::System::Memory::{
@@ -702,98 +791,6 @@ fn copy_stack(esp: usize, out: &mut [u8]) -> usize {
         )
     };
     if ok == 0 { 0 } else { read.min(len) }
-}
-
-/// `MiniDumpWriteDump`, from the system's `dbghelp.dll`, loaded at the
-/// watchdog's start (while nothing is stuck) rather than imported, so the
-/// DLL's own load never depends on it.
-struct Dumper {
-    write_dump: MiniDumpWriteDumpFn,
-}
-
-type MiniDumpWriteDumpFn = unsafe extern "system" fn(
-    process: windows_sys::Win32::Foundation::HANDLE,
-    process_id: u32,
-    file: windows_sys::Win32::Foundation::HANDLE,
-    dump_type: u32,
-    exception: *const c_void,
-    user_streams: *const c_void,
-    callback: *const c_void,
-) -> i32;
-
-/// What the dump holds: every thread's stack and context (always), the
-/// modules' data sections (`DemoPlayer.dll`'s and the engine's globals), the
-/// memory the stacks point into, handles, and thread and unloaded-module
-/// lists. Not the whole heap: that is hundreds of MB per dump.
-const DUMP_TYPE: u32 = 0x0000_0001 // MiniDumpWithDataSegs
-    | 0x0000_0004 // MiniDumpWithHandleData
-    | 0x0000_0020 // MiniDumpWithUnloadedModules
-    | 0x0000_0040 // MiniDumpWithIndirectlyReferencedMemory
-    | 0x0000_0100 // MiniDumpWithProcessThreadData
-    | 0x0000_1000; // MiniDumpWithThreadInfo
-
-impl Dumper {
-    fn load() -> Option<Self> {
-        use windows_sys::Win32::System::LibraryLoader::{
-            GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExA,
-        };
-        // Safety: loads a system DLL by name; null on failure.
-        let module = unsafe {
-            LoadLibraryExA(
-                c"dbghelp.dll".as_ptr().cast(),
-                std::ptr::null_mut(),
-                LOAD_LIBRARY_SEARCH_SYSTEM32,
-            )
-        };
-        if module.is_null() {
-            return None;
-        }
-        // Safety: looks up an export; None when it is missing.
-        let proc = unsafe { GetProcAddress(module, c"MiniDumpWriteDump".as_ptr().cast()) }?;
-        // Safety: MiniDumpWriteDump has this signature on every Windows.
-        let write_dump: MiniDumpWriteDumpFn = unsafe { std::mem::transmute(proc) };
-        Some(Self { write_dump })
-    }
-
-    /// Writes a dump of this process; returns its path and size.
-    fn write(&self) -> Result<(std::path::PathBuf, u64), String> {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
-
-        let dir = dump_dir().ok_or("no log folder")?;
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
-        prune_dumps(&dir, MAX_DUMPS.saturating_sub(1));
-        // Safety: fills a plain struct we own; cannot fail.
-        let mut now = unsafe { std::mem::zeroed() };
-        unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now) };
-        let pid = unsafe { GetCurrentProcessId() };
-        let path = dir.join(dump_file_name(&now, pid));
-        let file = std::fs::File::create(&path)
-            .map_err(|e| format!("could not create {}: {e}", path.display()))?;
-        // Safety: a valid process pseudo-handle and an open file handle; the
-        // three optional pointers are null.
-        let ok = unsafe {
-            (self.write_dump)(
-                GetCurrentProcess(),
-                pid,
-                file.as_raw_handle(),
-                DUMP_TYPE,
-                std::ptr::null(),
-                std::ptr::null(),
-                std::ptr::null(),
-            )
-        };
-        if ok == 0 {
-            let error = std::io::Error::last_os_error();
-            drop(file);
-            // Best-effort cleanup of the empty file this wrote.
-            let _ = std::fs::remove_file(&path);
-            return Err(format!("MiniDumpWriteDump failed: {error}"));
-        }
-        let bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
-        Ok((path, bytes))
-    }
 }
 
 #[cfg(test)]
@@ -997,6 +994,55 @@ mod tests {
         assert_eq!(threshold(Some(1e9)), Some(Duration::from_secs(3600)));
     }
 
+    #[test]
+    fn the_watchdogs_copy_follows_the_cvar_and_outlives_it() {
+        let copy = AtomicU32::new(DEFAULT_SECONDS.to_bits());
+        let read = || f32::from_bits(copy.load(Ordering::Relaxed));
+        let cvar = Cvar::new();
+        copy_seconds(&cvar, &copy);
+        assert_eq!(read(), DEFAULT_SECONDS, "not registered yet");
+        let mut engine = crate::engine::CvarSPartial {
+            name: std::ptr::null(),
+            string: std::ptr::null(),
+            flags: 0,
+            value: 5.0,
+            next: std::ptr::null_mut(),
+        };
+        cvar.set(&mut engine);
+        copy_seconds(&cvar, &copy);
+        assert_eq!(read(), 5.0);
+        // As at a quit, when the cvar reads as unregistered.
+        copy_seconds(&Cvar::new(), &copy);
+        assert_eq!(read(), 5.0);
+    }
+
+    /// What `ds_debug_hang_report_seconds` is set to reaches the watchdog's
+    /// thread through `beat`, and stays there once the cvar is gone (#2358).
+    fn beat_hands_the_threshold_on() {
+        let engine = Box::leak(Box::new(crate::engine::CvarSPartial {
+            name: std::ptr::null(),
+            string: std::ptr::null(),
+            flags: 0,
+            value: 7.0,
+            next: std::ptr::null_mut(),
+        }));
+        assert_eq!(watched_threshold(&SECONDS), AFTER);
+        CVAR.set(engine);
+        beat();
+        assert_eq!(watched_threshold(&SECONDS), Some(secs(7)));
+        CVAR.set(std::ptr::null_mut());
+        beat();
+        assert_eq!(watched_threshold(&SECONDS), Some(secs(7)));
+    }
+
+    #[test]
+    fn a_beat_copies_the_threshold_for_the_watchdog() {
+        crate::own_process::in_own_process(
+            "hang::tests::a_beat_copies_the_threshold_for_the_watchdog",
+            beat_hands_the_threshold_on,
+        );
+    }
+
     /// A stack copy from `esp` = 0x1000 holding dwords.
     fn stack(dwords: &[u32]) -> Vec<u8> {
         dwords.iter().flat_map(|d| d.to_le_bytes()).collect()
@@ -1042,6 +1088,7 @@ mod tests {
 
     #[test]
     fn dump_names_sort_by_time_and_only_ours_are_pruned() {
+        use crate::minidump::{dump_file_name, prune_dumps};
         let mut t: windows_sys::Win32::Foundation::SYSTEMTIME = unsafe { std::mem::zeroed() };
         t.wYear = 2026;
         t.wMonth = 11;
@@ -1049,7 +1096,14 @@ mod tests {
         t.wHour = 9;
         t.wMinute = 5;
         t.wSecond = 7;
-        assert_eq!(dump_file_name(&t, 42), "hang_20261112_090507_42.dmp");
+        assert_eq!(
+            dump_file_name(REAL_DUMPS.prefix, &t, 42),
+            "hang_20261112_090507_42.dmp"
+        );
+        assert_eq!(
+            dump_file_name(TEST_DUMPS.prefix, &t, 42),
+            "hangtest_20261112_090507_42.dmp"
+        );
 
         let dir = std::env::temp_dir().join(format!("ds_hang_prune_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1058,11 +1112,15 @@ mod tests {
             "hang_20261110_000000_1.dmp",
             "hang_20261111_000000_1.dmp",
             "hang_20261112_000000_1.dmp",
+            "hangtest_20261113_000000_1.dmp",
+            "hangtest_20261114_000000_1.dmp",
             "other.dmp",
         ] {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
-        prune_dumps(&dir, 2);
+        // A test dump prunes only test dumps, however many real ones there are.
+        prune_dumps(&dir, TEST_DUMPS.prefix, TEST_DUMPS.keep);
+        prune_dumps(&dir, REAL_DUMPS.prefix, 2);
         let mut left: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -1073,6 +1131,7 @@ mod tests {
             vec![
                 "hang_20261111_000000_1.dmp",
                 "hang_20261112_000000_1.dmp",
+                "hangtest_20261114_000000_1.dmp",
                 "other.dmp"
             ]
         );

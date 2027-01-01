@@ -1,6 +1,6 @@
 //! Demo analyzer that runs in a terminal and produces text output.
 
-use analysis::{Analysis, Mortality, MortalityState, Round, SteamId, Team};
+use analysis::{Analysis, AnalyzerState, Mortality, MortalityState, Round, SteamId, Team};
 use clap::{Parser, Subcommand, ValueEnum};
 use humantime::{format_duration, format_rfc3339_seconds};
 use native::patch::{PatchOptions, patch_demo_highlights};
@@ -74,7 +74,10 @@ fn run_analyze_subcommand(demo_paths: Vec<PathBuf>, output_format: OutputFormat)
     let mut analyses = vec![];
     for p in &demo_paths {
         match run_analyzer(p) {
-            Ok(res) => analyses.push(res),
+            Ok(res) => {
+                report_invalid_lifespans(p, &res.1.state);
+                analyses.push(res);
+            }
             Err(e) => {
                 eprintln!("{}", messages::cli_error_analyzing(p.display(), e));
             }
@@ -88,6 +91,19 @@ fn run_analyze_subcommand(demo_paths: Vec<PathBuf>, output_format: OutputFormat)
             println!("{output}");
         }),
     };
+}
+
+/// Says on stderr, once per demo, how many lives the lifespan columns leave
+/// out, so the JSON or Markdown on stdout stays clean (#1998).
+fn report_invalid_lifespans(path: &std::path::Path, state: &AnalyzerState) {
+    let count: usize = state
+        .players
+        .iter()
+        .map(|player| player.invalid_lifespans())
+        .sum();
+    if count > 0 {
+        eprintln!("{}", messages::cli_invalid_lifespans(path.display(), count));
+    }
 }
 
 /// Converts each protocol-47 demo to a protocol-48 copy (#239), beside it as
@@ -158,11 +174,11 @@ fn half_from_file_name(name: &str) -> Option<u8> {
         })
 }
 
-fn stats_json(file: &FileInfo, analysis: &Analysis) -> Value {
-    let state = &analysis.state;
+/// Each player's row of `stats_json`.
+fn players_json(state: &AnalyzerState) -> Vec<Value> {
     let team_name = |team: &Team| format!("{team:?}").to_lowercase();
 
-    let players = state
+    state
         .players
         .iter()
         .map(|player| {
@@ -179,9 +195,21 @@ fn stats_json(file: &FileInfo, analysis: &Analysis) -> Value {
                 "obj_points": player.obj_points,
                 "cap_credits": player.cap_credits,
                 "cap_breaks": player.cap_breaks,
+                // How far the player walked while the demo showed them, and
+                // for how long (#448); on a POV demo an enemy is followed
+                // only while the recorder could see them.
+                "walked_m": (f64::from(player.travel.metres()) * 10.0).round() / 10.0,
+                "followed_secs": (f64::from(player.travel.seconds) * 10.0).round() / 10.0,
             })
         })
-        .collect::<Vec<_>>();
+        .collect::<Vec<_>>()
+}
+
+fn stats_json(file: &FileInfo, analysis: &Analysis) -> Value {
+    let state = &analysis.state;
+    let team_name = |team: &Team| format!("{team:?}").to_lowercase();
+
+    let players = players_json(state);
 
     let captures = state
         .objectives
@@ -205,6 +233,8 @@ fn stats_json(file: &FileInfo, analysis: &Analysis) -> Value {
         "file": file.name,
         "path": file.path,
         "map": analysis.demo_info.map_name,
+        // Every map recorded; the rest covers the first (#217).
+        "maps": state.signon_maps,
         "demo_type": analysis.demo_info.demo_type,
         "half": half_from_file_name(&file.name),
         "match_start_witnessed": state.match_start_witnessed,
@@ -231,8 +261,10 @@ fn stats_json(file: &FileInfo, analysis: &Analysis) -> Value {
     })
 }
 
-// The CLI entry point: one flag per argument, each independent.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the subcommand's entry point: one flag per argument, each independent"
+)]
 fn run_patch_streak_subcommand(
     input: PathBuf,
     output: PathBuf,
@@ -407,7 +439,8 @@ enum Commands {
         output_format: OutputFormat,
     },
     /// Print league stats per demo as JSON: kills, deaths, teamkills,
-    /// suicides, objective points, cap credits, captures and cap blocks.
+    /// suicides, objective points, cap credits, captures and cap blocks, and
+    /// how far each player walked and for how long they were followed.
     /// Reads the demos only.
     Stats {
         /// List of paths to demo files
@@ -524,6 +557,8 @@ impl FromIterator<AnalyzerOutput> for Json {
 
             acc.push(json!({
                 "file": file.path,
+                // Every map recorded; the rest covers the first (#217).
+                "maps": analysis.state.signon_maps,
 
                 "teams": {
                     "allies": if analysis.state.allies_are_british {
@@ -584,6 +619,11 @@ impl Display for Markdown {
             let map_name = &self.1.demo_info.map_name;
             writeln!(f, "# Summary: {file_name} on {map_name}\n")?;
 
+            let maps = &self.1.state.signon_maps;
+            let maps = maps.iter().map(|m| Self::md_escape(m)).collect::<Vec<_>>();
+            if let Some(line) = messages::several_maps::recorded_line(&maps) {
+                writeln!(f, "- {line}")?;
+            }
             let file_path = &self.0.path;
             writeln!(f, "- File path: `{file_path}`")?;
             let file_created_at = format_rfc3339_seconds(self.0.created_at);
@@ -895,5 +935,63 @@ mod tests {
         );
         assert_eq!(half_from_file_name("k4-ktps9w3-ih-anzio-axis.dem"), None);
         assert_eq!(half_from_file_name("solifotw-greetz1.dem"), None);
+    }
+
+    fn fixture() -> analysis::Analysis {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-fixtures/ci_fixture.dem"
+        );
+        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        analysis::Analysis::try_from_bytes(&bytes).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Each output lists the maps of a demo that recorded several, and the
+    /// Markdown says its report covers the first (#2273).
+    #[test]
+    fn every_output_names_all_the_maps_recorded() {
+        let file = || super::FileInfo {
+            created_at: std::time::SystemTime::UNIX_EPOCH,
+            name: "two.dem".into(),
+            path: "demos/two.dem".into(),
+            size_bytes: 1,
+        };
+        let of = |maps: &[&str]| {
+            let mut analysis = fixture();
+            analysis.state.signon_maps = maps.iter().map(|map| (*map).to_string()).collect();
+            analysis
+        };
+        let one = super::Markdown(file(), of(&["dod_anzio"])).to_string();
+        assert!(!one.contains("Maps recorded"), "{one}");
+
+        let maps = ["dod_anzio", "dod_flash"];
+        let listed = serde_json::json!(maps);
+        assert_eq!(super::stats_json(&file(), &of(&maps))["maps"], listed);
+        let json: super::Json = [(file(), of(&maps))].into_iter().collect();
+        assert_eq!(json.0[0]["maps"], listed);
+        let report = super::Markdown(file(), of(&maps)).to_string();
+        let line =
+            r"- Maps recorded: 2 (dod\_anzio, dod\_flash). This report covers only the first";
+        assert!(report.contains(line), "{report}");
+    }
+
+    /// The stats JSON carries each player's distance walked (#448), pinned on
+    /// the CI fixture's recorder (`analysis`'s fixture test: 38,150 units).
+    #[test]
+    fn a_players_row_carries_the_distance_walked() {
+        let analysis = fixture();
+        let rows = super::players_json(&analysis.state);
+        let recorder = rows
+            .iter()
+            .find(|row| row["name"] == "CI_FIXTURE DEMO TESTER")
+            .unwrap_or_else(|| panic!("no recorder row"));
+        let walked = recorder["walked_m"].as_f64().unwrap_or(0.0);
+        assert!((walked - 969.0).abs() < 1.0, "{walked}");
+        let followed = recorder["followed_secs"].as_f64().unwrap_or(0.0);
+        assert!((followed - 282.0).abs() < 0.5, "{followed}");
+        assert!(
+            ((followed * 10.0).round() - followed * 10.0).abs() < 1e-6,
+            "{followed}"
+        );
     }
 }

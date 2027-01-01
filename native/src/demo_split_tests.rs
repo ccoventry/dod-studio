@@ -1,18 +1,12 @@
 use super::*;
-
-fn ci_fixture() -> Vec<u8> {
-    std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../test-fixtures/ci_fixture.dem"
-    ))
-    .expect("test-fixtures/ci_fixture.dem")
-}
+use crate::test_support::{
+    Scratch, asks_for_repair, ci_fixture, ci_fixture_with_an_empty_directory, two_map_demo,
+};
 
 #[test]
 fn a_damaged_demo_split_points_at_the_repair() {
-    let dir = std::env::temp_dir().join(format!("dodstudio-split-damaged-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let demo = dir.join("damaged.dem");
+    let dir = Scratch::new("split_damaged");
+    let demo = dir.path().join("damaged.dem");
     let mut bytes = ci_fixture();
     let at = bytes.len() / 2;
     bytes[at..at + 300_000].fill(0xEE);
@@ -22,44 +16,6 @@ fn a_damaged_demo_split_points_at_the_repair() {
         err.contains("damaged") && err.contains("Repair it first"),
         "{err}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// Damage inside one network frame's messages, its header intact: the
-/// repair finds no hole in it, so Studio offers no Repair and leaves
-/// Split on. The split's strict parse still stops at the damage; what it
-/// says must not send the user to Repair.
-#[test]
-fn a_demo_damaged_inside_a_frame_split_does_not_point_at_the_repair() {
-    let dir = std::env::temp_dir().join(format!(
-        "dodstudio-split-frame-damaged-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let demo = dir.join("damaged.dem");
-    let mut bytes = ci_fixture();
-    let parsed = dem::open_demo_from_bytes(&bytes).unwrap();
-    let spans: Vec<_> = parsed
-        .directory
-        .entries
-        .iter()
-        .flat_map(|e| &e.frames)
-        .filter_map(|f| match &f.frame_data {
-            FrameData::NetworkMessage(n) => n.1.source_span.clone(),
-            _ => None,
-        })
-        .filter(|span| span.len() > 64)
-        .collect();
-    bytes[spans[spans.len() / 2].clone()].fill(0xEE);
-    std::fs::write(&demo, &bytes).unwrap();
-    assert_eq!(analysis::repair::find_first_hole(&bytes), None);
-    let err = split_file_with_progress(&demo, Keep::AtLeast(60.0), &[], &mut |_| {})
-        .expect_err("the strict parse stops at the damage");
-    assert!(err.starts_with("could not read the demo"), "{err}");
-    assert!(!err.contains("Repair"), "{err}");
-    // The parser's reason, not its dump of every byte after the damage.
-    assert!(err.chars().count() < 300, "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -173,6 +129,118 @@ fn a_garbage_entry_after_the_playback_does_not_end_the_map() {
     assert_eq!(full, plain);
     assert!(full[0].seconds() > 60.0, "{full:?}");
     assert_eq!(quick_segments(&hlae), Some(full));
+}
+
+/// `bytes` with its playback entry's closing `NextSection` stamped 0 s, as
+/// a repair made before #2368 closed a demo that was cut off before its end.
+fn with_closing_frame_at_zero(mut bytes: Vec<u8>) -> Vec<u8> {
+    let i32_at = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let playback = i32_at(540) + 4 + 92;
+    let closing = i32_at(playback + 84) + i32_at(playback + 88) - 9;
+    assert_eq!(
+        bytes[closing], 5,
+        "the playback entry ends with a NextSection"
+    );
+    bytes[closing + 1..closing + 5].copy_from_slice(&0f32.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_closing_frame_at_0_s_does_not_end_the_last_map() {
+    let bytes = ci_fixture();
+    let plain = segments(&dem::open_demo_from_bytes(&bytes).unwrap());
+    let old_repair = with_closing_frame_at_zero(bytes);
+    let full = segments(&dem::open_demo_from_bytes(&old_repair).unwrap());
+    let last = full.last().unwrap();
+    assert!(last.seconds() > 60.0, "{full:?}");
+    // The frame before the closing one, a moment earlier than the engine's.
+    assert!(
+        (0.0..0.1).contains(&(plain.last().unwrap().end_seconds - last.end_seconds)),
+        "{plain:?} {full:?}"
+    );
+    assert_eq!(quick_segments(&old_repair), Some(full));
+}
+
+#[test]
+fn a_map_ends_at_its_closing_frame_unless_that_is_stamped_earlier() {
+    // The engine's: a moment after the last frame.
+    assert_eq!(map_end(300.5, true, Some(300.25), 0.0), 300.5);
+    // A repair's from before #2368, for a single map and for a later one.
+    assert_eq!(map_end(0.0, true, Some(212.5), 0.0), 212.5);
+    assert_eq!(map_end(0.0, true, Some(546.0), 390.0), 546.0);
+    // A map that ends before the next one's signon, not on a closing frame.
+    assert_eq!(map_end(100.0, false, Some(120.0), 0.0), 100.0);
+    assert_eq!(map_end(0.0, true, None, 0.0), 0.0);
+}
+
+#[test]
+fn a_right_closing_frame_is_kept_when_the_frame_before_is_stamped_far_ahead() {
+    // A frame header the damage reached, stamped far ahead of the rest.
+    assert_eq!(map_end(300.5, true, Some(50_000.0), 0.0), 300.5);
+    assert_eq!(map_end(546.0, true, Some(50_000.0), 390.0), 546.0);
+}
+
+/// Where each frame of the entry whose frames start at `at` begins, up to
+/// and including its closing `NextSection`, walked by the frames' headers
+/// as [`quick_segments`] walks them.
+fn frame_starts(bytes: &[u8], mut at: usize) -> Vec<usize> {
+    let i32_at = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let mut starts = Vec::new();
+    loop {
+        starts.push(at);
+        let kind = bytes[at];
+        let body = at + 9;
+        at = match kind {
+            0 | 1 => body + 468 + i32_at(body + 464),
+            2 | 5 => body,
+            3 => body + 64,
+            4 => body + 32,
+            6 => body + 84,
+            7 => body + 8,
+            8 => body + 8 + i32_at(body + 4) + 16,
+            9 => body + 4 + i32_at(body),
+            _ => panic!("frame type {kind} at {at}"),
+        };
+        if kind == 5 {
+            return starts;
+        }
+    }
+}
+
+/// `bytes` with the frame before its playback entry's closing
+/// `NextSection` stamped `time`, the closing frame left as the engine wrote
+/// it.
+fn with_frame_before_closing_at(mut bytes: Vec<u8>, time: f32) -> Vec<u8> {
+    let i32_at = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let playback = i32_at(540) + 4 + 92;
+    let starts = frame_starts(&bytes, i32_at(playback + 84));
+    let [.., before, closing] = starts[..] else {
+        panic!("{} playback frames", starts.len());
+    };
+    assert_eq!(
+        bytes[closing], 5,
+        "the playback entry ends with a NextSection"
+    );
+    bytes[before + 1..before + 5].copy_from_slice(&time.to_le_bytes());
+    bytes
+}
+
+/// A time bit-flip alone doesn't stop the walk, so such a demo isn't called
+/// damaged and goes straight to Split: its right closing frame still ends
+/// the last map.
+#[test]
+fn a_frame_before_the_closing_one_stamped_far_ahead_does_not_end_the_last_map() {
+    let bytes = ci_fixture();
+    let plain = segments(&dem::open_demo_from_bytes(&bytes).unwrap());
+    let flipped = with_frame_before_closing_at(bytes, 50_000.0);
+    let full = segments(&dem::open_demo_from_bytes(&flipped).unwrap());
+    assert_eq!(
+        full.last().unwrap().end_seconds,
+        plain.last().unwrap().end_seconds,
+        "{plain:?} {full:?}"
+    );
+    assert!(full.last().unwrap().end_seconds < 1000.0, "{full:?}");
+    assert_eq!(quick_segments(&flipped), Some(full));
 }
 
 /// The directory's track times, summed, read from the file's bytes.
@@ -305,39 +373,6 @@ fn every_piece_gets_its_place_in_the_name() {
 }
 
 #[test]
-fn a_split_keeps_the_maps_of_a_minute_or_more() {
-    let seg = |i: usize, start: f32, end: f32| MapSegment {
-        index: i,
-        map: "dod_lennon2".into(),
-        map_checksum: 0,
-        start_seconds: start,
-        end_seconds: end,
-        frames: 0,
-    };
-    // wsod25_grp3_h1_dyelife: 21:28 of lennon2, then 14 s of the next half.
-    assert_eq!(
-        keep_at_least(&[seg(0, -2.0, 1288.0), seg(1, 1288.0, 1302.0)], 60.0),
-        [0]
-    );
-    assert_eq!(
-        keep_at_least(
-            &[
-                seg(0, 0.0, 1200.0),
-                seg(1, 1200.0, 2400.0),
-                seg(2, 2400.0, 2410.0)
-            ],
-            60.0
-        ),
-        [0, 1]
-    );
-    // All short: keep them all rather than write nothing.
-    assert_eq!(
-        keep_at_least(&[seg(0, 0.0, 20.0), seg(1, 20.0, 30.0)], 60.0),
-        [0, 1]
-    );
-}
-
-#[test]
 fn the_header_protocol_is_read_without_parsing() {
     let mut h = b"HLDEMO\0\0".to_vec();
     h.extend(5i32.to_le_bytes());
@@ -346,17 +381,81 @@ fn the_header_protocol_is_read_without_parsing() {
     assert_eq!(header_protocol(b"nope"), None);
 }
 
+/// The Studio's same-highlight matching (`studio/src/same_highlight.js`'s
+/// `splitPieceStems`) rebuilds these names; both sides read this table, so a
+/// rename on either side fails a test (#1590).
 #[test]
-fn a_cancelled_split_writes_nothing_and_says_so() {
-    let dir = std::env::temp_dir().join(format!("demo_split_cancel_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let demo = dir.join("m.dem");
-    std::fs::write(&demo, ci_fixture()).unwrap();
-    let (written, cancelled) =
-        split_file_cancellable(&demo, Keep::These(&[0]), &[], &mut |_| {}, &|| true).unwrap();
-    assert!(cancelled);
-    assert!(written.is_empty());
-    let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
-    assert_eq!(left.len(), 1, "only the original");
-    let _ = std::fs::remove_dir_all(&dir);
+fn split_names_match_the_table_the_studio_matches_pieces_by() {
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../../test-fixtures/split_piece_names.json")).unwrap();
+    let cases = table.as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let text = |key: &str| case[key].as_str().unwrap().to_string();
+        let stem = text("stem");
+        let maps: Vec<String> = case["maps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m.as_str().unwrap().to_string())
+            .collect();
+        let maps: Vec<&str> = maps.iter().map(String::as_str).collect();
+        let index = case["index"].as_u64().unwrap() as usize;
+        assert_eq!(split_name_at(&stem, &maps, index), text("name"));
+        assert_eq!(old_split_name_at(&stem, &maps, index), text("old_name"));
+    }
+}
+
+/// A copy that stopped after Windows gave the file its full size (#2059): the
+/// directory is among the zeros, but the recording itself breaks where they
+/// start, so the split says where and points at the repair.
+#[test]
+fn the_maps_of_a_copy_that_stopped_at_full_size_ask_for_a_repair() {
+    let mut bytes = ci_fixture();
+    let stopped = bytes.len() * 2 / 3;
+    bytes[stopped..].fill(0);
+    assert!(quick_segments(&bytes).is_none());
+    let dir = Scratch::new("split_stopped_copy_maps");
+    let demo = dir.path().join("stopped.dem");
+    std::fs::write(&demo, &bytes).unwrap();
+    let err = quick_demo_segments(&demo).unwrap_err();
+    assert_eq!(err, asks_for_repair(&bytes));
+    assert_eq!(demo_segments(&demo).unwrap_err(), err);
+}
+
+/// The quick walk and the full parse it falls back to both refuse a count of
+/// 0, and the error points at the repair, which writes a new directory
+/// (#1983).
+#[test]
+fn the_maps_of_a_demo_whose_directory_lists_nothing_are_an_error() {
+    let bytes = ci_fixture_with_an_empty_directory();
+    assert!(quick_segments(&bytes).is_none());
+    let dir = Scratch::new("split_empty_directory_maps");
+    let demo = dir.path().join("empty.dem");
+    std::fs::write(&demo, &bytes).unwrap();
+    let err = quick_demo_segments(&demo).unwrap_err();
+    assert_eq!(err, asks_for_repair(&bytes));
+    assert_eq!(demo_segments(&demo).unwrap_err(), err);
+}
+
+/// Each map of a two-map demo is cut out with its own frames and the few the
+/// layout adds, and the first map's list is made for those alone: a copy of
+/// the whole demo cut down afterwards would keep room for the other map's.
+#[test]
+fn a_map_cut_out_copies_only_its_own_frames() {
+    let demo = dem::open_demo_from_bytes(&two_map_demo(f32::MAX, false)).unwrap();
+    let maps = segments(&demo);
+    assert_eq!(maps.len(), 2);
+    let frames = |d: &Demo| -> usize { d.directory.entries.iter().map(|e| e.frames.len()).sum() };
+    let part = |i: usize| extract(&demo, i, &|_| None).unwrap();
+
+    let first = part(0);
+    // The end of its playback section.
+    assert_eq!(frames(&first), maps[0].frames + 1);
+    let playback = &first.directory.entries[1].frames;
+    assert_eq!(playback.capacity(), playback.len());
+
+    // The ends of both sections and the playback's start, less the one end
+    // the source has after its last map.
+    assert_eq!(frames(&part(1)), maps[1].frames + 2);
 }

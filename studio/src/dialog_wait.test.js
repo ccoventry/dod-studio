@@ -76,16 +76,6 @@ describe('dialog wait', () => {
     wait.set(false);
   });
 
-  it('around() covers the whole async work and ends the wait when it throws', async () => {
-    const { wait, setBusy } = setup([true]);
-    const work = wait.around(async () => {
-      expect(setBusy).toHaveBeenLastCalledWith(true);
-      throw new Error('cancelled');
-    });
-    await expect(work).rejects.toThrow('cancelled');
-    expect(setBusy).toHaveBeenLastCalledWith(false);
-  });
-
   it('overlapping waits share one cursor, cleared when the last ends', async () => {
     const { wait, setBusy } = setup([true]);
     wait.set(true);

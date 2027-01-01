@@ -39,6 +39,7 @@ test('Export VEGAS Relink List saves each moved video\'s old path and new path',
     format: 'dodstudio-relink-map',
     version: 1,
     moves: [{ from: 'E:\\Unsorted\\dyelife_row11.mov', to: 'H:\\Movie\\Armory\\dyelife.mov', why: 'moved' }],
+    reused: [],
   });
   await expect(page.locator('#vegas-relink-export-btn')).toBeEnabled();
   await expect(page.locator('#vegas-relink-progress')).toBeHidden();

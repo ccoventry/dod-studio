@@ -5,17 +5,18 @@
 )]
 //! `spawn_capture_engine` from the outside, up to the launch: the events a
 //! batch sends and what it leaves on disk when it stops before the game
-//! starts. Windows only, since the batch links its folders with `mklink /J`.
+//! starts. Windows only, since the batch links its folders with junctions.
 //!
 //! Every batch here stops before `Launcher::spawn`: none of them may start
 //! HLAE or the game. The config's HLAE and game paths point at files that
 //! don't exist, so a test that went wrong still couldn't launch anything.
 
 use super::{CaptureJob, EngineEvent, spawn_capture_engine};
+use crate::patch::runtime_batch::RuntimeBatch;
 use crate::test_support::Scratch;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// A fake game folder, a media folder and a capture folder in one scratch.
@@ -81,7 +82,13 @@ struct Run {
     hl_path: PathBuf,
     config: crate::patch::PatcherConfig,
     drive_headroom: Vec<crate::patch::DriveHeadroom>,
-    cancelled: bool,
+    /// The batch's Cancel: set before the run, or pressed during it by
+    /// whatever the test hands a clone to, at a point the batch reports.
+    /// Never on a timer, which a slow runner outlasts (#2139).
+    cancel: Arc<AtomicBool>,
+    obs_take_folders: crate::obs::TakeFolders,
+    /// Set for a batch the hook DLL runs (Seek Between Clips).
+    runtime_batch: Option<RuntimeBatch>,
 }
 
 impl Run {
@@ -90,7 +97,9 @@ impl Run {
             hl_path: folders.hl_exe(),
             config: folders.config(),
             drive_headroom: Vec::new(),
-            cancelled: false,
+            cancel: Arc::default(),
+            obs_take_folders: crate::obs::TakeFolders::default(),
+            runtime_batch: None,
         }
     }
 
@@ -102,11 +111,12 @@ impl Run {
             jobs,
             Arc::new(self.hl_path),
             tx,
-            Arc::new(AtomicBool::new(self.cancelled)),
+            self.cancel,
+            Arc::new(super::StopCause::default()),
             self.config,
             self.drive_headroom,
-            Vec::new(),
-            None,
+            self.obs_take_folders,
+            self.runtime_batch,
             Arc::new(crate::game_handoff::BatchStart::default()),
             Arc::new(AtomicBool::new(false)),
             Vec::new(),
@@ -145,6 +155,20 @@ fn exists(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }
 
+/// How long the activity log is now, for [`logged_since`].
+fn log_len() -> usize {
+    std::fs::read_to_string(crate::activity_log_path())
+        .map(|body| body.len())
+        .unwrap_or(0)
+}
+
+/// What the activity log gained since it was `before` long, other tests'
+/// lines included; all of it when it was started over in between.
+fn logged_since(before: usize) -> String {
+    let body = std::fs::read_to_string(crate::activity_log_path()).unwrap_or_default();
+    body.get(before..).unwrap_or(&body).to_string()
+}
+
 #[test]
 fn an_hl_exe_path_with_no_folder_is_refused() {
     let folders = Folders::new("no_parent");
@@ -177,11 +201,118 @@ fn a_batch_with_nothing_to_play_completes_without_launching() {
     }
 }
 
+/// #2273: a stale exit-trigger folder was deleted with whatever was in it.
+/// One that holds more than the game writes there is left as it is, and the
+/// batch stops before it links anything: it would read as already done. The
+/// demos copied for the batch go, and the log names the folder once.
+#[test]
+fn an_exit_trigger_folder_that_isnt_the_games_stops_the_batch() {
+    let folders = Folders::new("trigger_in_the_way");
+    let trigger = folders.game().join("DOD_STUDIO_EXIT_TRIGGER");
+    std::fs::create_dir_all(&trigger).unwrap();
+    std::fs::write(trigger.join("notes.txt"), b"mine").unwrap();
+    let copy = folders
+        .game()
+        .join("dod")
+        .join("dodstudio_src_01_match.dem");
+    std::fs::write(&copy, b"x").unwrap();
+    let mut run = Run::new(&folders);
+    run.runtime_batch = Some(RuntimeBatch {
+        source_copies: vec![copy.clone()],
+        ..RuntimeBatch::default()
+    });
+    let log_before = log_len();
+    let events = run.events(Vec::new());
+    let stop = crate::messages::batch_links::signal_folder_in_the_way(trigger.display());
+    assert_eq!(events, ["Starting(0)".to_string(), aborted(&stop)]);
+    assert!(!copy.exists(), "the batch's demo copy is left");
+    let logged = logged_since(log_before);
+    let left = crate::messages::batch_links::signal_folder_left(trigger.display());
+    assert_eq!(logged.matches(&stop).count(), 1, "{logged}");
+    assert_eq!(logged.matches(&left).count(), 1, "{logged}");
+    assert!(trigger.join("notes.txt").is_file());
+    assert!(!exists(&folders.game().join("dodstudio_session")));
+}
+
+/// #2273: an exit-trigger folder that couldn't be deleted (a file in it
+/// still open as the game winds down) stopped the batch as someone's folder
+/// in the way. It stops it with the error that kept it there.
+#[test]
+fn an_exit_trigger_folder_that_cant_be_cleared_stops_the_batch_with_why() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let folders = Folders::new("trigger_held_open");
+    let trigger = folders.game().join("DOD_STUDIO_EXIT_TRIGGER");
+    let take = trigger.join("take0000");
+    std::fs::create_dir_all(&take).unwrap();
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .share_mode(0)
+        .open(take.join("sound.wav"))
+        .unwrap();
+    let events = Run::new(&folders).events(Vec::new());
+    let expected = aborted(&crate::messages::batch_links::signal_folder_not_cleared(
+        trigger.display(),
+        "\0",
+    ));
+    let (before, after) = expected.split_once('\0').unwrap();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0], "Starting(0)");
+    assert!(
+        events[1].starts_with(before) && events[1].ends_with(after),
+        "{events:?}"
+    );
+    drop(held);
+    assert!(take.is_dir(), "the folder stays");
+    assert!(!exists(&folders.game().join("dodstudio_session")));
+}
+
+/// A real `dodstudio_session` folder stops the batch, and that one failure
+/// gets one line: the clean-up after the stop doesn't log it again.
+#[test]
+fn a_real_session_folder_stops_the_batch_with_one_line() {
+    let folders = Folders::new("session_real_folder");
+    let session = folders.game().join("dodstudio_session");
+    std::fs::create_dir_all(session.join("dodstudio_chain_01_b1")).unwrap();
+    let log_before = log_len();
+    let events = Run::new(&folders).events(Vec::new());
+    let stop = crate::messages::batch_links::batch_link_name_taken(session.display());
+    assert_eq!(events, ["Starting(0)".to_string(), aborted(&stop)]);
+    let logged = logged_since(log_before);
+    assert!(logged.contains(&stop), "{logged}");
+    let left = crate::messages::batch_links::cleanup_left_real_folder(session.display());
+    assert!(!logged.contains(&left), "{logged}");
+    assert!(session.join("dodstudio_chain_01_b1").is_dir());
+}
+
+/// #2273: the media folder's done marker was deleted with whatever was in
+/// it. One that isn't the game's is left as it is, and the batch stops
+/// before the launch: it would read as this batch done at once.
+#[test]
+fn a_done_marker_folder_that_isnt_the_games_stops_the_batch_before_the_launch() {
+    let folders = Folders::new("done_in_the_way");
+    let done = folders.media().join("DOD_BATCH_DONE");
+    std::fs::create_dir_all(done.join("my clips")).unwrap();
+    let job = folders.demo("clip.dem", 64);
+    let events = Run::new(&folders).events(vec![job]);
+    assert_eq!(
+        events.last(),
+        Some(&aborted(
+            &crate::messages::batch_links::signal_folder_in_the_way(done.display())
+        )),
+        "{events:?}"
+    );
+    assert!(done.join("my clips").is_dir());
+    assert_nothing_linked(&folders);
+}
+
 #[test]
 fn a_batch_cancelled_before_it_starts_copies_nothing() {
     let folders = Folders::new("cancelled");
-    let mut run = Run::new(&folders);
-    run.cancelled = true;
+    let run = Run::new(&folders);
+    run.cancel.store(true, Ordering::Relaxed);
     let job = folders.demo("my-clip.dem", 64);
     assert_eq!(run.events(vec![job]), ["Starting(1)", "Cancelled"]);
     assert!(!folders.game().join("dod").join("my_clip.dem").exists());
@@ -280,6 +411,24 @@ fn a_capture_folder_that_cant_be_made_leaves_no_links() {
     );
 }
 
+/// The same list once the folders that can't be used are left out, the first
+/// one (where the session folder goes) among them: the batch gets past its
+/// folder links (#2446).
+#[test]
+fn a_batch_goes_on_without_a_capture_folder_that_cant_be_made() {
+    let folders = Folders::new("folder_left_out");
+    let blocker = folders.root.path().join("a_file");
+    std::fs::write(&blocker, b"x").unwrap();
+    let mut run = Run::new(&folders);
+    let unusable = blocker.join("cap1");
+    run.config.primary_media_dir = Some(unusable.clone());
+    run.config.capture_directories = vec![unusable, folders.capture_dir()];
+    crate::patch::capture_folders::leave_out_unusable_folders(&mut run.config).unwrap();
+    assert_eq!(run.config.primary_media_dir, Some(folders.capture_dir()));
+    assert_eq!(run.events(Vec::new()), ["Starting(0)", "AllCompleted"]);
+    assert_nothing_linked(&folders);
+}
+
 /// No link or signal folder the batch made is left beside hl.exe.
 fn assert_nothing_linked(folders: &Folders) {
     for link in [
@@ -290,6 +439,47 @@ fn assert_nothing_linked(folders: &Folders) {
     ] {
         assert!(!exists(&folders.game().join(link)), "{link} is left behind");
     }
+}
+
+/// Cancel pressed while the batch's start waits for OBS to finish a
+/// recording (#2027) ends the batch as a cancel, not as OBS failing.
+#[test]
+fn cancel_while_the_start_waits_on_obs_is_a_cancel() {
+    use crate::obs::fake_obs::{Reply, serve};
+
+    let folders = Folders::new("obs_cancel_wait");
+    let mut run = Run::new(&folders);
+    // Cancel is pressed as OBS first answers "still recording": the start's
+    // wait for OBS's last recording asks that first (`ObsSession::start`),
+    // after the batch sent Launching, and reads the flag before it asks
+    // again. A press on a timer races the folder links and the demo copy on
+    // a slow runner, whose own cancel check then ends the batch before
+    // Launching (#2139).
+    let press = Arc::clone(&run.cancel);
+    let obs = serve(move |kind, _| match kind {
+        "GetRecordStatus" => {
+            press.store(true, Ordering::Relaxed);
+            Reply::ok(serde_json::json!({ "outputActive": true }))
+        }
+        _ => Reply::ok(serde_json::json!({})),
+    });
+    run.config.capture_mode = crate::patch::CaptureMode::Obs;
+    let (host, port) = obs
+        .url
+        .trim_start_matches("ws://")
+        .rsplit_once(':')
+        .unwrap();
+    run.config.obs.host = host.to_string();
+    run.config.obs.port = port.parse().unwrap();
+    run.obs_take_folders =
+        crate::obs::TakeFolders::by_demo(vec![vec![folders.capture_dir().join("chain_01_b0")]]);
+    let job = folders.demo("clip.dem", 16);
+    assert_eq!(
+        run.events(vec![job]),
+        ["Starting(1)", "Launching(Batch Queue)", "Cancelled"]
+    );
+    assert_eq!(obs.sent("StartRecord"), 0);
+    assert_nothing_linked(&folders);
 }
 
 #[test]

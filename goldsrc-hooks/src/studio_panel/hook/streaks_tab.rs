@@ -40,7 +40,7 @@ static BOXED_FOR: std::sync::Mutex<String> = std::sync::Mutex::new(String::new()
 const SEEK_KEY: &CStr = c"seek";
 const TARGET_KEY: &CStr = c"target";
 /// The columns past the row number (which is the window's own `demoname`
-/// column, retitled), as the Highlights page's Highlight Details table names them:
+/// column, retitled), named as the Highlights page names them on a card:
 /// key, heading, width. The Player column is hidden for a POV demo.
 const COLUMNS: [(&CStr, &CStr, i32); 5] = [
     (c"player", c"Player", 140),

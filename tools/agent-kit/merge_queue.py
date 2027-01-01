@@ -1,10 +1,14 @@
-"""The merge train's queue and its one-train-at-a-time lock (used by merge_train.py).
+"""The merge train's queue and its one-train-at-a-time lock (used by merge_train.py;
+merge_batch.py takes the lock too, so the two never merge at once in one clone).
 
 Both live in `<git common dir>/merge-train/`: inside `.git`, so no worktree tracks them,
 every worktree of the repo shares them (they all report the same common dir), and a
 `git clean` can't remove them. Files there:
-  queue.json  {pending, done, skipped, current, stopped}: the train's state;
-  lock.json   {pid, started}: the running train;
+  queue.json  {pending, done, skipped, current, stopped, skip_findings}: the train's state
+              (skip_findings: PRs whose review-findings check the owner waived, kept so a
+              continued or joined train still honours the waiver; only queued PRs keep
+              one, and a PR that leaves the queue takes its waiver with it);
+  lock.json   {pid, start, started, tool}: the running train, or the tool that merges instead;
   mutex       held for a moment around every read-modify-write of the two above.
 
 Every change takes the mutex, then writes a temp file and `os.replace`s it, so a second
@@ -28,6 +32,7 @@ MUTEX_WAIT_SECS = 10
 MUTEX_STALE_SECS = 30
 REPLACE_TRIES = 20
 STILL_ACTIVE = 259
+TRAIN = "merge_train.py"
 
 
 def default_dir():
@@ -99,16 +104,30 @@ def process_start(pid):
         k.CloseHandle(handle)
 
 
+def drop_waiver(state, pr):
+    """A PR that leaves the queue takes its findings-check waiver with it."""
+    state["skip_findings"] = [n for n in state["skip_findings"] if n != pr]
+
+
 def empty_state():
-    return {"pending": [], "done": [], "skipped": [], "current": None, "stopped": None}
+    return {"pending": [], "done": [], "skipped": [], "current": None, "stopped": None, "skip_findings": []}
 
 
 class MemoryQueue:
     """A queue that lives in this process only: `--dry-run`, and the tests of the train."""
 
-    def __init__(self, prs):
+    def __init__(self, prs, skips=()):
         self.state = empty_state()
         self.state["pending"] = list(prs)
+        self.state["skip_findings"] = sorted(set(skips) & set(prs))
+
+    def pending(self):
+        """Every PR still to ride, in order (the current one first)."""
+        return list(self.state["pending"])
+
+    def skips(self):
+        """The PRs whose review-findings check is waived."""
+        return set(self.state["skip_findings"])
 
     def take(self):
         pending = self.state["pending"]
@@ -132,6 +151,7 @@ class MemoryQueue:
     def _finish(self, pr, bucket):
         if pr in self.state["pending"]:
             self.state["pending"].remove(pr)
+        drop_waiver(self.state, pr)
         self.state[bucket].append(pr)
         self.state["current"] = None
 
@@ -229,6 +249,12 @@ class QueueStore(MemoryQueue):
         with self.mutex():
             return self._holder()
 
+    def other_tool(self):
+        """The tool that holds the lock when it isn't the train, or None. It doesn't read the queue."""
+        with self.mutex():
+            tool = (self._read_json(self.lock_file, None) or {}).get("tool", TRAIN) if self._holder() else TRAIN
+            return None if tool == TRAIN else tool
+
     def _release_locked(self):
         lock = self._read_json(self.lock_file, None)
         if lock and lock.get("pid") == self.pid():
@@ -241,9 +267,9 @@ class QueueStore(MemoryQueue):
 
     # -- what the commands do ------------------------------------------------
 
-    def acquire(self, prs):
-        """Queue `prs` and become the running train. If another train is alive they are queued
-        for it instead. Returns (owned, added, ignored)."""
+    def acquire(self, prs, skips=(), tool=TRAIN):
+        """Queue `prs` (and the findings-check waivers `skips`) and become the running train.
+        If another train is alive they are queued for it instead. Returns (owned, added, ignored)."""
         with self.mutex():
             holder = self._holder()
             owned = holder is None or holder == self.pid()
@@ -253,20 +279,21 @@ class QueueStore(MemoryQueue):
                     self.state = {**empty_state()}
                 self.state["current"] = None
                 self.state["stopped"] = None
-                self._write_json(self.lock_file, {"pid": self.pid(), "start": self.start(self.pid()), "started": self.clock()})
-            added, ignored = self._append(prs)
+                self._write_json(self.lock_file, {"pid": self.pid(), "start": self.start(self.pid()),
+                                                  "started": self.clock(), "tool": tool})
+            added, ignored = self._append(prs, skips)
             self._save()
         return owned, added, ignored
 
-    def add(self, prs):
+    def add(self, prs, skips=()):
         """Append to the queue. Returns (added, ignored, pid of the running train or None)."""
         with self.mutex():
             self.state = self._load()
-            added, ignored = self._append(prs)
+            added, ignored = self._append(prs, skips)
             self._save()
             return added, ignored, self._holder()
 
-    def _append(self, prs):
+    def _append(self, prs, skips=()):
         added, ignored = [], []
         for n in prs:
             known = self.state["pending"] + self.state["done"]
@@ -275,6 +302,10 @@ class QueueStore(MemoryQueue):
             else:
                 added.append(n)
         self.state["pending"] += added
+        # A waiver is kept only for a queued PR: one saved for a PR queued later would let it
+        # through although the output called the waiver ignored.
+        self.state["skip_findings"] = sorted((set(self.state["skip_findings"]) | set(skips))
+                                             & set(self.state["pending"]))
         return added, ignored
 
     def remove(self, pr):
@@ -287,6 +318,7 @@ class QueueStore(MemoryQueue):
             if pr == self.state["current"] and self._holder():
                 return f"#{pr} is being merged right now; it can't be removed"
             pending.remove(pr)
+            drop_waiver(self.state, pr)
             if (self.state["stopped"] or {}).get("pr") == pr:
                 self.state["stopped"] = None
             self._save()
@@ -320,6 +352,16 @@ class QueueStore(MemoryQueue):
             self.state = self._load()
             return super().waiting()
 
+    def pending(self):
+        with self.mutex():
+            self.state = self._load()
+            return super().pending()
+
+    def skips(self):
+        with self.mutex():
+            self.state = self._load()
+            return super().skips()
+
     def merged(self, pr):
         self._update(lambda: super(QueueStore, self).merged(pr))
 
@@ -336,8 +378,9 @@ class QueueStore(MemoryQueue):
             self._save()
 
 
-def status_lines(state, holder):
-    """`status` output for a loaded state and the live train's PID (or None)."""
+def status_lines(state, holder, other=None):
+    """`status` output for a loaded state, the lock holder's PID (or None) and its name when it
+    isn't the train."""
     def nums(items):
         return ", ".join(f"#{n}" for n in items) or "none"
 
@@ -345,7 +388,8 @@ def status_lines(state, holder):
     # With no live train, `current` is a PR whose train died mid-way; it is retried first.
     interrupted = state["current"] if not holder else None
     held = {state["current"], stopped}
-    lines = [f"Train: running (pid {holder})" if holder else "Train: not running"]
+    lines = ([f"{other}: merging a group (pid {holder}); the queue waits for a train"] if other else
+             [f"Train: running (pid {holder})" if holder else "Train: not running"])
     if holder and state["current"]:
         lines.append(f"Merging now: #{state['current']}")
     if interrupted:
@@ -354,6 +398,8 @@ def status_lines(state, holder):
     lines.append(f"Merged: {nums(state['done'])}")
     if state["skipped"]:
         lines.append(f"Skipped (already merged or closed): {nums(state['skipped'])}")
+    if state.get("skip_findings"):
+        lines.append(f"Review-findings check waived for: {nums(state['skip_findings'])}")
     if state["stopped"]:
         s = state["stopped"]
         lines.append(f"Stopped at #{s['pr']}: {s['reason']}")

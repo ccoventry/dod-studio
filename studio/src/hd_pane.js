@@ -15,6 +15,7 @@ import {
 } from './ipc_bridge.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { durationText } from './time_format.js';
 import {
   mostPerType, styleGaps, gapsSentence, mapCoverage, coverageSentence, uncoveredChosen, mapListWarning,
@@ -25,6 +26,7 @@ import {
   formatSize, setupStartView, setupView, buildStartView, buildView, coverageView,
 } from './hd_progress.js';
 import { drawBar } from './step_bar.js';
+import { downloadJobId } from './download_progress.js';
 
 // The order the build runs types in (quickest first), as build_all.py's TYPES.
 const BUILD_TYPES = ['sky', 'decals', 'sprites', 'models', 'detail', 'world'];
@@ -484,7 +486,7 @@ export function initHdPane() {
     try {
       status = await hdStatus(gamePath());
     } catch (err) {
-      statusText.textContent = String(err);
+      statusText.textContent = placesNow(String(err));
       statusHead.replaceChildren();
       statusBody.innerHTML = '';
       return;
@@ -868,7 +870,7 @@ export function initHdPane() {
     mapsAvailable.classList.toggle('hd-map-list-off', mapMode === 'every');
     if (!shown.length) {
       const none = document.createElement('li');
-      none.textContent = mapFile.maps.length ? STRINGS.HD.MAPS_NO_MATCH : STRINGS.HD.MAPS_NONE_FOUND;
+      none.textContent = mapFile.maps.length ? STRINGS.HD.MAPS_NO_MATCH : placesNow(STRINGS.HD.MAPS_NONE_FOUND);
       mapsAvailable.appendChild(none);
     }
     for (const map of shown) {
@@ -1127,6 +1129,10 @@ export function initHdPane() {
   };
 
   let settingUp = false;
+  // The running download's and build's ids, which their Cancel buttons send
+  // (#1712): a Cancel pressed before the job reaches the backend still counts.
+  let setupJob = 0;
+  let buildJob = 0;
   listen('hd_setup_progress', (event) => {
     if (settingUp) showView(progressText, setupBar, setupView(event.payload));
   }).catch((err) => console.error('hd_setup_progress listener failed:', err));
@@ -1163,8 +1169,9 @@ export function initHdPane() {
     cancelBtn.disabled = false;
     settingUp = true;
     showView(progressText, setupBar, setupStartView());
+    setupJob = downloadJobId();
     try {
-      const outcome = await hdSetupTools();
+      const outcome = await hdSetupTools(setupJob);
       progressText.textContent = STRINGS.HD.setupDone(outcome.fetched.length);
     } catch (err) {
       progressText.textContent = err === 'cancelled' ? STRINGS.HD.SETUP_CANCELLED : STRINGS.IPC.hdSetupFailed(err);
@@ -1179,7 +1186,7 @@ export function initHdPane() {
 
   cancelBtn?.addEventListener('click', () => {
     cancelBtn.disabled = true;
-    hdCancel().catch(() => {});
+    hdCancel(setupJob).catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
   });
 
   buildBtn?.addEventListener('click', async () => {
@@ -1191,8 +1198,9 @@ export function initHdPane() {
     buildStep = null;
     buildStartedAt = Date.now();
     buildClock = setInterval(showBuildStep, 1000);
+    buildJob = downloadJobId();
     try {
-      const outcome = await hdBuild(gamePath(), request);
+      const outcome = await hdBuild(gamePath(), request, buildJob);
       buildProgress.textContent = STRINGS.HD.buildDone(outcome.steps, durationText(outcome.elapsed_secs), outcome.log_path);
     } catch (err) {
       buildProgress.textContent = err === 'cancelled' ? STRINGS.HD.BUILD_CANCELLED : STRINGS.IPC.hdBuildFailed(err);
@@ -1212,7 +1220,7 @@ export function initHdPane() {
 
   buildCancelBtn?.addEventListener('click', () => {
     buildCancelBtn.disabled = true;
-    hdCancel().catch(() => {});
+    hdCancel(buildJob).catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
   });
 
   pythonPickBtn?.addEventListener('click', async () => {
@@ -1260,7 +1268,7 @@ export function initHdPane() {
     try {
       await hdSetUpscaler(null);
     } catch {
-      return;
+      return; // hdSetUpscaler already toasts the failure
     }
     refresh();
   });
@@ -1269,7 +1277,7 @@ export function initHdPane() {
     try {
       await hdSetPython(null);
     } catch {
-      return;
+      return; // hdSetPython already toasts the failure
     }
     refresh();
   });

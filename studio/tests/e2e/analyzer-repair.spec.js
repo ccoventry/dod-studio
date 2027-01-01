@@ -83,6 +83,33 @@ test('a failed repair says why and leaves the button usable', async ({ page }) =
   await expect(page.locator('#analyzer-current-file')).toHaveText('monday-wsod25_r07_m1_h1.dem');
 });
 
+test('a repair asked for while another of the demo runs says so, not that it failed', async ({ page }) => {
+  await open(page);
+  await page.evaluate((path) => {
+    window.__mockInvokeHandlers.repair_demo_cmd = () => Promise.reject({ message: `${path} is already being repaired`, already_running: true });
+  }, DEMO);
+  const banner = page.locator('#analyzer-damage-banner');
+  await banner.locator('.analyzer-damage-repair').click();
+  await expect(banner.locator('.analyzer-damage-status')).toHaveText('Not started: a repair of this demo is already running.');
+  await expect(banner.locator('.analyzer-damage-repair')).toBeEnabled();
+});
+
+test('while the queue repairs the same demo the notice says so and has no button, and Repair now is back when that ends (#1735)', async ({ page }) => {
+  await open(page);
+  const banner = page.locator('#analyzer-damage-banner');
+  await expect(banner.locator('.analyzer-damage-repair')).toBeEnabled();
+  await page.evaluate(async (path) => {
+    const { DEMO_JOB, beginDemoJob } = await import('/src/queue_demo_jobs.js');
+    window.__endQueueJob = beginDemoJob(path, DEMO_JOB.REPAIR);
+  }, DEMO);
+  await expect(banner).toContainText('Damaged demo: read up to 8:27.');
+  await expect(banner).toContainText('The demo queue is repairing or splitting this demo now.');
+  await expect(banner.locator('button')).toHaveCount(0);
+  await page.evaluate(() => window.__endQueueJob());
+  await expect(banner.locator('.analyzer-damage-repair')).toBeEnabled();
+  expect(await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'repair_demo_cmd').length)).toBe(0);
+});
+
 test('a damaged demo with more than one map greys out Split now and offers Repair & Split', async ({ page }) => {
   const both = report('monday-wsod25_r07_m1_h2.dem', DAMAGE);
   both.state.signon_maps = ['dod_anzio', 'dod_pandemic_aim'];
@@ -98,10 +125,14 @@ test('a damaged demo with more than one map greys out Split now and offers Repai
     });
     window.__mockInvokeHandlers.split_demo_auto = ({ path }) => new Promise((resolve) => {
       window.__splitPath = path;
-      window.__finishSplit = () => resolve([
-        { index: 0, path: 'C:/demos/monday-wsod25_r07_m1_h2_repaired_split1_anzio.dem', map: 'dod_anzio', seconds: 1479, size_bytes: 1 },
-        { index: 1, path: 'C:/demos/monday-wsod25_r07_m1_h2_repaired_split2_pandemic_aim.dem', map: 'dod_pandemic_aim', seconds: 48, size_bytes: 1 },
-      ]);
+      window.__finishSplit = () => resolve({
+        written: [
+          { index: 0, path: 'C:/demos/monday-wsod25_r07_m1_h2_repaired_split1_anzio.dem', map: 'dod_anzio', seconds: 1479, size_bytes: 1 },
+          { index: 1, path: 'C:/demos/monday-wsod25_r07_m1_h2_repaired_split2_pandemic_aim.dem', map: 'dod_pandemic_aim', seconds: 148, size_bytes: 1 },
+        ],
+        left_out: [],
+        cancelled: false,
+      });
     });
   }, { both, piece });
   await page.evaluate(() => window.__openDemo('C:/demos/monday-wsod25_r07_m1_h2.dem'));
@@ -114,9 +145,9 @@ test('a damaged demo with more than one map greys out Split now and offers Repai
   await page.waitForFunction(() => typeof window.__finishSplit === 'function');
   expect(await page.evaluate(() => window.__splitPath)).toBe('C:/demos/monday-wsod25_r07_m1_h2_repaired.dem');
   await page.evaluate(() => window.__mockEmit('split_progress', {
-    path: 'C:/demos/monday-wsod25_r07_m1_h2_repaired.dem', progress: { fraction: 0.5, stage: 'writing', map: 'dod_anzio', part: 1, parts: 2 },
+    path: 'C:/demos/monday-wsod25_r07_m1_h2_repaired.dem', progress: { fraction: 0.5, stage: 'writing', map: 'dod_anzio', part: 1, parts: 2, index: 0, done: 0 },
   }));
-  await expect(banner.locator('.split-progress-text')).toHaveText('Splitting the repaired demo: Writing dod_anzio (1 of 2)… 50%');
+  await expect(banner.locator('.split-progress-text')).toHaveText('Splitting the repaired demo: Writing and checking 2 maps: 0 done… 50%');
   await expect(banner.locator('.progress-bar-fill')).toHaveAttribute('style', /width: 75%/);
   await page.evaluate(() => window.__finishSplit());
   await expect(page.locator('#analyzer-current-file')).toHaveText('monday-wsod25_r07_m1_h2_repaired_split1_anzio.dem');
@@ -125,16 +156,16 @@ test('a damaged demo with more than one map greys out Split now and offers Repai
 
 /** A damaged two-map demo, with `repairable` as demo_repairable's answer and
  *  `verdict` as the repair's. */
-async function openTwoMaps(page, { repairable, verdict = 'not_damaged' }) {
+async function openTwoMaps(page, { repairable, verdict = 'not_damaged', missing_end = false }) {
   const both = report('monday-wsod25_r07_m1_h2.dem', DAMAGE);
   both.state.signon_maps = ['dod_anzio', 'dod_pandemic_aim'];
-  await page.evaluate(({ both, repairable, verdict }) => {
+  await page.evaluate(({ both, repairable, verdict, missing_end }) => {
     window.__mockInvokeHandlers.analyze_demo_full = () => both;
     window.__mockInvokeHandlers.browse_directory = () => ({ path: 'C:/demos', dirs: [], demos: [] });
     window.__mockInvokeHandlers.demo_split_status = () => ({ split: false, files: [] });
-    window.__mockInvokeHandlers.demo_repairable = () => ({ repairable, maps: both.state.signon_maps });
+    window.__mockInvokeHandlers.demo_repairable = () => ({ repairable, maps: both.state.signon_maps, missing_end });
     window.__mockInvokeHandlers.repair_demo_cmd = () => ({ verdict, holes: [], reasons: [] });
-  }, { both, repairable, verdict });
+  }, { both, repairable, verdict, missing_end });
   await page.evaluate(() => window.__openDemo('C:/demos/monday-wsod25_r07_m1_h2.dem'));
 }
 
@@ -147,6 +178,11 @@ test('damage the repair finds no break in keeps its notice, offers no Repair, an
   const split = page.locator('#analyzer-multimap-banner .analyzer-multimap-split');
   await expect(split).toBeDisabled();
   await expect(split).toHaveAttribute('title', "The damage stops a split, and Repair can't cut it out.");
+});
+
+test('a file that lacks its end says so once the repair check answers', async ({ page }) => {
+  await openTwoMaps(page, { repairable: true, missing_end: true });
+  await expect(page.locator('#analyzer-damage-banner')).toContainText('its last highlights may be missing');
 });
 
 test("a Repair that finds nothing to cut out turns the notice and Split now's reason", async ({ page }) => {

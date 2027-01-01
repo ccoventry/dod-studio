@@ -202,11 +202,11 @@ enum Cause {
 /// The console line's text, until #1373 settles the wording. `{at}` is the
 /// demo time.
 const NOTICE: &str = "This demo is damaged at {at} and stopped playing. \
-                      DoD Studio can repair it (Demo Auditor, Repair).";
+                      DoD Studio can repair it: add the demo and press Repair on its row.";
 
 /// The console line for [`Cause::DamagedAtLoad`]. `{at}` is the demo time.
 const NOTICE_AT_LOAD: &str = "This demo is damaged at {at}: it plays only up to there. \
-                              DoD Studio can repair it (Demo Auditor, Repair).";
+                              DoD Studio can repair it: add the demo and press Repair on its row.";
 
 /// The console line for [`Cause::EntityLimit`]. `{at}` is the demo time.
 const ENTITY_NOTICE: &str = "This demo stopped playing at {at}: it shows more \
@@ -424,15 +424,6 @@ unsafe fn c_text(ptr: *const u8, max: usize) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Whether the engine is playing a demo back (`playdemo` or `viewdemo`).
-fn playing_demo() -> bool {
-    crate::engine::engfuncs().is_some_and(|engfuncs| {
-        let api = engfuncs.p_demo_api;
-        // Safety: the engine's own accessor, on its thread.
-        !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
-    })
-}
-
 /// Where the demo is: the demo player's clock under `viewdemo`, the
 /// client's time otherwise.
 fn demo_time() -> (Option<f64>, &'static str) {
@@ -456,7 +447,7 @@ unsafe extern "C" fn on_host_end(which: u32, fmt: *const c_char, args: *const us
     let Some(fmt) = (unsafe { c_text(fmt.cast(), 256) }) else {
         return;
     };
-    let playing = playing_demo();
+    let playing = crate::engine::playing_demo();
     let classified = classify(which, &fmt);
     if !playing && classified.is_none() {
         return;
@@ -533,7 +524,7 @@ fn report(damage: Damage) {
         .unwrap_or_else(|| UNKNOWN_TIME.to_string());
     let path = damage.demo.as_deref().map(demo_file_path);
     let pre = PRE_ANNIVERSARY.load(Ordering::Relaxed);
-    crate::commands::console_print(&format!("{}\n", notice(damage.cause, pre, &at_text)));
+    crate::commands::console_notice(&format!("{}\n", notice(damage.cause, pre, &at_text)));
     unsafe {
         crate::debug::report(&format!(
             "demo_damage: {} stopped at {at_text} ({}): \"{}\" ({}) (#1373)",
@@ -803,5 +794,18 @@ mod tests {
     fn the_notice_names_the_time() {
         assert!(NOTICE.contains("{at}"));
         assert!(!NOTICE.contains('\n'));
+    }
+
+    /// The console line is a notice, tagged once: `report` prints it with
+    /// `console_notice`.
+    #[test]
+    fn the_console_line_carries_the_tag() {
+        let line = notice(Cause::Damaged, false, "5:35.53");
+        assert_eq!(
+            crate::commands::notice_line(&line),
+            format!("[DoD Studio] {}", NOTICE.replace("{at}", "5:35.53"))
+        );
+        let entity = crate::commands::notice_line(&notice(Cause::EntityLimit, true, "1:00.00"));
+        assert!(entity.starts_with("[DoD Studio] This demo stopped playing at 1:00.00"));
     }
 }

@@ -25,7 +25,7 @@ fn batch_file_path() -> PathBuf {
 /// The game folder for `config` (`dod`, or the Game Folder setting, #402).
 fn dod_dir(config: &PatcherConfig) -> Result<PathBuf, String> {
     native::shared::paths::mod_dir_for_exe(Path::new(&config.game_path))
-        .ok_or_else(|| format!("{} has no folder", config.game_path))
+        .ok_or_else(|| crate::messages::hook_batch::game_path_has_no_folder(&config.game_path))
 }
 
 /// Reads again every demo whose highlights have kills but no demo-player
@@ -71,6 +71,36 @@ pub fn prepare(
     streaks: &[CaptureStreak],
     config: &PatcherConfig,
     trimmed: &HashMap<String, PathBuf>,
+) -> Result<RuntimeBatch, String> {
+    prepare_as(jobs, streaks, config, trimmed, batch_file_path(), |text| {
+        text
+    })
+}
+
+/// [`prepare`] for Watch in Game (#2113): the same batch without its
+/// recording lines (`native::patch::watch_batch::watch_file`), in a file of
+/// its own, so a watch never overwrites a capture's.
+pub fn prepare_watch(
+    jobs: &[PatchJob],
+    streaks: &[CaptureStreak],
+    config: &PatcherConfig,
+    trimmed: &HashMap<String, PathBuf>,
+) -> Result<RuntimeBatch, String> {
+    let path = native::shared::paths::get_appdata_dir().join(native::patch::watch_batch::FILE_NAME);
+    prepare_as(jobs, streaks, config, trimmed, path, |text| {
+        native::patch::watch_batch::watch_file(&text)
+    })
+}
+
+/// [`prepare`], writing to `path` the batch file `shape` makes of a
+/// capture's.
+fn prepare_as(
+    jobs: &[PatchJob],
+    streaks: &[CaptureStreak],
+    config: &PatcherConfig,
+    trimmed: &HashMap<String, PathBuf>,
+    path: PathBuf,
+    shape: impl FnOnce(String) -> String,
 ) -> Result<RuntimeBatch, String> {
     let Some(dll) = config.goldsrc_hooks_dll() else {
         return Err(crate::messages::preview::HOOK_DLL_NOT_INSTALLED_FOR_BATCH.into());
@@ -135,7 +165,8 @@ pub fn prepare(
         &play_as,
         // OBS records in real time: each clip waits for it to start (#1109).
         config.capture_mode == native::patch::CaptureMode::Obs,
-    )?;
+    )
+    .map(shape)?;
     if !copies.is_empty() {
         let needed: u64 = copies.iter().map(|c| c.bytes).sum();
         let free = native::sys::disk::get_available_bytes(&dod_dir);
@@ -144,16 +175,18 @@ pub fn prepare(
         native::patch::source_copies::copy_all(&copies)
             .map_err(crate::messages::failed_to_copy_demos_for_batch)?;
     }
-    let path = batch_file_path();
-    if let Err(e) = std::fs::write(&path, text) {
+    // Last, so a copy made just now is there to look at (#1978).
+    let text = native::patch::handed_demos::batch_with_checks(&text);
+    let batch = RuntimeBatch::new(path, &text);
+    if let Err(e) = std::fs::write(&batch.file, text) {
         native::patch::source_copies::remove_all(copies.iter().map(|c| c.copy.as_path()));
         return Err(crate::messages::preview::could_not_write_batch_file(
-            path.display(),
+            batch.file.display(),
             e,
         ));
     }
     native::log_markdown(&crate::messages::preview::seek_between_clips_batch(
-        path.display(),
+        batch.file.display(),
     ));
     for demo in &in_place {
         native::log_markdown(&crate::messages::preview::demo_played_in_place(
@@ -161,10 +194,10 @@ pub fn prepare(
         ));
     }
     Ok(RuntimeBatch {
-        file: path,
         source_copies: copies.into_iter().map(|c| c.copy).collect(),
         other_drives_in_place: !in_place.is_empty(),
-        // Set by the caller for a batch in the open game (#725).
-        reuse_game: None,
+        // `reuse_game` is the caller's to set, for a batch in the open game
+        // (#725).
+        ..batch
     })
 }

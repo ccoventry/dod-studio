@@ -13,7 +13,7 @@ import { p47RunKind, stopP47Run } from './p47_convert_pane.js';
 
 /** How long "Stopping after this demo…" shows before "Close anyway" is
  *  offered. */
-export const CLOSE_ANYWAY_AFTER_MS = 10000;
+const CLOSE_ANYWAY_AFTER_MS = 10000;
 
 const delay = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 

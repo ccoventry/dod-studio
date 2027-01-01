@@ -3,7 +3,7 @@
 //! chains to the client's real function.
 
 use std::ffi::{c_char, c_void};
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
 use super::client_cmd::watch_client_commands;
 use super::frame::tramp_hud_frame;
@@ -31,6 +31,10 @@ const SLOT_HUD_REDRAW: usize = 3;
 /// (`pfnCalcRefdef` in Xash3D's `cldll_func_src_t`).
 const SLOT_CALC_REFDEF: usize = 19;
 const SLOT_HUD_ADD_ENTITY: usize = 20;
+/// `HUD_DrawNormalTriangles` (`docs/goldsrc_client_dll_internals.md`): the
+/// engine's call through it (PRE `hw+0xba90`, POST `hw+0x196d80`, both
+/// reading `cldll_func_t` + 0x58) comes right after the solid entities.
+const SLOT_DRAW_NORMAL_TRIANGLES: usize = 22;
 /// Checked 2026-10-11: `F` stores `HUD_DrawTransparentTriangles`
 /// (`+0x4c830`) at its table's slot 23.
 const SLOT_DRAW_TRANSPARENT_TRIANGLES: usize = 23;
@@ -50,6 +54,7 @@ const _: () = assert!(
     SLOT_INITIALIZE < CLDLL_FUNC_SLOTS
         && SLOT_CALC_REFDEF < CLDLL_FUNC_SLOTS
         && SLOT_HUD_ADD_ENTITY < CLDLL_FUNC_SLOTS
+        && SLOT_DRAW_NORMAL_TRIANGLES < CLDLL_FUNC_SLOTS
         && SLOT_DRAW_TRANSPARENT_TRIANGLES < CLDLL_FUNC_SLOTS
         && SLOT_HUD_SHUTDOWN < CLDLL_FUNC_SLOTS
         && SLOT_HUD_PROCESS_PLAYER_STATE < CLDLL_FUNC_SLOTS
@@ -76,8 +81,9 @@ type GetStudioModelInterfaceFn =
 /// `ent` is passed as an opaque pointer; the modules that read it cast it to
 /// `ClEntityS`.
 type HudAddEntityFn = unsafe extern "C" fn(i32, *mut c_void, *const c_char) -> i32;
+/// `void HUD_DrawNormalTriangles(void)` and
 /// `void HUD_DrawTransparentTriangles(void)`.
-type DrawTransparentTrianglesFn = unsafe extern "C" fn();
+type DrawTrianglesFn = unsafe extern "C" fn();
 /// `void HUD_Shutdown(void)`.
 type HudShutdownFn = unsafe extern "C" fn();
 /// `void (*pfnDirectorMessage)(int iSize, void *pbuf)`: one `svc_director`
@@ -93,6 +99,8 @@ type ClientApiFn = unsafe extern "C" fn(*mut *mut c_void);
 pub(super) static REAL_F: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_INITIALIZE: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_HUD_ADD_ENTITY: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+pub(super) static REAL_DRAW_NORMAL_TRIANGLES: AtomicPtr<c_void> =
+    AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_DRAW_TRANSPARENT_TRIANGLES: AtomicPtr<c_void> =
     AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_HUD_SHUTDOWN: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
@@ -134,6 +142,7 @@ pub(super) unsafe extern "C" fn tramp_initialize(
     engfuncs: *mut ClEngineFuncsPartial,
     version: i32,
 ) -> i32 {
+    client_starts();
     if !engfuncs.is_null() {
         ENGFUNCS.store(engfuncs, Ordering::Release);
         unsafe {
@@ -223,9 +232,10 @@ pub(super) unsafe extern "C" fn tramp_get_studio_model_interface(
 }
 
 /// Puts back the HUD's FOV a POV demo played as HLTV left behind
-/// (`hltv_fov`), sets the in-eye camera's crouch height for the frame
-/// (`spectator_eye`), runs `client.dll`'s own `V_CalcRefdef`, then puts a chase camera's
-/// position where the engine culls an HLTV demo's entities from
+/// (`hltv_fov`), clears the stance or killer an earlier demo left in an HLTV
+/// view (`spectator_stuck_pitch`), sets the in-eye camera's crouch height and a
+/// crawling player's held pitch for the frame (`spectator_eye`), runs
+/// `client.dll`'s own `V_CalcRefdef`, then puts a chase camera's position where the engine culls an HLTV demo's entities from
 /// (`spectator_chase_pvs`), lets the spectated view
 /// replace the camera for a dead player (`spectator_deathcam`, before the
 /// position is recorded, so the recorded view is the drawn one), adjust the
@@ -243,10 +253,15 @@ pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial
     if main_view {
         // Before the viewmodel is drawn, which reads the HUD's FOV.
         crate::hltv_fov::settle_hud_fov();
+        // Before the view is worked out, which reads it.
+        crate::spectator_stuck_pitch::before_calc_refdef();
     }
-    // Before: `V_GetInEyePos` reads the height inside `V_CalcRefdef`.
+    // Before: `V_GetInEyePos` reads the height and the pitch inside
+    // `V_CalcRefdef`; the pitch is put back right after, before the body
+    // it was lent from is drawn.
     unsafe { crate::spectator_eye::before_calc_refdef(pparams) };
     unsafe { real(pparams) };
+    crate::spectator_eye::after_calc_refdef();
     if main_view {
         // Safety: non-null (`is_main_view`), the engine's for this call.
         crate::pov_crosshair_gap::note_view(unsafe { &*pparams });
@@ -262,6 +277,20 @@ pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial
     crate::pov_live_bob::after_calc_refdef(pparams);
 }
 
+/// Draws the players x-ray held back from the solid entities (#1603), then
+/// runs `client.dll`'s own `HUD_DrawNormalTriangles`.
+pub(super) unsafe extern "C" fn tramp_draw_normal_triangles() {
+    // Safety: the engine's thread, right after its solid entities.
+    unsafe { crate::spec_xray::before_normal_triangles() };
+    let real = REAL_DRAW_NORMAL_TRIANGLES.load(Ordering::Acquire);
+    if real.is_null() {
+        return;
+    }
+    let real: DrawTrianglesFn = unsafe { std::mem::transmute(real) };
+    // Safety: the client's own export, called on the engine's thread.
+    unsafe { real() };
+}
+
 /// Runs `client.dll`'s own `HUD_DrawTransparentTriangles` (where the sniper
 /// scope is drawn), after `demo_scope` has read the frame's render view, and
 /// with its black fill around the scope (#799).
@@ -272,7 +301,7 @@ pub(super) unsafe extern "C" fn tramp_draw_transparent_triangles() {
     }
     crate::demo_scope::before_transparent_triangles();
     crate::pov_live_bob::before_view_model();
-    let real: DrawTransparentTrianglesFn = unsafe { std::mem::transmute(real) };
+    let real: DrawTrianglesFn = unsafe { std::mem::transmute(real) };
     // Safety: the client's own export, called on the engine's thread.
     crate::demo_scope::with_black_fill(|| unsafe { real() });
 }
@@ -280,6 +309,8 @@ pub(super) unsafe extern "C" fn tramp_draw_transparent_triangles() {
 /// Runs `client.dll`'s own `HUD_Redraw`, then draws the players' name
 /// plates (#1130) and the review's panel over the HUD (#660).
 pub(super) unsafe extern "C" fn tramp_hud_redraw(time: f32, intermission: i32) -> i32 {
+    // This screen update's gamma check has run: the map has met its first.
+    crate::lightmap_gamma::screen_drawn();
     let real = REAL_HUD_REDRAW.load(Ordering::Acquire);
     let result = if real.is_null() {
         1
@@ -365,28 +396,50 @@ pub(super) unsafe extern "C" fn tramp_hud_add_entity(
         // answer counts: it drops the player an HLTV camera watches in-eye.
         unsafe { crate::nameplates::note_added(ent as *const ClEntityS) };
     }
-    // Safety: as above; lets a player x-ray glows for past the engine's PVS
+    // Safety: as above; lets a player x-ray shows through walls past the engine's PVS
     // check, which runs next.
     unsafe { crate::spec_xray::after_add_entity(drawn != 0, ent as *const ClEntityS) };
     drawn
 }
 
-/// Set once `client.dll`'s `HUD_Shutdown` has run: the game is quitting.
-static CLIENT_SHUT_DOWN: AtomicBool = AtomicBool::new(false);
+/// Which client is running: even while one is (0 for the session's first),
+/// odd from its `HUD_Shutdown` until another one is initialised, which only
+/// an engine restart does (#2353).
+static CLIENT_LIFE: AtomicU32 = AtomicU32::new(0);
 
-/// Whether the client has shut down. Once it has, the engine frees every
+/// The running client's number, or `None` once it has shut down: the game is
+/// quitting, or the engine is restarting. From then on the engine frees every
 /// cvar the client side registered, ours included, before SDL takes the
 /// window down, so a cvar pointer must not be read any more: `ShowWindow`
 /// reaching `behind_imports` read a freed `ds_capture_stay_behind` and
-/// crashed the game as it quit (#1080).
-pub fn client_shut_down() -> bool {
-    CLIENT_SHUT_DOWN.load(Ordering::Acquire)
+/// crashed the game as it quit (#1080), and so did the hang reporter's thread
+/// (#2358). `setting::Cvar` checks this on every read.
+#[inline]
+pub fn client_life() -> Option<u32> {
+    let life = CLIENT_LIFE.load(Ordering::Acquire);
+    life.is_multiple_of(2).then_some(life)
+}
+
+/// Notes that a client is being initialised. Says so when another one has shut
+/// down before it.
+fn client_starts() {
+    if client_life().is_some() {
+        return;
+    }
+    CLIENT_LIFE.fetch_add(1, Ordering::AcqRel);
+    unsafe {
+        crate::debug::report(
+            "Initialize: the engine started the client again; our settings are read again once they are registered",
+        )
+    };
 }
 
 /// Marks the client shut down before `client.dll`'s own `HUD_Shutdown` runs,
-/// so nothing reads our cvars past this point.
+/// so nothing reads the cvars registered with it past this point.
 pub(super) unsafe extern "C" fn tramp_hud_shutdown() {
-    if !CLIENT_SHUT_DOWN.swap(true, Ordering::AcqRel) {
+    if client_life().is_some() {
+        super::loader::note_engine_at_shutdown();
+        CLIENT_LIFE.fetch_add(1, Ordering::AcqRel);
         unsafe {
             crate::debug::report("HUD_Shutdown: the game is quitting; our cvars are no longer read")
         };
@@ -474,7 +527,7 @@ unsafe fn swap_slot(
 
 /// Our stand-in for `client.dll`'s secured `F` export. Lets the real `F` fill
 /// the engine's `cldll_func_t` buffer exactly as it normally would, then
-/// replaces the eleven slots we care about before the engine ever reads them.
+/// replaces the slots we care about before the engine ever reads them.
 pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
     let real = REAL_F.load(Ordering::Acquire);
     if real.is_null() {
@@ -529,6 +582,11 @@ pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
             tramp_calc_refdef as *mut c_void,
             "V_CalcRefdef",
         );
+        // X-ray gives up on a missed flush from here; without it, nothing is
+        // held back.
+        if !REAL_CALC_REFDEF.load(Ordering::Acquire).is_null() {
+            crate::spec_xray::mark_view_hooked();
+        }
         swap_slot(
             table,
             SLOT_HUD_ADD_ENTITY,
@@ -536,6 +594,17 @@ pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
             tramp_hud_add_entity as *mut c_void,
             "HUD_AddEntity",
         );
+        swap_slot(
+            table,
+            SLOT_DRAW_NORMAL_TRIANGLES,
+            &REAL_DRAW_NORMAL_TRIANGLES,
+            tramp_draw_normal_triangles as *mut c_void,
+            "HUD_DrawNormalTriangles",
+        );
+        // A null slot (left alone above) keeps x-ray drawing players in place.
+        if !REAL_DRAW_NORMAL_TRIANGLES.load(Ordering::Acquire).is_null() {
+            crate::spec_xray::mark_flush_hooked();
+        }
         swap_slot(
             table,
             SLOT_DRAW_TRANSPARENT_TRIANGLES,
@@ -575,5 +644,85 @@ pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
             tramp_get_studio_model_interface as *mut c_void,
             "HUD_GetStudioModelInterface",
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::Ordering;
+
+    use crate::engine::CvarSPartial;
+    use crate::setting::{Cvar, Setting};
+
+    fn engine_cvar(value: f32) -> *mut CvarSPartial {
+        Box::leak(Box::new(CvarSPartial {
+            name: std::ptr::null(),
+            string: std::ptr::null(),
+            flags: 0,
+            value,
+            next: std::ptr::null_mut(),
+        }))
+    }
+
+    /// The engine frees the cvars after `HUD_Shutdown` (#1080, #2358). A
+    /// client that starts after that registers its own; a pointer kept from
+    /// the one before it stays unread.
+    fn a_cvar_is_read_only_while_its_client_runs() {
+        let (kept, registered_again) = (Cvar::new(), Cvar::new());
+        let setting = Setting::new("ds_test_setting", true);
+        for cvar in [&kept, &registered_again, &setting.cvar] {
+            cvar.set(engine_cvar(0.0));
+            assert_eq!(cvar.value(), Some(0.0));
+        }
+
+        // Safety: no real export is stored, so it only marks the shutdown.
+        unsafe { super::tramp_hud_shutdown() };
+        assert_eq!(super::client_life(), None);
+        for cvar in [&kept, &registered_again, &setting.cvar] {
+            assert_eq!(cvar.value(), None);
+            assert!(cvar.ptr().is_null());
+        }
+        assert!(setting.on(), "its default, not the user's 0");
+        registered_again.set(engine_cvar(1.0));
+        assert_eq!(registered_again.value(), None, "no client to own it");
+
+        assert!(super::REAL_INITIALIZE.load(Ordering::Acquire).is_null());
+        // Safety: a null engine table and no real export: nothing is read.
+        unsafe { super::tramp_initialize(std::ptr::null_mut(), 7) };
+        assert_eq!(super::client_life(), Some(2));
+        registered_again.set(engine_cvar(2.0));
+        assert_eq!(registered_again.value(), Some(2.0));
+        assert_eq!(kept.value(), None, "freed with the client before");
+    }
+
+    #[test]
+    fn a_shutdown_ends_every_cvar_registered_before_it() {
+        crate::own_process::in_own_process(
+            "engine::client_exports::tests::a_shutdown_ends_every_cvar_registered_before_it",
+            a_cvar_is_read_only_while_its_client_runs,
+        );
+    }
+
+    /// After the client's own code, the view would be worked out from the
+    /// leftover for one frame each time the game writes one (#1958).
+    #[test]
+    fn the_stuck_pitch_fix_runs_before_the_clients_view_code() {
+        let source = include_str!("client_exports.rs");
+        let body = source
+            .split("fn tramp_calc_refdef(")
+            .nth(1)
+            .and_then(|rest| rest.split("pub(super) unsafe extern").next())
+            .expect("tramp_calc_refdef's body");
+        let before = body
+            .split("unsafe { real(pparams) };")
+            .next()
+            .expect("split gives one part at least");
+        assert!(before.len() < body.len(), "it runs the client's own code");
+        let main_view = before
+            .split("if main_view {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n    }").next())
+            .expect("a main-view block before the client's own code");
+        assert!(main_view.contains("crate::spectator_stuck_pitch::before_calc_refdef();"));
     }
 }

@@ -17,16 +17,32 @@ import { estimateSeconds, formatDuration, rescanTimeLine, getScanReadRate } from
 import { localDate, writeProjectBackup } from './project_file.js';
 import { fileNameOf } from './path_display.js';
 import { showToast } from './toast.js';
+import { holdDemoJobsForRescan } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
+import { isAnyDialogOpen } from './themed_confirm.js';
+import { TURN_POLL_MS, waitMs } from './themed_confirm_turn.js';
 import { durationTextMs } from './time_format.js';
 
 /** Over this many seconds in all, each session can be skipped for now. */
 export const SKIP_OVER_SECS = 60;
 /** The start-up offer needs this many sessions to rescan: one alone is
  *  covered by its own prompt when it opens. The File menu item takes one. */
-export const MIN_SESSIONS_AT_STARTUP = 2;
+const MIN_SESSIONS_AT_STARTUP = 2;
 /** Each session's backup: `<name>.before-rescan-<date>.json`. */
 const RESCAN_BACKUP = { label: 'rescan', extension: 'json' };
+
+// ── Whether a run is opening and rescanning sessions right now ─────────────
+
+let running = false;
+
+/** True while the batch opens, rescans and saves sessions, so questions
+ *  about the open session wait (demo_groups.js, review_library.js, #1663):
+ *  they would open over sessions the user isn't looking at. Module-level, so
+ *  main.js can hand it to factories wired before this one, whose calls can
+ *  come before this one is declared. */
+export function isRescanRecentRunning() {
+  return running;
+}
 
 // ── Which update the start-up offer last ran for (settings file) ────────────
 
@@ -202,6 +218,8 @@ export function createRescanRecent({
   appVersion = getAppVersion,
   log = logFrontendEvent,
   now = Date.now,
+  dialogOpen = () => isAnyDialogOpen(),
+  wait = waitMs,
 }) {
   const S = STRINGS.RESCAN_RECENT;
   const modal = document.querySelector('#rescan-recent-modal');
@@ -214,9 +232,9 @@ export function createRescanRecent({
   const startBtn = document.querySelector('#rescan-recent-start-btn');
   const cancelBtn = document.querySelector('#rescan-recent-cancel-btn');
 
-  // An offer or run is under way (one at a time); `running`: the run itself.
+  // An offer or run is under way (one at a time); `running` (module-level):
+  // the run itself.
   let busy = false;
-  let running = false;
   let stopRequested = false;
   let currentIndex = 0;
   // The session being rescanned's place in the bar, for scan_progress.
@@ -225,9 +243,11 @@ export function createRescanRecent({
 
   listen('scan_progress', (event) => {
     const p = event.payload || {};
-    if (!scanning || !(p.total > 0)) return;
+    // Only this session's own scan draws on the bar (#1737); `id` is set once
+    // the queue's scan starts, after any scan ahead of it has ended.
+    if (!scanning || p.scan_id !== scanning.id || !(p.total > 0)) return;
     setFraction(overallFraction(scanning.weights, scanning.i, 0.05 + (0.9 * (p.scanned || 0)) / p.total));
-  }).catch(() => {});
+  }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
 
   function setFraction(f) {
     if (fillEl) fillEl.style.width = `${Math.round(f * 1000) / 10}%`;
@@ -374,7 +394,7 @@ export function createRescanRecent({
       scan: async (paths) => {
         scanning = { weights, i: currentIndex };
         try {
-          return await scan(paths);
+          return await scan(paths, { onScanId: (id) => { if (scanning) scanning.id = id; } });
         } finally {
           scanning = null;
         }
@@ -393,16 +413,24 @@ export function createRescanRecent({
     if (stepEl) stepEl.textContent = S.STEP_REOPEN;
     if (cancelBtn) cancelBtn.disabled = true;
     // Back to what was open before: that session as saved (rescanned, if it
-    // was in the list), or the blank queue.
+    // was in the list), or the blank queue. No longer running, so its
+    // questions (demo groups) are asked again (#1663).
+    running = false;
     if (prior) await session.loadProjectFile(prior, { rescanOffer: false });
     else await session.newSession({ quiet: true });
     showToast(S.doneToast(result.done, result.total, result.failed), result.failed > 0 ? 'warning' : 'success', 8000);
     return result;
   }
 
+  /** Resolves once no other window or question is open. */
+  async function screenFree() {
+    while (dialogOpen()) await wait(TURN_POLL_MS);
+  }
+
   /** The offer, then the run. `startup`: only when enough sessions need it,
-   *  and silent when none do. Resolves the run's result, or null. */
-  async function offer({ startup = false } = {}) {
+   *  and silent when none do. `spend` saves that the start-up offer was made,
+   *  as it shows. Resolves the run's result, or null. */
+  async function offer({ startup = false, spend = async () => {} } = {}) {
     if (busy) {
       if (!startup) showToast(S.BUSY_TOAST, 'info');
       return null;
@@ -419,6 +447,7 @@ export function createRescanRecent({
       return null;
     }
     busy = true;
+    let releaseDemoJobs = () => {};
     try {
       // From the menu the dialog opens at once, saying what it's doing.
       if (!startup) showReading();
@@ -426,9 +455,18 @@ export function createRescanRecent({
       const wanted = startup ? worthOfferingAtStartup(rows) : sessionsToRescan(rows).length > 0;
       if (!wanted) {
         if (!startup) showToast(S.ALL_CURRENT_TOAST, 'info');
+        await spend();
         return null;
       }
-      const yes = await askToStart(rows);
+      // One start-up window at a time; from the menu the dialog is this one's own.
+      if (startup) {
+        await screenFree();
+        if (isSetupOpen() || isScanning()) return null;
+      }
+      // Shown before it is saved: another window could open while that is written.
+      const asked = askToStart(rows);
+      await spend();
+      const yes = await asked;
       if (!yes) return null;
       // The open session is replaced: its unsaved changes are asked about
       // first, with the dialog out of the way.
@@ -440,8 +478,12 @@ export function createRescanRecent({
         return null;
       }
       running = true;
+      // No Split or Repair starts from here to the reopen at the end: it
+      // would end in another session (#2262).
+      releaseDemoJobs = holdDemoJobsForRescan();
       return await run(rows);
     } finally {
+      releaseDemoJobs();
       busy = false;
       running = false;
       scanning = null;
@@ -450,17 +492,25 @@ export function createRescanRecent({
   }
 
   /** The start-up check: once per update (offerStamp), with two or more
-   *  recent sessions. The stamp is saved before asking, so Not now isn't
-   *  asked again until the next update. Not over the Setup window or a
-   *  running scan: then it waits for the next start, stamp unspent. */
+   *  recent sessions. The stamp is saved as it asks, so Not now isn't
+   *  asked again until the next update. It waits until the screen is free. Not
+   *  over the Setup window or a running scan: then it waits for the next
+   *  start, stamp unspent. */
   async function offerAfterUpdate() {
+    if (isSetupOpen() || isScanning()) return null;
+    await screenFree();
     if (isSetupOpen() || isScanning()) return null;
     const stamp = offerStamp(await appVersion());
     if (!stamp || stamp === offeredFor) return null;
-    offeredFor = stamp;
-    await persistAppSettings();
-    if ((getRecent() || []).length < MIN_SESSIONS_AT_STARTUP) return null;
-    return offer({ startup: true });
+    const spend = async () => {
+      offeredFor = stamp;
+      await persistAppSettings();
+    };
+    if ((getRecent() || []).length < MIN_SESSIONS_AT_STARTUP) {
+      await spend();
+      return null;
+    }
+    return offer({ startup: true, spend });
   }
 
   document.querySelector('#rescan-recent-btn')?.addEventListener('click', () => offer());

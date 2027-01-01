@@ -6,7 +6,8 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const {
   AFTER_FINISH, normalizeChoice, whenNeededAvailable, makesRoomBeforeCapture, settingHint, needsConfirm,
-  progressText, doneToast, createTakeCleanupSetting, createTakeCleanupReports,
+  progressText, doneToasts, cleanupReportedAnything, createTakeCleanupSetting, createTakeCleanupReports,
+  onTakesFreedSpace, setTakeCleanupSetting, getTakeCleanupSetting,
 } = await import('./take_cleanup.js');
 const { STRINGS } = await import('./strings.js');
 
@@ -108,18 +109,30 @@ describe('the reports', () => {
 
   it('says how many went, how much space, where and why', () => {
     const twoGb = 2 * 1073741824;
-    expect(doneToast({ reason: 'finished', method: 'recycle', deleted: [take(twoGb)], failed: [] }, gb))
-      .toEqual({ message: 'Moved a finished take to the Recycle Bin (2.0 GB).', level: 'success' });
-    expect(doneToast({ reason: 'finished', method: 'delete', deleted: [take(twoGb), take(twoGb)], failed: [] }, gb).message)
+    expect(doneToasts({ reason: 'finished', method: 'recycle', deleted: [take(twoGb)], failed: [] }, gb))
+      .toEqual([{ message: 'Moved a finished take to the Recycle Bin (2.0 GB).', level: 'success' }]);
+    expect(doneToasts({ reason: 'finished', method: 'delete', deleted: [take(twoGb), take(twoGb)], failed: [] }, gb)[0].message)
       .toBe('Deleted 2 finished takes for good (4.0 GB).');
-    expect(doneToast({ reason: 'capture', method: 'delete', deleted: [take(twoGb)], failed: [] }, gb).message)
+    expect(doneToasts({ reason: 'capture', method: 'delete', deleted: [take(twoGb)], failed: [] }, gb)[0].message)
       .toBe('Deleted a finished take (2.0 GB) to make room for the capture.');
-    expect(doneToast({ reason: 'finish', method: 'delete', deleted: [take(twoGb)], failed: [] }, gb).message)
+    expect(doneToasts({ reason: 'finish', method: 'delete', deleted: [take(twoGb)], failed: [] }, gb)[0].message)
       .toBe('Deleted a finished take (2.0 GB) to make room for the renders.');
   });
 
+  // #1684: a held capture's room request that found nothing to delete only
+  // takes its progress bar down; the free-space figures aren't read again.
+  it('tells an empty report from one that deleted, failed or fell short', () => {
+    const empty = { reason: 'capture', method: 'delete', deleted: [], failed: [], short: null };
+    expect(cleanupReportedAnything(empty)).toBe(false);
+    expect(cleanupReportedAnything(undefined)).toBe(false);
+    expect(doneToasts(empty, gb)).toEqual([]);
+    expect(cleanupReportedAnything({ ...empty, deleted: [take(1)] })).toBe(true);
+    expect(cleanupReportedAnything({ ...empty, failed: [{ error: 'x' }] })).toBe(true);
+    expect(cleanupReportedAnything({ ...empty, short: { needed_bytes: 1, available_bytes: 0 } })).toBe(true);
+  });
+
   it('warns when even every finished take is not enough, and errors on a failure', () => {
-    const short = doneToast({
+    const [short] = doneToasts({
       reason: 'capture', method: 'delete', deleted: [], failed: [],
       short: { needed_bytes: 40 * 1073741824, available_bytes: 1073741824 },
     }, gb);
@@ -128,19 +141,28 @@ describe('the reports', () => {
     expect(short.message).toContain('at most 1.0 GB on any one drive');
     expect(short.message).toContain('No takes were deleted');
     expect(short.message).not.toContain('stay');
-    const moved = (n) => doneToast({
+    const moved = (n) => doneToasts({
       reason: 'capture', method: 'delete', deleted: [], failed: [],
       short: { needed_bytes: 40 * 1073741824, available_bytes: 1073741824, moved_takes: n },
-    }, gb).message;
+    }, gb)[0].message;
     expect(moved(1)).toContain('1 finished take stays because its clip isn\'t where it was rendered');
     expect(moved(2)).toContain('2 finished takes stay because their clips aren\'t where they were rendered');
-    const failed = doneToast({ reason: 'finished', method: 'delete', deleted: [], failed: [{ take_folder: 'x', error: 'in use' }] }, gb);
+    const [failed] = doneToasts({ reason: 'finished', method: 'delete', deleted: [], failed: [{ take_folder: 'x', error: 'in use' }] }, gb);
     expect(failed.level).toBe('error');
     expect(failed.message).toContain('in use');
   });
 
+  it('a pass that deleted a take and failed on another says both', () => {
+    const toasts = doneToasts({
+      reason: 'capture', method: 'delete', deleted: [take(2 * 1073741824)], failed: [{ take_folder: 'x', error: 'in use' }], short: null,
+    }, gb);
+    expect(toasts.map((t) => t.level)).toEqual(['success', 'error']);
+    expect(toasts[0].message).toBe('Deleted a finished take (2.0 GB) to make room for the capture.');
+    expect(toasts[1].message).toContain('in use');
+  });
+
   it('says nothing when nothing went', () => {
-    expect(doneToast({ reason: 'finished', method: 'delete', deleted: [], failed: [] }, gb)).toBeNull();
+    expect(doneToasts({ reason: 'finished', method: 'delete', deleted: [], failed: [] }, gb)).toEqual([]);
   });
 
   it('paints progress, then hides the bar and toasts at the end', () => {
@@ -156,5 +178,62 @@ describe('the reports', () => {
     handlers.take_cleanup_done({ payload: { reason: 'finished', method: 'delete', deleted: [take(1073741824)], failed: [] } });
     expect(showProgress).toHaveBeenLastCalledWith(null);
     expect(toast).toHaveBeenCalledWith('Deleted a finished take for good (1.0 GB).', 'success');
+  });
+});
+
+describe('a held capture\'s room request (#1684)', () => {
+  const take = (size) => ({ take_folder: 'D:\\cap\\s\\b\\take0000', take_key: 's/b', size_bytes: size });
+  const empty = { reason: 'capture', method: 'delete', deleted: [], failed: [], short: null };
+
+  // The sequence a held capture's room request sends: a progress line, then
+  // an empty report.
+  const roomRequest = (handlers) => {
+    handlers.take_cleanup_progress({ payload: { step: 'looking', done: 0, total: 0, reason: 'capture' } });
+    handlers.take_cleanup_done({ payload: empty });
+  };
+  const reports = (deleteTakeOwnsBar) => {
+    const handlers = {};
+    const showProgress = vi.fn();
+    createTakeCleanupReports({
+      listen: (name, handler) => { handlers[name] = handler; },
+      showProgress, toast: vi.fn(), formatSize: gb, deleteTakeOwnsBar,
+    });
+    return { handlers, showProgress };
+  };
+
+  it('puts its bar up and takes it down again', () => {
+    const { handlers, showProgress } = reports(() => false);
+    roomRequest(handlers);
+    expect(showProgress).toHaveBeenCalledTimes(2);
+    expect(showProgress).toHaveBeenLastCalledWith(null);
+  });
+
+  it('leaves the bar to a Delete Take the user is running', () => {
+    const { handlers, showProgress } = reports(() => true);
+    roomRequest(handlers);
+    expect(showProgress).not.toHaveBeenCalled();
+  });
+
+  it('reads the drives again only after a report that says something', () => {
+    const handlers = {};
+    const onFreed = vi.fn();
+    onTakesFreedSpace((name, handler) => { handlers[name] = handler; }, onFreed);
+    handlers.take_cleanup_done({ payload: empty });
+    expect(onFreed).not.toHaveBeenCalled();
+    handlers.take_cleanup_done({ payload: { ...empty, deleted: [take(1)] } });
+    expect(onFreed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a newer build\'s choice (#1580)', () => {
+  it('runs as Keep and is saved back as it was', () => {
+    setTakeCleanupSetting('archive_somewhere', true);
+    expect(getTakeCleanupSetting()).toEqual({
+      take_after_finish: 'archive_somewhere', take_delete_only_when_space_needed: true,
+    });
+    setTakeCleanupSetting(AFTER_FINISH.DELETE, false);
+    expect(getTakeCleanupSetting().take_after_finish).toBe(AFTER_FINISH.DELETE);
+    setTakeCleanupSetting(undefined, false);
+    expect(getTakeCleanupSetting().take_after_finish).toBe(AFTER_FINISH.KEEP);
   });
 });

@@ -16,39 +16,37 @@ function fakeDoc(line = 'Ready') {
 function setUp() {
   const doc = fakeDoc();
   const progress = createQueueProgress({ doc });
-  let handler = null;
-  const listenFn = (name, cb) => {
-    expect(name).toBe('missing_demos_search');
-    handler = cb;
-    return Promise.resolve(() => {});
-  };
-  const open = createProjectOpenProgress({ progress, listenFn });
-  return { doc, progress, open, emit: (payload) => handler({ payload }) };
+  return { doc, progress, open: createProjectOpenProgress({ progress }) };
 }
 
 describe('project_open_progress (#958)', () => {
   it('says it is opening, then checks the demos, then names how many it looks for', () => {
-    const { doc, open, emit } = setUp();
+    const { doc, open } = setUp();
     open.opening();
     expect(doc.line()).toBe('Opening the project… · 0:00');
     open.opened();
     expect(doc.line()).toBe('Ready');
 
-    open.searching();
+    const onSearch = open.searching();
     expect(doc.line()).toBe("Checking the project's demos are where they were… · 0:00");
-    emit({ missing: 3 });
+    onSearch(3);
     expect(doc.line()).toBe('Looking for 3 missing demos… · 0:00');
-    emit({ missing: 1 });
+    onSearch(1);
     expect(doc.line()).toBe('Looking for 1 missing demo… · 0:00');
     open.searched();
     expect(doc.line()).toBe('Ready');
   });
 
-  it('a search event with no search running changes nothing, and ending twice is harmless', () => {
-    const { doc, open, emit } = setUp();
-    emit({ missing: 2 });
+  it("another project's search, still under way or over, leaves the line alone, and ending twice is harmless", () => {
+    const { doc, open } = setUp();
+    const ofTheLastProject = open.searching();
+    open.searched();
+    ofTheLastProject(2);
     expect(doc.line()).toBe('Ready');
-    open.searching();
+    const onSearch = open.searching();
+    onSearch(3);
+    ofTheLastProject(9);
+    expect(doc.line()).toBe('Looking for 3 missing demos… · 0:00');
     open.searched();
     open.searched();
     open.opened();

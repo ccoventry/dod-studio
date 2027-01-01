@@ -1,7 +1,7 @@
 // The queue's Locate and Use found copy buttons stay inside the pane at a
 // 1280-wide window, even with a very long demo name (#1376). Driven against
 // tests/e2e/master-pane-narrow.html. See tests/e2e/README.md.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 test.use({ viewport: { width: 1280, height: 720 } });
 

@@ -184,7 +184,7 @@ export function createMovieCopy({
     state = 'cancelling';
     setStatus(S.CANCELLING);
     draw();
-    ipc.cancelMovieCopy().catch(() => {});
+    ipc.cancelMovieCopy().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
   }
 
   function isOpen() {

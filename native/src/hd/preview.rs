@@ -249,7 +249,7 @@ mod tests {
             "maps: dod_aleutian, dod_armory_b3\r\n\
              skipped dod_nowhere: no HD map textures built for it\r\n\
              skipped model:v_bar.mdl: not found\r\n\
-             wrote C:\\x: y\\compare.png: 13 sample(s)\r\n",
+             wrote C:\\x: y\\compare.png: 13 samples\r\n",
         );
         assert_eq!(maps, ["dod_aleutian", "dod_armory_b3"]);
         assert_eq!(
@@ -306,7 +306,7 @@ mod tests {
             r#"print(f"maps: {', '.join(maps) or '(none with HD map textures built)'}", flush=True)"#,
             r#"print(f"skipped {m}: no HD map textures built for it", flush=True)"#,
             r#"print(f"skipped {spec}: not found")"#,
-            r#"print(f"wrote {out}: {len(rows)} sample(s)")"#,
+            r#"print(f"wrote {out}: {C.counted(len(rows), 'sample', 'samples')}")"#,
             r#"ap.add_argument("--map", action="append", default=[])"#,
             r#"ap.add_argument("--auto", action="store_true")"#,
             r#"ap.add_argument("--styles")"#,
@@ -318,10 +318,20 @@ mod tests {
     /// The real thing, against the tiny fake install `build.rs`'s test
     /// uses: build its one texture in plain, then compare.
     #[test]
-    #[ignore = "needs a Python with numpy, Pillow and SciPy"]
+    #[ignore = "needs a Python 3.10 or newer that imports numpy, Pillow and SciPy: the py launcher's default (py -3), else python.exe on PATH; no GPU or upscaler"]
     fn a_sheet_is_made_for_real() {
+        let _one_at_a_time = lock_recover::lock_or_recover(&super::super::build::tests::REAL_BUILD);
         let tools = Scratch::new("hd_preview_real_tools");
-        let using = python::resolve(&tools).using.expect("a usable Python");
+        let status = python::resolve(&tools);
+        let using = status.using.clone().unwrap_or_else(|| {
+            panic!(
+                "no Python 3.10 or newer with numpy, Pillow and SciPy (tried py -3, then python.exe on PATH); unusable: {}",
+                status
+                    .found_unusable
+                    .as_ref()
+                    .map_or_else(|| "none found".to_string(), |p| format!("{p:?}"))
+            )
+        });
         let game = Scratch::new("hd_preview_real_game");
         let maps = game.join("dod").join("maps");
         std::fs::create_dir_all(&maps).unwrap();
@@ -343,7 +353,7 @@ mod tests {
             &super::super::setup::realesrgan_dir(&tools),
             &super::super::build::dev_scripts_dir(),
             &game.join("hl.exe"),
-            &AtomicBool::new(false),
+            &|| false,
             &mut |_| {},
         )
         .unwrap();

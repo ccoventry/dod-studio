@@ -272,10 +272,10 @@ fn one_switch_for_every_path() {
     assert!(logs_every_round(2.0));
 }
 
-/// Without a cvar the setting is on, as the cvar's default is.
+/// Without a cvar the setting is off, as the cvar's default is (#1822).
 #[test]
-fn the_fallback_starts_on() {
-    assert!(SETTING.fallback.load(Ordering::Relaxed));
+fn the_fallback_starts_off() {
+    assert!(!SETTING.fallback.load(Ordering::Relaxed));
 }
 
 #[test]

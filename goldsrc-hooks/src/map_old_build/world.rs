@@ -23,8 +23,6 @@
 //! looked for on the Anniversary build), which is why a swap is made on
 //! every frame and undone by the next packet once the setting is off.
 
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use dod::brush_pieces::{Bounds, Piece, Spawned};
 
 use crate::engine::{self, ClEntityS, EntityStateS, ModelSPartial};

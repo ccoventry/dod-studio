@@ -3,7 +3,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
 
 const { logFrontendEvent } = await import('./ipc_bridge.js');
-const { showToast, toastLogLine } = await import('./toast.js');
+const { showToast, toastLogLine, setClosing } = await import('./toast.js');
+const { STRINGS } = await import('./strings.js');
 
 /** Just enough DOM for showToast: elements that take children and styles. */
 function fakeElement() {
@@ -11,6 +12,10 @@ function fakeElement() {
     style: {},
     classList: { add() {} },
     children: [],
+    // Like the DOM: a parent's text includes its children's.
+    ownText: '',
+    get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(''); },
+    set textContent(value) { this.ownText = String(value); },
     appendChild(child) { this.children.push(child); child.parentNode = this; },
     removeChild(child) { this.children = this.children.filter((c) => c !== child); child.parentNode = null; },
     listeners: {},
@@ -76,5 +81,34 @@ describe('toast logging (#873)', () => {
     const close = toast.children.find((c) => c.className === 'toast-close');
     close.listeners.click();
     expect(container.children).toEqual([]);
+  });
+
+  it('while Studio closes, an error toast is logged as not shown and other kinds still show (#2012)', () => {
+    setClosing(true);
+    try {
+      expect(showToast('IPC Execution Error: failed to send message to the webview', 'error')).toBeUndefined();
+      showToast('Saved.', 'success');
+      expect(document.querySelector().children.map((t) => t.className)).toEqual(['toast toast-success']);
+      expect(logFrontendEvent.mock.calls).toEqual([
+        [`[toast error] IPC Execution Error: failed to send message to the webview ${STRINGS.TOAST_NOT_SHOWN_CLOSING}`],
+        ['[toast success] Saved.'],
+      ]);
+    } finally {
+      setClosing(false);
+    }
+  });
+
+  it('shows error toasts again once a close that failed clears the flag (#2012)', () => {
+    setClosing(true);
+    setClosing(false);
+    showToast('Could not save.', 'error');
+    expect(document.querySelector().children.map((t) => t.className)).toEqual(['toast toast-error']);
+  });
+
+  it('shows the same sticky toast once while it is on screen (#1835)', () => {
+    const first = showToast('Could not cancel the batch.', 'error', 0, { sticky: true });
+    const second = showToast('Could not cancel the batch.', 'error', 0, { sticky: true });
+    expect(second).toBeUndefined();
+    expect(document.querySelector().children).toEqual([first]);
   });
 });

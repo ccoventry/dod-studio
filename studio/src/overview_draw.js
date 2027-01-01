@@ -132,7 +132,7 @@ export function normaliseEdits(raw) {
 const near = (a, b, d) => Math.abs(a[0] - b[0]) <= d && Math.abs(a[1] - b[1]) <= d;
 
 /** The colours of the theme the edits are drawn in. */
-export function themeColours(edits) {
+function themeColours(edits) {
   return edits.colours?.[themeOf(edits).id] || { areas: [], faces: [] };
 }
 

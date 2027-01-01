@@ -15,6 +15,7 @@ import {
 import { batchSettingsPayload, isCaptureRunning } from './capture_pane.js';
 import { runObsConnectionTest, launchObsAndRetry } from './obs_connection_ui.js';
 import { isObsConnected } from './obs_status.js';
+import { hookDllRefusal } from './hook_dll_check.js';
 import { ensureSteamReady } from './steam_guard.js';
 import { setObsTestBatch } from './obs_test_flag.js';
 import { numberField } from './number_field.js';
@@ -25,6 +26,7 @@ import {
   gameCell, FRAME_TIMES_ON, FRAME_TIMES_OFF,
 } from './obs_capture_test_logic.js';
 import { fileNameOf } from './path_display.js';
+import { placesNow } from './place_names.js';
 
 /** How long after the batch's last status line its takes may still arrive. */
 const TAKES_GRACE_MS = 5000;
@@ -109,8 +111,11 @@ export function createObsCaptureTest({ getState, persist }) {
   // the test can't run, or null.
   const precheck = async () => {
     if (isCaptureRunning()) return STRINGS.OBS_TEST.BATCH_RUNNING;
+    // Ahead of OBS, Steam and the test clip, none of which a batch refused for its hook DLL needs (#2409).
+    const noHookDll = await hookDllRefusal();
+    if (noHookDll) return noHookDll;
     step(STRINGS.OBS_TEST.CHECKING_OBS);
-    await runObsConnectionTest({ auto: true });
+    await runObsConnectionTest({ auto: true, setUp: false });
     if (!isObsConnected() && !(await launchObsAndRetry())) return STRINGS.OBS_TEST.OBS_NOT_CONNECTED;
     step(STRINGS.OBS_TEST.CHECKING_GAME);
     let gameOpen = false;
@@ -217,7 +222,7 @@ export function createObsCaptureTest({ getState, persist }) {
     } catch (err) {
       return { rate, error: stopRequested ? STRINGS.OBS_TEST.STOPPED : String(err) };
     } finally {
-      obsTestCancel().catch(() => {});
+      obsTestCancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
       if (takeFolder) {
         step(prefix + STRINGS.OBS_TEST.DELETING);
         await obsTestDeleteTake(takeFolder).catch((err) => console.error('OBS test: delete the clip:', err));
@@ -238,7 +243,7 @@ export function createObsCaptureTest({ getState, persist }) {
     setRunning(true);
     const refusal = await precheck();
     if (refusal) {
-      showResult([refusal], 'error');
+      showResult([placesNow(refusal)], 'error');
       setRunning(false);
       return false;
     }
@@ -288,7 +293,7 @@ export function createObsCaptureTest({ getState, persist }) {
     } finally {
       // OBS's profile was set to each rate in turn: back to the user's.
       step(STRINGS.OBS_TEST.RESTORING);
-      await runObsConnectionTest({ auto: true }).catch(() => {});
+      await runObsConnectionTest({ auto: true }).catch(() => {}); // runObsConnectionTest catches its own failure and shows it in the pane
       setRunning(false);
     }
   });
@@ -328,8 +333,8 @@ export function createObsCaptureTest({ getState, persist }) {
   stopBtn.addEventListener('click', () => {
     stopRequested = true;
     stopBtn.disabled = true;
-    obsTestCancel().catch(() => {});
-    if (batchActive) cancelCaptureBatch().catch(() => {});
+    obsTestCancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
+    if (batchActive) cancelCaptureBatch().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
   });
 
   applyBtn.addEventListener('click', () => {
@@ -340,7 +345,7 @@ export function createObsCaptureTest({ getState, persist }) {
     if (persist) persist();
     showResult([...resultEl.textContent.split('\n'), STRINGS.OBS_TEST.applied(applyRate)], 'steady');
     applyBtn.hidden = true;
-    runObsConnectionTest({ auto: true }).catch(() => {});
+    runObsConnectionTest({ auto: true }).catch(() => {}); // runObsConnectionTest catches its own failure and shows it in the pane
   });
 
   return { isRunning: () => running };

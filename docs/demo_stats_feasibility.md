@@ -59,7 +59,8 @@ every capture with its cappers and the flag's owner just before it (`taken_from_
 is the artifact's "enemy-owned flag" rule, which it called a break; it was renamed once
 breaks got the league's meaning, below), and every timed capture attempt with its outcome
 (cancelled = a cap block for the defenders). All of it clears when the match goes live.
-`dod-studio-cli stats <demos>` prints it as JSON.
+`dod-studio-cli stats <demos>` prints it as JSON, each player with `walked_m` and
+`followed_secs` (distance walked and time followed, #448).
 
 Measured by `analysis/examples/objective_probe` over the local library (484 of 488
 demos parsed; 52 classed HLTV by `SvcHltv`): HLTV 2,103 captures, 22.3% multi-capper,
@@ -132,7 +133,7 @@ file name; a content-based library is on #685).
   their `#` prefix to match the convention every other file already used. See
   `normalize_key` in `analysis/src/localization.rs`.
 - **Brought `main` current** (2026-08-22) — it was ~300 commits behind `dev` and still
-  advertised a removed `egui` GUI. Fast-forwarded then; `main` now only takes `dev` releases.
+  advertised a removed `egui` GUI. Fast-forwarded then; `main` now only takes releases.
 - **Test suite was green** at that point: 21 passed, 0 failed (was 4 failing before the localization fix
   and one stale fixture-dependent test — `test_inspect_lenn_demo` — was changed to skip
   rather than panic when its uncommitted fixture demo is absent).

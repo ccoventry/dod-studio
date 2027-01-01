@@ -40,7 +40,10 @@
 //! two boxes and one string per player drawn, and no allocation. Everything
 //! runs on the engine's thread; the only shared state is atomics.
 
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the drawing is 32-bit only")
+)]
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -253,20 +256,6 @@ mod live {
     use crate::engine::{self, ClEntityS, HudPlayerInfo, ScreenInfo};
     use crate::player_info;
 
-    fn is_playing_demo(e: &engine::ClEngineFuncsPartial) -> bool {
-        let api = e.p_demo_api;
-        // Safety: the engine's demo API, valid for the session.
-        !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
-    }
-
-    /// An HLTV demo: the client is a spectator-only view (the test `anim_fix`
-    /// and `deathmsg` use).
-    fn is_hltv(e: &engine::ClEngineFuncsPartial) -> bool {
-        // Safety: the engine's own function, on its thread.
-        let spectate_only = unsafe { (e.is_spectate_only)() };
-        spectate_only != 0
-    }
-
     /// The name the scoreboard shows for `index`: a `ds_player_change_name`
     /// rename, else the engine's.
     fn shown_name(e: &engine::ClEngineFuncsPartial, index: i32) -> Option<&'static CStr> {
@@ -292,7 +281,7 @@ mod live {
         let (Some(e), Some(base)) = (engine::engfuncs(), engine::client_module_base()) else {
             return;
         };
-        if !is_playing_demo(e) || !is_hltv(e) || e.p_tri_api.is_null() {
+        if !engine::spectating_a_demo() || e.p_tri_api.is_null() {
             return;
         }
         // Safety: the engine's TriAPI table, valid for the session.
@@ -310,10 +299,7 @@ mod live {
         if screen.width <= 0 || screen.height <= 0 {
             return;
         }
-        // Safety: the engine's own call; null before a map is up.
-        let local = unsafe { (e.get_local_player)() } as *const ClEntityS;
-        // Safety: a non-null `cl_entity_t` the engine owns.
-        let own = (!local.is_null()).then(|| unsafe { (*local).index });
+        let own = crate::engine::local_player().map(|e| e.index);
 
         for index in 1..=32 {
             if added & (1 << (index - 1)) == 0 || Some(index) == own {

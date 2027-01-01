@@ -8,33 +8,87 @@
 // went wrong — is authored here). Scoped to the modules studio's
 // Tauri layer actually calls (maps::map_fetch, shared::hlae_ffmpeg,
 // obs::session), plus the user-facing output of the real command-line
-// binaries (`preview_cli`, `dod-studio-cli`, `check_maps`, `check_cfgs`; see
+// binaries (`dod-studio-cli`, `check_maps`, `check_cfgs`; see
 // the `bin/` sections below). Not in scope: the dev-only binaries
 // (`dod-studio-dump`, `dod-studio-inspect`, `strip_decals`) and
 // `native/examples/`, whose output is for the developer running them
 // (#237, D19). Issue #33.
 
+pub mod activity_log;
+pub mod batch_links;
+pub mod batch_problems;
 pub mod bsp;
+pub mod capture_folders;
+pub mod clip_summary;
+pub mod cloud;
+pub mod decal_atlas;
 pub mod decal_probe;
+pub mod demo_bar_res;
+pub mod demo_files;
+pub mod demo_groups;
+pub mod demo_split;
+pub mod downloads;
 pub mod engine_build;
+pub mod ffmpeg_stall;
+pub mod game_cfgs_line;
+pub mod game_folder;
+pub mod game_freeze;
+pub mod game_remote;
+pub mod game_requests;
 pub mod game_reuse;
+pub mod hd;
 pub mod headshot_louder;
+pub mod hlae_release;
 pub mod hook_dll;
+pub mod kill_gaps;
 pub mod killfeed_layout;
+pub mod known_demos;
+pub mod local_copies;
 pub mod map_builds;
+pub mod map_check;
+pub mod map_wads;
 pub mod menu_scale;
+pub mod moved_demos;
 pub mod movie_copy;
+pub mod obs_bench;
+pub mod obs_preflight;
+pub mod obs_setup;
+pub mod overview;
+pub mod player_origins;
 pub mod player_overrides;
+pub mod player_search;
 pub mod problem_report;
 pub mod protocol47;
+pub mod release_history;
 pub mod render;
 pub mod repair;
+pub mod runtime_batch;
 pub mod schedule;
+pub mod several_maps;
+pub mod source_copies;
 pub mod take_delete;
+pub mod take_tidy;
+pub mod take_verdict;
 pub mod tool_versions;
+pub mod trimmed_copies;
+pub mod viewdemo_clock;
+pub mod whole_files;
 pub mod windows_drive;
 
 use std::fmt::Display;
+
+use crate::utils::plural::{counted, plural};
+
+// ── lib.rs (activity log) ───────────────────────────────────────────────
+
+/// First line of a redirected activity log, so a binary built with the test
+/// redirect (#1883) says where its log went.
+pub fn activity_log_redirected_by_build(dir: impl Display) -> String {
+    format!(
+        "[log] this build redirects the activity log to {} (test build or the test-log-redirect feature); the real log is untouched",
+        dir
+    )
+}
 
 // ── maps/map_fetch.rs ───────────────────────────────────────────────────
 
@@ -92,6 +146,10 @@ pub fn source_demo_changed(demo: impl Display) -> String {
          Scan it again before capturing, so the highlights match what is in it now.",
         demo
     )
+}
+
+pub fn demo_bytes_too_short(at: usize, wanted: usize) -> String {
+    format!("The demo ends early: {wanted} bytes were expected at byte {at}")
 }
 
 pub fn scanner_alignment_lost(len: usize, pos: usize) -> String {
@@ -494,6 +552,34 @@ pub fn combine_failed(log: &str) -> String {
     }
 }
 
+/// FFmpeg exited as if all went well, but only `read_secs` of a clip's `its_secs` can be read.
+pub fn combine_clip_cut_short(clip: &str, read_secs: f64, its_secs: f64, log: &str) -> String {
+    let length = crate::utils::duration_text::duration_text;
+    let (read, its) = (length(read_secs), length(its_secs));
+    format!(
+        "the video was not saved: only {read} of {its} could be read from {clip}.{}",
+        ffmpeg_said(log)
+    )
+}
+
+/// FFmpeg exited as if all went well, but only `written_secs` of the clips' `total_secs` are there.
+pub fn combine_came_out_short(written_secs: f64, total_secs: f64, log: &str) -> String {
+    let length = crate::utils::duration_text::duration_text;
+    let (written, total) = (length(written_secs), length(total_secs));
+    format!(
+        "the video was not saved: only {written} of {total} came out. A clip could not be read while they were joined.{}",
+        ffmpeg_said(log)
+    )
+}
+
+fn ffmpeg_said(log: &str) -> String {
+    if log.is_empty() {
+        String::new()
+    } else {
+        format!(" FFmpeg said: {log}")
+    }
+}
+
 // ── hlcr/take_frames.rs (#1069) ───────────────────────────────────────────
 
 pub const TAKE_FRAMES_CANCELLED: &str = "cancelled";
@@ -504,6 +590,20 @@ pub fn take_frames_no_stream(stream: &str, take: impl Display) -> String {
 
 pub fn take_frames_no_length(video: impl Display) -> String {
     format!("FFmpeg can't tell how long {video} is, so no frames were picked")
+}
+
+/// Activity-log line: frames were made for a take's stream.
+pub fn take_frames_made(take: impl Display, stream: &str, frames: usize, secs: f64) -> String {
+    format!(
+        "[take frames] made {} of {stream} in {take} in {}",
+        counted(frames, "frame", "frames"),
+        crate::utils::duration_text::duration_text(secs)
+    )
+}
+
+/// Activity-log line: making a take's frames failed.
+pub fn take_frames_failed(take: impl Display, stream: &str, err: impl Display) -> String {
+    format!("[take frames] {stream} in {take} failed: {err}")
 }
 
 pub fn take_frames_no_frame(at: &str, source: impl Display) -> String {
@@ -529,7 +629,8 @@ pub fn late_launcher_watch_failed(err: impl Display) -> String {
 pub fn late_launcher_ended(pid: u32, games: usize, after_secs: f64) -> String {
     format!(
         "[launch] The cancelled WMI call started the launcher (PID {pid}) late, {after_secs:.1} s \
-         into the watch; ended it and {games} game(s) it had started"
+         into the watch; ended it and {} it had started",
+        counted(games, "game", "games")
     )
 }
 
@@ -562,8 +663,49 @@ pub fn take_checks_unnumbered(take: impl Display) -> String {
     )
 }
 
-pub fn take_checks_timed_out(minutes: u64) -> String {
-    format!("FFmpeg took over {minutes} min checking the take and was stopped")
+/// `secs` as "45 min" or "5 h 30 min".
+pub fn minutes_or_hours(secs: u64) -> String {
+    let mins = secs / 60;
+    if mins < 60 {
+        format!("{mins} min")
+    } else if mins.is_multiple_of(60) {
+        format!("{} h", mins / 60)
+    } else {
+        format!("{} h {} min", mins / 60, mins % 60)
+    }
+}
+
+pub fn take_checks_timed_out(secs: u64) -> String {
+    format!(
+        "FFmpeg took over {} checking the take and was stopped",
+        minutes_or_hours(secs)
+    )
+}
+
+pub fn take_checks_stalled(minutes: u64) -> String {
+    format!("FFmpeg made no progress for {minutes} min checking the take and was stopped")
+}
+
+pub fn take_checks_started(stream: &str, limit_secs: u64) -> String {
+    format!(
+        "Checking take stream {stream}: FFmpeg may run up to {}",
+        minutes_or_hours(limit_secs)
+    )
+}
+
+pub fn take_checks_ended(stream: &str, secs: u64, frames: Option<u64>) -> String {
+    match frames {
+        Some(n) => format!("Checked take stream {stream}: {n} frames in {secs} s"),
+        None => format!("Checked take stream {stream} in {secs} s"),
+    }
+}
+
+pub fn take_checks_failed(stream: &str, secs: u64, error: &str) -> String {
+    format!("Take check of stream {stream} ended after {secs} s: {error}")
+}
+
+pub fn take_frames_stalled(secs: u64) -> String {
+    format!("FFmpeg made no progress for {secs} s and was stopped")
 }
 
 // ── demo_rename.rs (#469) ─────────────────────────────────────────────────
@@ -572,6 +714,11 @@ pub const RENAME_NOT_IN_PLACE: &str =
     "a demo is only renamed within its own folder, never moved to another";
 pub const RENAME_SOURCE_GONE: &str = "the demo is no longer there";
 pub const RENAME_TARGET_EXISTS: &str = "a file with the new name is already there";
+/// Why each demo of an Undo stayed put when another program held the
+/// batch's undo log open (#1945); the activity log gets the error itself
+/// ([`rename_undo_journal_busy`]).
+pub const RENAME_UNDO_LOG_BUSY: &str =
+    "another program has the undo log open, so nothing was put back; try Undo again";
 
 pub fn rename_bad_name(name: &str) -> String {
     format!("`{name}` isn't a usable demo name")
@@ -580,7 +727,9 @@ pub fn rename_bad_name(name: &str) -> String {
 /// An Undo left renames it was refused for now, to try on the next Undo.
 pub fn rename_undo_waiting(count: usize, log: impl Display) -> String {
     format!(
-        "[Rename Demos] {count} rename(s) could not be undone for now and are tried again on the next Undo (log {log})"
+        "[Rename Demos] {} could not be undone for now and {} tried again on the next Undo (log {log})",
+        counted(count, "rename", "renames"),
+        plural(count, "is", "are")
     )
 }
 
@@ -588,7 +737,17 @@ pub fn rename_undo_waiting(count: usize, log: impl Display) -> String {
 /// up and the next Undo reaches the batch before.
 pub fn rename_undo_given_up(count: usize, log: impl Display) -> String {
     format!(
-        "[Rename Demos] {count} rename(s) still could not be undone and were given up; the next Undo reaches the batch before (log {log})"
+        "[Rename Demos] {} still could not be undone and {} given up; the next Undo reaches the batch before (log {log})",
+        counted(count, "rename", "renames"),
+        plural(count, "was", "were")
+    )
+}
+
+/// Undo could not take a running batch's journal aside, so it put nothing
+/// back (#1945).
+pub fn rename_undo_journal_busy(log: impl Display, err: impl Display) -> String {
+    format!(
+        "[Rename Demos] Undo put nothing back: the journal of `{log}` could not be taken aside ({err}); try again"
     )
 }
 
@@ -643,6 +802,25 @@ pub fn obs_recording_game_waited(waited_ms: u128) -> String {
     format!("[OBS] Recording; the game waited {waited_ms} ms for it and plays on")
 }
 
+/// The go-ahead's line when the clip's recording did not start and the batch
+/// goes on (#2071). Neutral on why: the start can fail on Studio's side too.
+pub fn obs_not_recording_game_plays_on(waited_ms: u128) -> String {
+    format!(
+        "[OBS] Not recording: this clip's recording did not start; the game waited {waited_ms} \
+         ms and plays on unrecorded"
+    )
+}
+
+/// The go-ahead's line when the clip's recording did not start and the batch
+/// ends in the same pass (a Cancel, or OBS lost or refusing), whose own line
+/// says why (#2071).
+pub fn obs_not_recording_batch_ends(waited_ms: u128) -> String {
+    format!(
+        "[OBS] Not recording: this clip's recording did not start; the game waited {waited_ms} \
+         ms, and the batch ends"
+    )
+}
+
 pub fn hold_sent(command: impl Display) -> String {
     format!("[HLAE] Sent `{command}`")
 }
@@ -665,6 +843,79 @@ pub fn game_up_batch_started(pid: u32, lines: impl Display) -> String {
     format!("[HLAE] The game is up (PID {pid}); started the batch: `{lines}`")
 }
 
+/// #2121: how long the open game took to run the batch's early lines.
+pub fn open_game_ran_early_lines(millis: u128) -> String {
+    format!("[HLAE] The open game ran the batch's early lines in {millis} ms")
+}
+
+/// #725: lines the open game sent before it ran this batch's early lines,
+/// which an earlier batch left (a clip a frozen game summed up after a
+/// Cancel), so this batch did not take them for its own.
+pub fn earlier_batch_lines_left_out(count: usize) -> String {
+    let lines = if count == 1 { "line" } else { "lines" };
+    format!(
+        "[HLAE] Left out {count} {lines} the open game sent before it ran this batch's early lines: they are an earlier batch's"
+    )
+}
+
+/// #725: marker sources of the open game, each with how many lines it held,
+/// never brought this batch's early-lines echo within `grace` of the first
+/// line each brought after the start, so their lines go on as this batch's
+/// unsorted. Only a source whose own grace ran out is named as such; the log
+/// letting go with the pipe is said as that (#2402's re-check, finding 14).
+pub fn open_game_echo_never_came(
+    sources: &[crate::game_handoff::NeverEchoed],
+    grace: impl Display,
+) -> String {
+    use crate::game_handoff::MarkerSource;
+    let name = |source| match source {
+        MarkerSource::ConsoleLog => "the console log",
+        MarkerSource::EventsPipe => "the events pipe",
+    };
+    let own: Vec<&str> = sources
+        .iter()
+        .filter(|s| !s.with_pipe)
+        .map(|s| name(s.source))
+        .collect();
+    let (on, whose) = match own.as_slice() {
+        [one] => ((*one).to_string(), "its"),
+        _ => (format!("either {}", own.join(" or ")), "each one's"),
+    };
+    let along: String = sources
+        .iter()
+        .filter(|s| s.with_pipe)
+        .map(|s| format!(", and from {} with it,", name(s.source)))
+        .collect();
+    let held: usize = sources.iter().map(|s| s.held).sum();
+    let lines = if held == 1 { "line" } else { "lines" };
+    let held = if held == 0 {
+        String::new()
+    } else {
+        format!(" ({held} {lines} held till now)")
+    };
+    format!(
+        "[HLAE] The open game's early-lines echo never came on {on} within {grace} of {whose} first line after the batch's start, so what comes from there{along} is taken as this batch's{held}"
+    )
+}
+
+/// #725: lines the open game's sources still held, with no echo yet, when
+/// the batch stopped inside the grace: dropped, since that soon after the
+/// start no clip of the batch can end in them.
+pub fn open_game_held_lines_dropped_at_stop(count: usize) -> String {
+    let lines = if count == 1 { "line" } else { "lines" };
+    format!(
+        "[HLAE] Dropped {count} {lines} the open game sent before this batch's early-lines echo, which had not come when the batch stopped"
+    )
+}
+
+/// #2121: the open game never said it ran the early lines, so the batch
+/// started once the wait for it ran out.
+pub fn open_game_never_echoed(waited: impl Display) -> String {
+    format!(
+        "[HLAE] The open game didn't confirm the batch's early lines within {waited}; starting the batch anyway"
+    )
+}
+
 pub fn handoff_failed(why: impl Display) -> String {
     format!("[HLAE] {why}")
 }
@@ -681,6 +932,16 @@ pub fn error_box_answered_ignore(text: impl Display) -> String {
 
 pub fn cancelled_by_user(after: impl Display) -> String {
     format!("[HLAE] Cancelled by user after {after}")
+}
+
+/// The app ended the batch because Render While Capturing could not make room
+/// for clip `clip`, which is not the user's Cancel (#1685).
+pub fn stopped_for_room(after: impl Display, clip: usize) -> String {
+    format!("[HLAE] Stopped for lack of room before clip {clip} after {after}")
+}
+
+pub fn stopped_after_clip(after: impl Display) -> String {
+    format!("[HLAE] Stopped after a clip, as asked, after {after}")
 }
 
 pub const LAUNCHER_CLOSED_TOO: &str =
@@ -832,6 +1093,18 @@ pub fn game_left_open(pid: u32, lines: impl Display) -> String {
     format!("[HLAE] Left the game open (PID {pid}): `{lines}`")
 }
 
+/// `taskkill` refused to end a process that is still running, or could not
+/// run at all (#2148). Launch and capture both end processes this way.
+pub fn taskkill_failed(pid: u32, why: impl Display) -> String {
+    format!("[process] Could not end process {pid} with taskkill: {why}")
+}
+
+/// The batch's game was still listed once the wait after ending it ran out
+/// (#2148), worded as [`launcher_still_running`].
+pub fn game_still_running_after_kill(pid: u32, secs: u64) -> String {
+    format!("[capture] The game (PID {pid}) was still running {secs} s after it was ended")
+}
+
 pub fn game_unreachable_to_stop(pid: u32, outcome: impl std::fmt::Debug) -> String {
     format!(
         "[HLAE] Could not reach the game (PID {pid}) to stop its recording and demo: {outcome:?}"
@@ -885,7 +1158,10 @@ pub fn obs_connected(
 }
 
 pub fn obs_blocks_summary(recorded: usize, skipped: usize) -> String {
-    format!("🎥 **OBS capture** — {recorded} block(s) recorded, {skipped} skipped.")
+    format!(
+        "🎥 **OBS capture** — {} recorded, {skipped} skipped.",
+        counted(recorded, "block", "blocks")
+    )
 }
 
 pub fn obs_problem(problem: impl Display) -> String {
@@ -975,16 +1251,22 @@ pub fn batch_failed_see_log(reason: impl Display) -> String {
     format!("{reason} — see [HLAE] lines above in this log for timing.")
 }
 
-pub fn mklink_unusable_path(junction: impl Display, target: impl Display) -> String {
-    format!("Can't link {junction} to {target}: the path has characters mklink can't take")
+pub fn folder_link_unusable_path(junction: impl Display, target: impl Display) -> String {
+    format!("Can't link {junction} to {target}: the path is empty or not valid Unicode")
 }
 
-pub fn mklink_failed(junction: impl Display, target: impl Display, stderr: impl Display) -> String {
-    format!("Could not link {junction} to {target} (mklink): {stderr}")
+pub fn folder_link_failed(
+    junction: impl Display,
+    target: impl Display,
+    err: impl Display,
+) -> String {
+    format!("Could not link {junction} to {target}: {err}")
 }
 
-pub fn mklink_not_run(junction: impl Display, err: impl Display) -> String {
-    format!("Could not run mklink to link {junction}: {err}")
+/// A folder link's target is on a network share, which a junction can't
+/// point at (#1915).
+pub fn junction_to_network_path(target: impl Display) -> String {
+    format!("{target} is a network path; a folder link needs a local drive")
 }
 
 pub fn capture_dir_create_failed(dir: impl Display, err: impl Display) -> String {
@@ -993,16 +1275,16 @@ pub fn capture_dir_create_failed(dir: impl Display, err: impl Display) -> String
 
 pub fn capture_dir_unusable_path(junction: impl Display, dir: impl Display) -> String {
     format!(
-        "Can't link {junction} to capture directory {dir}: the path has characters mklink can't take"
+        "Can't link {junction} to capture directory {dir}: the path is empty or not valid Unicode"
     )
 }
 
 pub fn capture_dir_link_failed(
     junction: impl Display,
     dir: impl Display,
-    stderr: impl Display,
+    err: impl Display,
 ) -> String {
-    format!("Could not link {junction} to capture directory {dir} (mklink): {stderr}")
+    format!("Could not link {junction} to capture directory {dir}: {err}")
 }
 
 pub fn invalid_demo_path(path: impl Display) -> String {
@@ -1034,7 +1316,11 @@ pub const CFGS_UNREFERENCED: &str =
     "\nConfigs present that nothing execs (they set nothing today):";
 
 pub fn cfgs_folder_and_count(dir: impl Display, files_read: impl Display) -> String {
-    format!("{}\n{} config file(s) executed\n", dir, files_read)
+    format!(
+        "{}\n{} executed\n",
+        dir,
+        counted(files_read, "config file", "config files")
+    )
 }
 
 /// One `cvar value file:line` row of the effective and overridden lists.
@@ -1048,7 +1334,10 @@ pub fn cfgs_setting_row(
 }
 
 pub fn cfgs_assignments_seen(count: usize) -> String {
-    format!("\n{} assignment(s) seen across those configs.", count)
+    format!(
+        "\n{} seen across those configs.",
+        counted(count, "assignment", "assignments")
+    )
 }
 
 pub fn cfgs_value_from_config(
@@ -1125,13 +1414,21 @@ pub fn maps_totals(
 
 pub fn maps_to_fetch_row(map: impl Display, build: u32, demos: usize, url: impl Display) -> String {
     format!(
-        "  {:<24} build {:08x}, {} demo(s)  {}",
-        map, build, demos, url
+        "  {:<24} build {:08x}, {}  {}",
+        map,
+        build,
+        counted(demos, "demo", "demos"),
+        url
     )
 }
 
 pub fn maps_to_fetch_row_unstated(map: impl Display, demos: usize, url: impl Display) -> String {
-    format!("  {:<24} build unstated, {} demo(s)  {}", map, demos, url)
+    format!(
+        "  {:<24} build unstated, {}  {}",
+        map,
+        counted(demos, "demo", "demos"),
+        url
+    )
 }
 
 pub fn maps_already_correct(map: impl Display) -> String {
@@ -1159,91 +1456,6 @@ pub fn maps_fetch_failed(map: impl Display, err: impl Display) -> String {
     format!("  {:<24} FAILED: {}", map, err)
 }
 
-// ── bin/preview_cli/main.rs (#237) ────────────────────────────────────────
-
-pub const PREVIEW_DROP_PROMPT: &str =
-    "Drag and drop demo files or directories into this window and press Enter.";
-pub const PREVIEW_BLANK_TO_EXIT: &str = "(To exit without processing, leave blank and press Enter)";
-pub const PREVIEW_INPUT_PROMPT: &str = "> ";
-pub const PREVIEW_PRESS_ENTER_TO_EXIT: &str = "\nPress Enter to exit...";
-pub const PREVIEW_UNNAMED_PLAYER: &str = "<unnamed>";
-pub const PREVIEW_ALL_PLAYERS_HINT: &str =
-    "  HLTV demo: bookmarking all players. Re-run with --player to narrow it to one.";
-pub const PREVIEW_ROSTER_HEADER: &str =
-    "  players with highlights (pass one to --player, by name or index):";
-
-pub fn preview_create_dir_failed(dir: impl Display, err: impl Display) -> String {
-    format!("Failed to create output directory {}: {}", dir, err)
-}
-
-pub fn preview_output_dir(dir: impl Display) -> String {
-    format!("Output directory: {}", dir)
-}
-
-pub fn preview_read_dir_failed(dir: impl Display, err: impl Display) -> String {
-    format!("Failed to read directory {}: {}", dir, err)
-}
-
-pub fn preview_skipped_not_dem(path: impl Display) -> String {
-    format!("Skipped: {} — not a .dem file", path)
-}
-
-pub fn preview_skipped_not_found(path: impl Display) -> String {
-    format!("Skipped: {} — not found or not accessible", path)
-}
-
-pub fn preview_batch_complete(processed: usize, skipped: usize) -> String {
-    format!(
-        "\nBatch Complete\n  Processed: {}  |  Skipped: {}",
-        processed, skipped
-    )
-}
-
-pub fn preview_roster_row(index: usize, kills: u32, streaks: usize, name: impl Display) -> String {
-    format!("    {index:>3}  {kills:>3} kills in {streaks:>2} streaks   {name}")
-}
-
-pub fn preview_processing(name: impl Display) -> String {
-    format!("Processing: {}", name)
-}
-
-pub fn preview_skipped_unreadable(name: impl Display, err: impl Display) -> String {
-    format!("  Skipped: {} — could not read it as a demo: {}", name, err)
-}
-
-pub fn preview_player_ignored_for_pov(name: impl Display) -> String {
-    format!(
-        "  Note: {} is a POV demo — --player ignored (its camera is already one player's)",
-        name
-    )
-}
-
-pub fn preview_skipped_no_highlights(name: impl Display) -> String {
-    format!("  Skipped: {} — no highlights found", name)
-}
-
-pub fn preview_skipped_no_player_match(name: impl Display, want: impl Display) -> String {
-    format!(
-        "  Skipped: {} — no highlights for a player matching \"{}\"",
-        name, want
-    )
-}
-
-pub fn preview_bookmarking_only(name: impl Display, index: impl Display) -> String {
-    format!(
-        "  Bookmarking only {} (index {}) — the camera stays with the auto-director",
-        name, index
-    )
-}
-
-pub fn preview_saved(name: impl Display) -> String {
-    format!("  Saved: {}", name)
-}
-
-pub fn preview_write_failed(name: impl Display, err: impl Display) -> String {
-    format!("  Failed to write {}: {}", name, err)
-}
-
 // ── bin/cli.rs (dod-studio-cli, #237) ─────────────────────────────────────
 // The Markdown report's headings and table columns are the report's layout,
 // not messages, and stay in cli.rs; so does clap's `--help` text, which is the
@@ -1261,6 +1473,15 @@ pub fn cli_error(err: impl Display) -> String {
 
 pub fn cli_error_analyzing(path: impl Display, err: impl Display) -> String {
     format!("Error analyzing {}: {}", path, err)
+}
+
+/// A demo whose deaths came before their spawns: those lives are left out of
+/// the report's lifespans (#1998).
+pub fn cli_invalid_lifespans(path: impl Display, count: usize) -> String {
+    let lives = if count == 1 { "life" } else { "lives" };
+    format!(
+        "Warning: {path}: {count} {lives} left out of the lifespans (each death is stamped before its spawn)"
+    )
 }
 
 pub fn cli_analyzing_input(path: impl Display) -> String {
@@ -1327,14 +1548,6 @@ pub fn obs_recording_quality_not_set(profile: &str, err: impl Display) -> String
     )
 }
 
-pub fn obs_profile_created(profile: &str) -> String {
-    format!("🎬 **OBS** — created the `{profile}` profile (first run on this OBS install).")
-}
-
-pub fn obs_profile_switched(profile: &str) -> String {
-    format!("🎬 **OBS** — switched to profile `{profile}` (restored afterwards).")
-}
-
 pub fn obs_only_profile_applies_next_start(profile: &str) -> String {
     format!(
         "⚠️ **OBS** — `{profile}` is OBS's only profile, so its new recording settings \
@@ -1364,14 +1577,6 @@ pub fn obs_encoder_file_not_written(
     )
 }
 
-pub fn obs_scene_created(scene: &str) -> String {
-    format!("🎬 **OBS** — created the `{scene}` scene (first run in this scene collection).")
-}
-
-pub fn obs_scene_switched(scene: &str) -> String {
-    format!("🎬 **OBS** — switched to scene `{scene}` (restored afterwards).")
-}
-
 pub fn obs_audio_offset_set(source: &str, ms: i64) -> String {
     format!(
         "🎬 **OBS** — set `{source}`'s sync offset to {ms} ms, so its sound lines up with the picture."
@@ -1395,14 +1600,55 @@ pub fn obs_started_late(late_ms: impl Display, take_folder: impl Display) -> Str
     )
 }
 
+pub fn obs_waited_for_previous_stop(waited_ms: u128) -> String {
+    format!(
+        "**OBS** — waited {waited_ms} ms for OBS to finish the last recording before starting \
+         the next"
+    )
+}
+
+pub fn obs_waited_before_batch(waited_ms: u128) -> String {
+    format!("**OBS** — waited {waited_ms} ms for OBS to finish its last recording")
+}
+
+/// Why a start was given up on when OBS was still recording long after the
+/// last clip's stop (`ObsClient::start_record`): either OBS is far behind
+/// on encoding, or a recording was never stopped (a lost stop, or one
+/// started in OBS by hand), and the status can't tell which.
+pub fn obs_still_stopping(waited_secs: u64) -> String {
+    format!(
+        "OBS was still recording {waited_secs} s after the last clip's stop, so it would have \
+         ignored the next start. Either OBS is far behind on encoding (see its own log; lower \
+         the recording quality or resolution), or a recording is running in OBS that the batch \
+         did not stop (stop it in OBS). Then run the batch again"
+    )
+}
+
+pub fn obs_record_status_refused(e: impl Display) -> String {
+    format!(
+        "⚠️ **OBS** — could not ask whether the last recording has finished ({e}); starting \
+         the next anyway"
+    )
+}
+
+pub const OBS_START_CANCELLED: &str =
+    "cancelled while waiting for OBS to finish the last recording";
+
+pub const OBS_START_CANCELLED_LOG: &str =
+    "**OBS** — batch cancelled while waiting for OBS to finish the last recording; no next start";
+
 pub const OBS_BLOCK_STARTED_WHILE_RECORDING: &str = "⚠️ **OBS** — a new block started while still recording; closing the previous \
      take first. A `STOP_RECORD` marker was missed.";
 
-pub fn obs_lost_connection_salvaged(err: impl Display, video: impl Display) -> String {
+/// OBS's `StopRecord` failed at a clip's end and its file was salvaged
+/// (#2066): the recording had already ended, or the connection dropped.
+pub fn obs_stop_failed_salvaged(err: impl Display, video: impl Display) -> String {
     format!(
-        "⚠️ **OBS** — lost the connection mid-block ({err}). Salvaged \
-         `{video}`. It will be short and its last moment damaged, because the \
-         recording was cut off rather than stopped."
+        "⚠️ **OBS** — stopping the recording at the clip's end failed ({err}): \
+         OBS's recording had already ended, or the connection dropped. Salvaged \
+         `{video}` as a partial take: it ends where OBS's recording did (if the \
+         connection dropped, its last moment may be damaged), so it is not \
+         counted as captured."
     )
 }
 
@@ -1431,19 +1677,11 @@ pub fn obs_take_state_not_recorded(path: impl Display, err: impl Display) -> Str
 
 // ── game_config/cfg_warn.rs: activity log (#237) ───────────────────
 
-pub fn decal_flush_game_cfgs_set_values(found: impl Display) -> String {
-    format!(
-        "⚠️ **The game's own configs set values this pipeline depends on**: {found}. Nothing here \
-         changes them — they are yours. But `r_decals` decides how many decals the engine keeps, \
-         and the sweep is sized to it; `mirv_fov` decides what counts as on screen. Stating them \
-         in the app's Init Commands instead puts them where the pipeline can see them. The FOV \
-         above has been used for this capture; `r_decals` has not, because the pipeline's own pin \
-         runs after the config and would override it anyway."
-    )
-}
+// The game-configs line and its clauses live in `messages/game_cfgs_line.rs`.
 
 pub const DECAL_FLUSH_SKIPPED_NO_RING: &str = "⚠️ **Decal flush skipped** — Flush Decals Between Clips is on, but r_decals \
-     resolves to 0 (stated in Initial Commands, or the app's own configured default). \
+     resolves to 0 (stated in Initial Commands or a config they exec, in one of the game's configs, \
+     or the app's own configured default). \
      There is no ring to sweep. Capture continues; walls will not be cleaned between clips.";
 
 pub fn decal_flush_skipped_no_record_bounds(demo: impl Display) -> String {
@@ -1479,7 +1717,10 @@ pub const DECAL_FLUSH_EXPERIMENT_MAP_GEOMETRY_ONLY: &str = "🧪 **EXPERIMENT: `
      captured yet gets watched on a map somebody can watch. Unset the variable for a \
      normal capture.";
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one sentence whose every number is its own argument"
+)]
 pub fn decal_flush_summary(
     demo: impl Display,
     wall_stripped: impl Display,
@@ -1493,9 +1734,12 @@ pub fn decal_flush_summary(
     ring_limit: impl Display,
 ) -> String {
     format!(
-        "🧹 **Decal flush** on `{demo}`: stripped {wall_stripped} wall decals and {sprays_stripped} sprays outside {clips} clip(s); \
-         injected {injected} flush decals across {positions} of {positions_wanted} position(s) from {source}, in {bursts} burst(s); \
-         r_decals pinned to {ring_limit}."
+        "🧹 **Decal flush** on `{demo}`: stripped {wall_stripped} wall decals and {sprays_stripped} sprays outside {}; \
+         injected {injected} flush decals across {positions} of {} from {source}, in {}; \
+         r_decals pinned to {ring_limit}.",
+        counted(&clips, "clip", "clips"),
+        counted(&positions_wanted, "position", "positions"),
+        counted(&bursts, "burst", "bursts")
     )
 }
 
@@ -1524,8 +1768,9 @@ pub fn decal_flush_atlas_summary(
     available_note: &str,
 ) -> String {
     format!(
-        "🗺️ **Map coordinate store** for `{map}`: {known} coordinate(s) already known, {added} added by \
-         this demo, {total} now held{available_note}."
+        "🗺️ **Map coordinate store** for `{map}`: {} already known, {added} added by \
+         this demo, {total} now held{available_note}.",
+        counted(&known, "coordinate", "coordinates")
     )
 }
 
@@ -1546,10 +1791,12 @@ pub fn decal_flush_placed_from_geometry(
     camera_safe: impl Display,
 ) -> String {
     format!(
-        "🧱 **Placed from the map's own geometry** — {why}, so {candidates} point(s) were sampled off the \
+        "🧱 **Placed from the map's own geometry** — {why}, so {} {} sampled off the \
          map's world faces and {camera_safe} of those stayed clear of every in-clip camera. This source \
          owes nothing to where anyone shot or walked, which is what lets it cover a map the \
-         store has never seen."
+         store has never seen.",
+        counted(&candidates, "point", "points"),
+        plural(&candidates, "was", "were")
     )
 }
 
@@ -1578,9 +1825,17 @@ pub fn decal_flush_spots_close_to_camera(nearest: f32, preferred: f32) -> String
     )
 }
 
-pub fn decal_flush_may_be_on_camera(frames: impl Display, samples: impl Display) -> String {
+pub fn decal_flush_may_be_on_camera(
+    spots: impl Display,
+    frames: impl Display,
+    samples: impl Display,
+) -> String {
+    let (spots, fall) = (
+        plural(&spots, "spot", "spots"),
+        plural(&spots, "falls", "fall"),
+    );
     format!(
-        "⚠️ **Flush decals may be on camera** — the chosen spot(s) fall inside the camera cone \
+        "⚠️ **Flush decals may be on camera** — the chosen {spots} {fall} inside the camera cone \
          on {frames} of {samples} sampled in-clip frames. Review the takes."
     )
 }
@@ -1613,6 +1868,11 @@ pub fn could_not_create(path: impl std::fmt::Display, why: impl std::fmt::Displa
 
 pub fn could_not_write(path: impl std::fmt::Display, why: impl std::fmt::Display) -> String {
     format!("could not write {path}: {why}")
+}
+
+/// `could not read <path>: <why>`, a file that would not open or read.
+pub fn could_not_read(path: impl std::fmt::Display, why: impl std::fmt::Display) -> String {
+    format!("could not read {path}: {why}")
 }
 
 // ── crosshair_import.rs (#237) ────────────────────────────────────────────
@@ -1734,8 +1994,10 @@ pub fn demo_commands_past_end(
     first_command: impl std::fmt::Display,
 ) -> String {
     format!(
-        "⚠️ **{count} scheduled command(s) fell past the end of** `{demo}` ({frames} frames) **and were not written.** \
-         The highlights don't match this file. First: frame {first_tick} `{first_command}`."
+        "⚠️ **{} fell past the end of** `{demo}` ({frames} frames) **and {} not written.** \
+         The highlights don't match this file. First: frame {first_tick} `{first_command}`.",
+        counted(count, "scheduled command", "scheduled commands"),
+        plural(count, "was", "were")
     )
 }
 
@@ -1787,8 +2049,14 @@ pub fn agr_sound_move_failed(
 
 pub fn agr_sound_placed(placed: usize, agrs: usize) -> String {
     format!(
-        "🦴 **AGR sound** — {placed} of {agrs} `.agr` file(s) have their sound beside them as a \
-         `.wav` of the same name."
+        "🦴 **AGR sound** — {placed} of {agrs} `.agr` {} {} as a \
+         `.wav` of the same name.",
+        plural(agrs, "file", "files"),
+        plural(
+            placed,
+            "has its sound beside it",
+            "have their sound beside them"
+        )
     )
 }
 
@@ -1883,27 +2151,6 @@ pub fn post_roll_too_short(
     )
 }
 
-pub fn cleanup_session_junction_failed(
-    path: impl std::fmt::Display,
-    why: impl std::fmt::Display,
-) -> String {
-    format!("[cleanup] Failed to remove session_junction {path}: {why}")
-}
-
-pub fn cleanup_pool_junction_failed(
-    path: impl std::fmt::Display,
-    why: impl std::fmt::Display,
-) -> String {
-    format!("[cleanup] Failed to remove pool junction {path}: {why}")
-}
-
-pub fn cleanup_exit_trigger_failed(
-    path: impl std::fmt::Display,
-    why: impl std::fmt::Display,
-) -> String {
-    format!("[cleanup] Failed to remove exit_trigger {path}: {why}")
-}
-
 pub fn decal_flush_map_other_build(map: impl std::fmt::Display, wanted: u32, found: u32) -> String {
     format!(
         "⚠️ **Decal flush is ignoring `{map}`** — the map here is a different build than \
@@ -1968,6 +2215,15 @@ pub fn cleanup_primer_demo_failed(
     )
 }
 
+/// The `_preview.dem` copies an older Launch Preview patched, cleared
+/// (`shared::paths::remove_old_previews`, #2269).
+pub fn old_previews_removed(count: usize, dir: impl std::fmt::Display) -> String {
+    format!(
+        "🧹 **Cleanup** — removed {count} old Launch Preview cop{} from `{dir}`",
+        if count == 1 { "y" } else { "ies" }
+    )
+}
+
 pub fn cleanup_scratch_file_failed(
     name: impl std::fmt::Display,
     why: impl std::fmt::Display,
@@ -2021,8 +2277,73 @@ pub fn room_plan(one_at_a_time: usize, waits: usize, takes_counted: usize) -> St
         )
     };
     format!(
-        "[render-while-capturing] Plan: the clips don't all fit the capture drives at once, so {one_at_a_time} clip(s) go to drives with room for them one at a time; {wait_note}. That is the best case, with renders one clip behind: when they fall further behind, the batch also holds until they catch up"
+        "[render-while-capturing] Plan: the clips don't all fit the capture drives at once, so {} to drives with room for {} one at a time; {wait_note}. That is the best case, with renders one clip behind: when they fall further behind, the batch also holds until they catch up",
+        plural(
+            one_at_a_time,
+            "1 clip goes",
+            &format!("{one_at_a_time} clips go")
+        ),
+        plural(one_at_a_time, "it", "them")
     )
+}
+
+/// Live routing (#1489) is on for this batch: each clip records through a
+/// folder link of its own.
+pub fn live_routes_on(clips: usize) -> String {
+    format!(
+        "[render-while-capturing] {} written through a folder link of its own beside the game. A clip starts out on the drive the plan gave it; Studio sends it to another capture drive only when it can't record there: it can never fit, it is short of room until the clip recording before it is rendered, the batch holds for its room, or that drive can't be read",
+        plural(
+            clips,
+            "The clip is",
+            &format!("Each of the {clips} clips is")
+        )
+    )
+}
+
+/// Live routing (#1489) is off for this batch: a capture folder can't take a
+/// folder link from the game's folder.
+pub fn live_routes_off(dir: impl Display, e: impl Display) -> String {
+    format!(
+        "[render-while-capturing] Each clip keeps the capture drive the plan gave it: no folder link could be made from the game's folder to {dir} ({e}), so Studio can't send a clip to another drive mid-batch"
+    )
+}
+
+/// Live routing (#1489) is off for this batch: a capture folder isn't there
+/// and can't be made.
+pub fn live_routes_off_no_folder(dir: impl Display, e: impl Display) -> String {
+    format!(
+        "[render-while-capturing] Each clip keeps the capture drive the plan gave it: the capture folder {dir} isn't there and can't be made ({e}), so Studio can't send a clip to another drive mid-batch"
+    )
+}
+
+/// Live routing (#1489) is off for this batch: something that isn't a folder
+/// link has a clip link's name beside the game. The game makes such a real
+/// folder when it writes through a link that is gone.
+pub fn live_routes_off_in_the_way(path: impl Display) -> String {
+    format!(
+        "[render-while-capturing] Each clip keeps the capture drive the plan gave it: {path} is a real folder or file, not a folder link, and has the name a clip's link would take, so Studio can't send a clip to another drive mid-batch. Move it out of the game's folder (a take the game wrote there may be in it) to have Studio pick drives again"
+    )
+}
+
+/// A clip's own folder link (#1489) could not be made at batch start.
+pub fn take_link_failed(link: impl Display, target: impl Display, e: impl Display) -> String {
+    format!("Could not link {link} to the capture folder {target}: {e}")
+}
+
+/// The session folder a clip's link points at could not be made.
+pub fn take_link_folder_failed(folder: impl Display, e: impl Display) -> String {
+    format!("Could not make the capture session folder {folder} for the clips' folder links: {e}")
+}
+
+/// A clip's folder link (#1489) could not be removed when its batch ended.
+pub fn take_link_remove_failed(link: impl Display, e: impl Display) -> String {
+    format!("Could not remove the clip's folder link {link} beside the game: {e}")
+}
+
+/// A folder link call refused `path`: it is not a link, so nothing was
+/// changed through it.
+pub fn not_a_folder_link(path: impl Display) -> String {
+    format!("{path} is not a folder link (a real folder or file is there), so it was left alone")
 }
 
 pub fn agr_capture(fps: impl Display) -> String {

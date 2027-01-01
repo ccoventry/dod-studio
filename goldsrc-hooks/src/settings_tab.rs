@@ -1,6 +1,6 @@
 //! What the DoD Studio window's Settings tab lists (#899): every `ds_*`
 //! setting a player would change, grouped under the area its name says
-//! (`ds_hud_...` under HUD, CLAUDE.md "Console names"), and the two game
+//! (`ds_hud_...` under HUD, docs/hook_setting_rules.md "Console names"), and the two game
 //! cvars the tab always had.
 //!
 //! [`AREAS`] is the one list. `ui/Settings.res` is generated from it (the
@@ -18,8 +18,10 @@
 //! with a few values ([`Kind::Choice`]) or the HD styles built on disk
 //! ([`Kind::Styles`]).
 
-// The window is 32-bit only; a host build compiles the list for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the window is 32-bit only")
+)]
 
 use crate::names::console_name;
 
@@ -73,7 +75,7 @@ const fn choice(
 /// One heading and its rows. `pair` puts the next area beside this one, a
 /// column each, for two short areas. The DLL reads only the rows; the rest
 /// is the layout's.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code, reason = "the DLL reads only the rows"))]
 pub struct Area {
     /// The heading's control name, `Heading<key>`.
     pub key: &'static str,
@@ -107,6 +109,14 @@ const OWN_BLOOD: &[(&str, &str)] = &[
     ("2", "Most"),
     ("3", "Nearly all"),
     ("4", "All"),
+];
+const GUN_FOV: &[(&str, &str)] = &[
+    ("0", "The view's own"),
+    ("70", "70 (bigger)"),
+    ("80", "80"),
+    ("90", "90"),
+    ("100", "100"),
+    ("110", "110 (smaller)"),
 ];
 const FAST_LOAD: &[(&str, &str)] = &[
     ("0", "Off (slowest)"),
@@ -147,6 +157,11 @@ pub const AREAS: &[Area] = &[
                 "a spectated first-person view looks like the player's own recording.",
             ),
             check(
+                console_name!("spec_skip_recorded_gun_resets"),
+                "Skip the demo's gun resets",
+                "with Match on: a demo recorded on an HLTV no longer snaps the gun to idle mid-animation.",
+            ),
+            check(
                 console_name!("spec_deathcam"),
                 "Show the player's death cam",
                 "when the watched player dies, show the death cam their own recording shows.",
@@ -155,6 +170,21 @@ pub const AREAS: &[Area] = &[
                 console_name!("spec_hide_bars"),
                 "Hide the spectator bars",
                 "hide the spectator bars and everything on them.",
+            ),
+            check(
+                console_name!("spec_hud_below_bar"),
+                "HUD below the spectator bar",
+                "the objectives, timer, kill feed and minimap sit below the bar, not over it.",
+            ),
+            check(
+                console_name!("spec_fix_chase_culling"),
+                "Chase cameras show everyone",
+                "the chase cameras draw the players and models the game culls from the wrong spot.",
+            ),
+            check(
+                console_name!("spec_fix_stuck_pitch"),
+                "Fix the view stuck level",
+                "first person looks up and down whatever demo played before this one.",
             ),
             check(
                 console_name!("spec_hide_text"),
@@ -175,7 +205,7 @@ pub const AREAS: &[Area] = &[
             choice(
                 console_name!("spec_xray_show"),
                 "X-ray",
-                "players behind walls glow in their team's colour while a demo plays, like CS:GO's GOTV.",
+                "players behind walls, crates and doors show through them as soft shapes in their team's colour while a demo plays, like CS:GO's GOTV.",
                 XRAY,
             ),
         ],
@@ -197,14 +227,41 @@ pub const AREAS: &[Area] = &[
                 "hide the crosshair and keep it hidden.",
             ),
             check(
-                console_name!("hud_hide_voice_menus"),
-                "Hide the voice-command menus",
-                "hide the numbered voice-command and hand-signal menus a POV demo's player opened.",
+                console_name!("hud_ignore_pov_map_keys"),
+                "Ignore a POV demo's map keys",
+                "the recorder's +map presses can't hide the crosshair and the flag row.",
             ),
             check(
-                console_name!("hud_hide_hints"),
-                "Hide the hints and MG prompt",
-                "hide the auto-help hint box in the top-left corner and the machine gun's 'Deploy... to Reload!' prompt.",
+                console_name!("hud_hide_weapon_list"),
+                "Hide the weapon list (fast switch)",
+                "with hud_fastswitch 1, the weapon list doesn't show while a demo plays.",
+            ),
+            check(
+                console_name!("hud_crosshair_pixel_perfect"),
+                "Pixel-perfect crosshair",
+                // Short enough for the help line (see the test); the scaled-up
+                // case is in Commands.txt and the docs (#1740).
+                "at scale 1 gl_spriteblend does nothing; bold look: off",
+            ),
+            check(
+                console_name!("hud_crosshair_follow_dynamic"),
+                "Moving POV crosshair",
+                "POV demos: the red crosshair opens while the recorder runs.",
+            ),
+            check(
+                console_name!("hud_hide_command_menus"),
+                "Hide the command and voice menus",
+                "hide the menus on X, C, V and B in POV demos.",
+            ),
+            check(
+                console_name!("hud_hide_mg_hint"),
+                "Hide the MG reload prompt",
+                "hide the machine gun's 'Deploy... to Reload!' prompt.",
+            ),
+            check(
+                console_name!("hud_hints_follow_ah"),
+                "Demo hints follow my _ah",
+                "_ah 0 hides a demo's hint box; off: hints show as recorded.",
             ),
             check(
                 console_name!("hud_hide_teammate_info"),
@@ -250,7 +307,7 @@ pub const AREAS: &[Area] = &[
             ),
             check(
                 console_name!("hud_overview_hide_speaker"),
-                "No speaker icons on the overview",
+                "Hide speaker icons on the overview",
                 "leave the speaker icon off the players on the overview map.",
             ),
         ],
@@ -266,25 +323,36 @@ pub const AREAS: &[Area] = &[
                 "the gun in first person.",
             ),
             check(
-                console_name!("view_use_cl_bob"),
+                console_name!("view_follow_cl_bob"),
                 "Bob by your own cl_bob",
                 "the view and gun bob by your cl_bob settings, not the recorded bob.",
             ),
             check(
                 console_name!("view_hide_headshot_red_screen"),
-                "No red screen on head hits",
-                "no red screen when the player is hit in the head.",
+                "Hide the red screen on head hits",
+                "hide the red screen when the player is hit in the head.",
             ),
             check(
                 console_name!("view_hide_screen_shake"),
-                "No screen shake",
-                "no screen shake from grenades going off nearby.",
+                "Hide screen shake",
+                "hide the screen shake from grenades going off nearby.",
             ),
             choice(
                 console_name!("view_show_own_blood"),
                 "Own blood",
                 "show the player's own blood when they're hit (All is blocky up close).",
                 OWN_BLOOD,
+            ),
+            choice(
+                console_name!("view_gun_fov"),
+                "Gun field of view",
+                "draw the gun at its own field of view; the world keeps the view's.",
+                GUN_FOV,
+            ),
+            check(
+                console_name!("view_fix_dark_sprites"),
+                "Fix dark sprites",
+                "gl_spriteblend 0 at the first load no longer darkens sprites; set before a demo.",
             ),
         ],
     },
@@ -335,6 +403,21 @@ pub const AREAS: &[Area] = &[
                 console_name!("map_fix_old_build"),
                 "Fix demos on an older map build",
                 "demos recorded on an older build of the map: draw each piece the demo spawned, hide what today's map no longer has.",
+            ),
+            check(
+                console_name!("map_fix_dark_first_load"),
+                "Fix the dark first demo",
+                "pre-Anniversary: the session's first demo is no longer far too dark; acts as a map loads.",
+            ),
+            check(
+                console_name!("map_relight_on_gamma"),
+                "Gamma changes relight the map",
+                "pre-Anniversary: a brightness, gamma or lightgamma change relights the map at once.",
+            ),
+            check(
+                console_name!("map_fix_forcehltv_models"),
+                "Map models with dem_forcehltv",
+                "a POV demo played as HLTV draws the map's own models (sandbags, banisters).",
             ),
         ],
     },
@@ -616,349 +699,9 @@ pub const SCROLL_DOWN_COMMAND: &str = "settings_down";
 /// The layout `ui/Settings.res` holds, which only the tests write: the
 /// DLL loads the file (built in, or the copy in `dodstudio_ui`).
 #[cfg(test)]
-mod layout {
-    use super::*;
-
-    // Design pixels, as the pre-Anniversary window draws them; the 25th
-    // Anniversary build scales them with its menus.
-    const LEFT: i32 = 8;
-    const COLUMN: i32 = 254;
-    const CELL_WIDE: i32 = 246;
-    const LINE: i32 = 22;
-    const HEADING_TALL: i32 = 20;
-    const GAP: i32 = 6;
-    /// A dropdown's label takes this much of its cell; the box takes the rest.
-    const CHOICE_LABEL_WIDE: i32 = 104;
-    /// Where the scroll buttons sit: right of both columns.
-    const SCROLL_X: i32 = LEFT + 2 * COLUMN - 2;
-    const SCROLL_WIDE: i32 = 20;
-
-    /// The note at the top of the tab, on how its values are kept.
-    const NOTE: &str = "Kept for the next launch. Studio's Initial Commands still win.";
-    const NOTE_HELP: &str = "A change is saved to dodstudio_ui/settings.cfg, never config.cfg, and applied when the game starts. Studio's Initial Commands, and any .cfg they exec, run at every demo load and win for the session.";
-
-    fn control(out: &mut String, name: &str, fields: &[(&str, String)]) {
-        out.push_str(&format!("\t\"{name}\"\n\t{{\n"));
-        for (key, value) in fields {
-            out.push_str(&format!("\t\t\"{key}\"\t\t\"{value}\"\n"));
-        }
-        out.push_str("\t}\n");
-    }
-
-    fn place(kind: &str, name: &str, at: (i32, i32, i32, i32)) -> Vec<(&'static str, String)> {
-        vec![
-            ("ControlName", kind.to_string()),
-            ("fieldName", name.to_string()),
-            ("xpos", at.0.to_string()),
-            ("ypos", at.1.to_string()),
-            ("wide", at.2.to_string()),
-            ("tall", at.3.to_string()),
-            ("visible", "1".to_string()),
-            ("enabled", "1".to_string()),
-        ]
-    }
-
-    fn cell(out: &mut String, row: &Row, x: i32, y: i32) {
-        let name = format!("cvar_{}", row.cvar);
-        let help = format!("{}: {}", row.cvar, row.help);
-        match row.kind {
-            Kind::Check => {
-                let mut f = place("CheckButton", &name, (x, y, CELL_WIDE, LINE));
-                f.push(("labelText", row.label.to_string()));
-                f.push(("textAlignment", "west".to_string()));
-                f.push(("helptext", help));
-                control(out, &name, &f);
-            }
-            Kind::Choice(_) | Kind::Styles => {
-                let label = format!("label_{}", row.cvar);
-                let mut f = place("Label", &label, (x + 4, y, CHOICE_LABEL_WIDE - 4, LINE));
-                f.push(("labelText", row.label.to_string()));
-                f.push(("textAlignment", "west".to_string()));
-                f.push(("helptext", help.clone()));
-                control(out, &label, &f);
-                let mut f = place(
-                    "ComboBox",
-                    &name,
-                    (
-                        x + CHOICE_LABEL_WIDE,
-                        y + 1,
-                        CELL_WIDE - CHOICE_LABEL_WIDE,
-                        LINE - 2,
-                    ),
-                );
-                f.push(("editable", "0".to_string()));
-                f.push(("helptext", help));
-                control(out, &name, &f);
-            }
-        }
-    }
-
-    fn heading(out: &mut String, area: &Area, x: i32, y: i32, wide: i32) {
-        let name = format!("Heading{}", area.key);
-        let mut f = place("Label", &name, (x, y, wide, HEADING_TALL));
-        f.push(("labelText", area.title.to_string()));
-        f.push(("textAlignment", "west".to_string()));
-        control(out, &name, &f);
-    }
-
-    /// `ui/Settings.res`, from [`AREAS`]: the note, then each area's heading
-    /// and its rows two to a line (a paired area takes a column each), then
-    /// Reset, and the scroll buttons beside it all.
-    pub(super) fn settings_res() -> String {
-        let mut out = String::from("\"dodstudio_ui/Settings.res\"\n{\n");
-        let mut f = place("Label", "Note", (LEFT, 4, 2 * COLUMN - GAP, HEADING_TALL));
-        f.push(("labelText", NOTE.to_string()));
-        f.push(("textAlignment", "west".to_string()));
-        f.push(("helptext", NOTE_HELP.to_string()));
-        control(&mut out, "Note", &f);
-        let mut y = 4 + HEADING_TALL + GAP;
-        let mut areas = AREAS.iter();
-        while let Some(area) = areas.next() {
-            if area.pair
-                && let Some(other) = areas.next()
-            {
-                let mut bottom = y;
-                for (column, a) in [area, other].into_iter().enumerate() {
-                    let x = LEFT + column as i32 * COLUMN;
-                    heading(&mut out, a, x, y, CELL_WIDE);
-                    let mut row_y = y + HEADING_TALL;
-                    for row in a.rows {
-                        cell(&mut out, row, x, row_y);
-                        row_y += LINE;
-                    }
-                    bottom = bottom.max(row_y);
-                }
-                y = bottom + GAP;
-                continue;
-            }
-            heading(&mut out, area, LEFT, y, 2 * COLUMN - GAP);
-            y += HEADING_TALL;
-            for pair in area.rows.chunks(2) {
-                for (column, row) in pair.iter().enumerate() {
-                    cell(&mut out, row, LEFT + column as i32 * COLUMN, y);
-                }
-                y += LINE;
-            }
-            y += GAP;
-        }
-        let mut f = place("Button", "ResetSettingsButton", (LEFT, y, 128, 24));
-        f.push(("labelText", "Reset to defaults".to_string()));
-        f.push(("textAlignment", "center".to_string()));
-        f.push(("Command", "reset_settings".to_string()));
-        f.push((
-            "helptext",
-            "Put every setting changed here back to its default, and forget the saved values."
-                .to_string(),
-        ));
-        control(&mut out, "ResetSettingsButton", &f);
-        for (name, command, text, at_y) in [
-            (SCROLL_UP, SCROLL_UP_COMMAND, "▲", 4),
-            (SCROLL_DOWN, SCROLL_DOWN_COMMAND, "▼", 218),
-        ] {
-            let mut f = place("Button", name, (SCROLL_X, at_y, SCROLL_WIDE, LINE));
-            f.push(("labelText", text.to_string()));
-            f.push(("textAlignment", "center".to_string()));
-            f.push(("Command", command.to_string()));
-            f.push((
-                "helptext",
-                "Scroll the settings (the mouse wheel does too).".to_string(),
-            ));
-            control(&mut out, name, &f);
-        }
-        out.push_str("}\n");
-        out
-    }
-}
+#[path = "settings_tab_layout_tests.rs"]
+mod layout;
 
 #[cfg(test)]
-mod tests {
-    use super::layout::settings_res;
-    use super::*;
-
-    const SETTINGS_RES: &str = include_str!("../ui/Settings.res");
-    const COMMANDS_TXT: &str = include_str!("../ui/Commands.txt");
-
-    /// `ui/Settings.res` is [`settings_res`]'s output. Run with
-    /// `DS_WRITE_SETTINGS_RES=1` to write it after changing [`AREAS`].
-    #[test]
-    fn the_settings_layout_is_generated_from_the_list() {
-        let want = settings_res();
-        if std::env::var_os("DS_WRITE_SETTINGS_RES").is_some() {
-            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/ui/Settings.res");
-            std::fs::write(path, &want).expect("write ui/Settings.res");
-            return;
-        }
-        assert!(
-            SETTINGS_RES.replace('\r', "") == want,
-            "ui/Settings.res is out of date: run `DS_WRITE_SETTINGS_RES=1 cargo test -p goldsrc-hooks settings_tab`"
-        );
-    }
-
-    /// The settings `ui/Commands.txt` lists: a name and one value.
-    fn listed_settings() -> Vec<&'static str> {
-        COMMANDS_TXT
-            .lines()
-            .filter_map(|l| l.strip_prefix("  "))
-            .filter(|l| !l.starts_with(' '))
-            .filter_map(|l| {
-                let (name, args) = l.split_once(' ')?;
-                let value = matches!(args, "0/1" | "<ms>" | "<name>" | "0/1/<ms>")
-                    || args
-                        .strip_prefix("0-")
-                        .is_some_and(|n| n.parse::<u8>().is_ok());
-                (name.starts_with(console_name!("")) && value).then_some(name)
-            })
-            .collect()
-    }
-
-    /// A setting a PR adds to `Commands.txt` needs a row here (or a reason
-    /// in [`LEFT_OUT`]), so the tab never falls behind again.
-    #[test]
-    fn every_listed_setting_is_on_the_tab_or_left_out_on_purpose() {
-        let listed = listed_settings();
-        assert!(listed.len() > 30, "{listed:?}");
-        for name in &listed {
-            let left_out = LEFT_OUT.iter().any(|l| name.starts_with(l));
-            assert!(
-                left_out || row(name).is_some(),
-                "{name} is in Commands.txt but not on the Settings tab: add a row to settings_tab::AREAS"
-            );
-        }
-        for row in rows().filter(|r| r.cvar.starts_with(console_name!(""))) {
-            assert!(
-                listed.contains(&row.cvar),
-                "{} is on the Settings tab but not a setting in Commands.txt",
-                row.cvar
-            );
-        }
-        assert!(row(console_name!("spec_lock")).is_none());
-        assert!(row(console_name!("hud_hide_hints")).is_some());
-    }
-
-    /// Each row's area is the word after the prefix, as the names are
-    /// grouped (#555).
-    #[test]
-    fn every_row_sits_under_its_names_area() {
-        for area in AREAS {
-            let word = match area.key {
-                "Spec" => "spec_",
-                "Hud" => "hud_",
-                "View" => "view_",
-                "Player" => "player_",
-                "Map" => "map_",
-                "Sound" => "sound_",
-                "Demo" => "demo_",
-                "Ui" => "ui_",
-                "Hd" => "hd_",
-                other => panic!("no area word for {other}"),
-            };
-            for row in area.rows {
-                let own = row
-                    .cvar
-                    .strip_prefix(console_name!(""))
-                    .is_some_and(|rest| rest.starts_with(word));
-                let game = !row.cvar.starts_with(console_name!(""));
-                assert!(own || game, "{} is under {}", row.cvar, area.title);
-            }
-        }
-    }
-
-    #[test]
-    fn every_row_is_listed_once() {
-        let names: Vec<&str> = rows().map(|r| r.cvar).collect();
-        for name in &names {
-            assert_eq!(names.iter().filter(|n| *n == name).count(), 1, "{name}");
-        }
-    }
-
-    #[test]
-    fn a_dropdown_shows_its_value_or_the_value_itself() {
-        assert_eq!(choice_text(FAST_LOAD, "1"), "8 ms (default)");
-        assert_eq!(choice_text(FAST_LOAD, "16.000000"), "16 ms (choppy)");
-        assert_eq!(choice_text(FAST_LOAD, "12"), "12");
-        assert_eq!(choice_value(FAST_LOAD, "33 ms (choppier)"), Some("33"));
-        assert_eq!(choice_value(FAST_LOAD, "12"), None);
-        assert_eq!(
-            choice_text(&[("ultrasharp", "ultrasharp")], "UltraSharp"),
-            "ultrasharp"
-        );
-    }
-
-    #[test]
-    fn a_pick_sets_the_cvar_and_the_cvar_moves_the_dropdown() {
-        // First look: show the cvar's value.
-        assert_eq!(
-            settle_choice("", None, "Off", 0),
-            (ChoiceStep::Show, SHOW_WAIT)
-        );
-        // The user picked another entry.
-        assert_eq!(
-            settle_choice("Most", Some("All"), "All", 0),
-            (ChoiceStep::Picked, 0)
-        );
-        // The cvar changed elsewhere.
-        assert_eq!(
-            settle_choice("All", Some("All"), "Most", 0),
-            (ChoiceStep::Show, SHOW_WAIT)
-        );
-        assert_eq!(
-            settle_choice("All", Some("All"), "All", 0),
-            (ChoiceStep::Nothing, 0)
-        );
-    }
-
-    /// A box that takes its new text late isn't read as the user picking
-    /// the old entry, which would set the cvar back.
-    #[test]
-    fn a_dropdown_that_shows_late_is_not_a_pick() {
-        // "Most" was asked for; it still says "All".
-        assert_eq!(
-            settle_choice("All", Some("Most"), "Most", 30),
-            (ChoiceStep::Wait, 29)
-        );
-        // It caught up.
-        assert_eq!(
-            settle_choice("Most", Some("Most"), "Most", 29),
-            (ChoiceStep::Nothing, 0)
-        );
-        // It never did: what it shows stands, no cvar set.
-        assert_eq!(
-            settle_choice("All", Some("Most"), "Most", 1),
-            (ChoiceStep::Nothing, 0)
-        );
-    }
-
-    #[test]
-    fn the_style_list_holds_what_is_built_the_one_in_use_and_the_default() {
-        let found = [
-            "remacri".to_string(),
-            "overrides".to_string(),
-            "Plain".to_string(),
-        ];
-        assert_eq!(
-            style_choices(&found, "mine", "ultrasharp"),
-            ["mine", "plain", "remacri", "ultrasharp"]
-        );
-        assert_eq!(
-            style_choices(&[], "ultrasharp", "ultrasharp"),
-            ["ultrasharp"]
-        );
-    }
-
-    #[test]
-    fn the_layout_fits_two_columns_and_the_scroll_buttons() {
-        let res = settings_res();
-        let widest = res
-            .split("\"xpos\"")
-            .skip(1)
-            .zip(res.split("\"wide\"").skip(1))
-            .map(|(x, w)| {
-                let n = |s: &str| s.split('"').nth(1).unwrap().parse::<i32>().unwrap();
-                n(x) + n(w)
-            })
-            .max()
-            .unwrap();
-        // The tab is 542 wide in the default window.
-        assert!(widest <= 534, "{widest}");
-    }
-}
+#[path = "settings_tab_tests.rs"]
+mod tests;

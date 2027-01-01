@@ -21,6 +21,40 @@ download `DoD.Studio_<version>_x64-setup.exe` and run it. Windows 10 or 11, 64-b
 - Just want stats from one demo? The **[web analyzer](https://ccoventry.github.io/dod-studio/)**
   reads a demo in your browser, with nothing to install.
 
+### If Windows warns you
+
+DoD Studio isn't code-signed, so Windows can't tell who made it and may warn
+you. Only go past a warning if your installer came from this project's
+[Releases page](https://github.com/ccoventry/dod-studio/releases).
+
+- **"isn't commonly downloaded"** in Edge: Edge holds the installer until you
+  choose. If it came from that page, choose **Keep**. If not, choose
+  **Delete** and download it there.
+- **"Windows protected your PC"** when you run the installer: Windows shows
+  this for a program it doesn't recognize. If yours came from that page, click
+  **More info**, then **Run anyway**. If not, delete it and download it there.
+- **Smart App Control** (Windows 11, when it is on) can block DoD Studio, with
+  no way to allow just one program. Turning it off lowers the protection for
+  every program on the PC, so that choice is yours. The
+  [web analyzer](https://ccoventry.github.io/dod-studio/) works either way.
+- **Your antivirus** may warn about `dodstudio_goldsrc_hooks.dll`, or move it
+  to quarantine. DoD Studio loads that file into the game to change how demos
+  play back, and some malware loads DLLs the same way. If your installer
+  came from the Releases page, you can restore the file. If you're not sure,
+  leave it there: DoD Studio still starts the game, but without its in-game
+  features and without its own guard against joining a server by mistake, and
+  it won't capture clips until the file is back. Never
+  join a server from that game ([Staying VAC-safe](#staying-vac-safe)). Take a
+  warning about any other file seriously.
+
+To check a download, compare its SHA-256 with the one under **Assets** on the
+Releases page. In PowerShell:
+`Get-FileHash "$HOME\Downloads\DoD.Studio_<version>_x64-setup.exe"`.
+Capital or small letters and the `sha256:` in front don't matter; if anything
+else differs, don't run it.
+When DoD Studio updates itself it checks the project's own signature on the
+download, and refuses one without it.
+
 ## What you need
 
 - **Day of Defeat on Steam.** Pre-Anniversary and 25th Anniversary are both
@@ -49,14 +83,15 @@ page keeps a checklist until the required items are set.
 - **Make clips look right:** an in-game DoD Studio window, spectating that looks
   like POV (gun animations, gunshots, crosshair, scope), a bigger kill feed
   with sharper icons, and switches that hide the scoreboard, spectator bars,
-  voice menus, the red head-hit screen and more. Command profiles such as
-  **Clean clips** set them in one go.
+  command and voice menus, the red head-hit screen and more. Command profiles
+  such as **Clean clips** set them in one go.
 - **HD textures:** AI-upscaled map textures, models, sprites, HUD icons and
   skies, built from the HD Textures page.
 - **Players:** give each player their own spray and crosshair in your clips.
 - **Demo tools:** a match analyzer (scoreboard, kills on the map, flags, chat,
-  rounds), and an auditor that renames demos, splits demos that span several
-  maps, and finds duplicates across every drive.
+  rounds), and **Repair** and **Split** for demos that are damaged or span
+  several maps. An auditor that renames demos and finds duplicates across every
+  drive is still being tested, so its tab is greyed out in released versions.
 
 The full list for each release is on the
 [Releases page](https://github.com/ccoventry/dod-studio/releases), and every
@@ -84,14 +119,16 @@ Every launch route and what protects it: [`docs/vac_safety.md`](docs/vac_safety.
 
 ## Use at your own risk
 
-Everything DoD Studio does happens offline. It plays demos in a game it
-started itself, never joins a server, and starts that game with HLAE's connect
-warning and the hook DLL's own connect refusal in place. As Valve describes
-VAC, it acts when a game connects to a VAC-secured server, so a game that never
-joins one has nothing to be banned for. Valve publishes that rule, not what VAC
-checks or when it bans, so nobody can promise that a given tool is safe, and
-what happens once you connect from a game with the DLL loaded, or load it into
-the game you play online with, is outside this project's control.
+DoD Studio plays demos in a game it started itself and never joins a server on
+its own. It starts that game with HLAE's connect warning and the hook DLL's own
+connect refusal in place, which lets through only an HLTV proxy that says VAC
+is off. What DoD Studio itself uses the internet for is under
+[Privacy](#privacy). As Valve describes VAC, it acts when a game connects to a
+VAC-secured server, so a game that never joins one has nothing to be banned
+for. Valve publishes that rule, not what VAC checks or when it bans, so nobody
+can promise that a given tool is safe, and what happens once you connect from a
+game with the DLL loaded, or load it into the game you play online with, is
+outside this project's control.
 
 The same goes for your files. The app reads demos and never moves or deletes
 one unless you asked it to and it said so first. That is best effort, not a
@@ -114,17 +151,92 @@ into your browser yourself:
 
 Read them before you decide what to run.
 
+## Privacy
+
+DoD Studio has no accounts, no ads and no usage tracking, and it never uploads
+your demos, clips or settings files. It uses the internet for these things only:
+
+- **Updates.** When it starts, and every few hours while it is open, it asks
+  GitHub whether a new version is out. What's new reads the release notes there
+  too. To stop both, untick **Automatically Check on Startup** under
+  Help › Check for Updates.
+- **HLAE's newest version.** Once a day at most, it asks GitHub which HLAE is
+  the newest, so that Setup can tell you if yours is older. The request says
+  nothing about you, your PC or your HLAE, and DoD Studio never downloads or
+  updates HLAE itself. To stop it, untick **Look for a Newer HLAE** under
+  Help › Check for Updates.
+- **Downloads you ask for.** An update comes from GitHub, a missing map or its
+  textures from KTP's map server, and the HD Textures tools from GitHub and
+  Python's own sites.
+- **Links and servers you pick.** A link opens in your browser. If you try to
+  join a server from the game, DoD Studio first asks that server whether it is
+  an HLTV proxy.
+- **Reports you send**, and only those.
+
+Every site or server it reaches sees your internet address, as any website does.
+
+### What a report holds
+
+You write a report under **Help › Report a problem / Suggest something**. After
+a crash DoD Studio asks if you want to report it, and you can turn that off.
+Nothing is sent until you press **Send now**, and **See what is in it** opens
+its text and logs before that.
+
+- **What goes:** what you wrote, the versions of DoD Studio, the game, HLAE and
+  Windows, and the logs you leave ticked. After a crash, also where in the
+  program it happened. Your Discord name goes only if you type it in for a
+  reply.
+- **In the logs:** what DoD Studio and the game did today and yesterday, with
+  demo, map and player names.
+- **The game's console log:** what the console showed in the last game DoD Studio
+  started, with any chat and server addresses in it. It is ticked for you only
+  when the problem was in the game or in a capture. Games started outside DoD
+  Studio, such as from Steam, are left out.
+- **Taken out of the logs first:** your Windows user name, your PC name, email
+  addresses, sign-in tokens and folder paths (`D:\Videos\Match 1\a.mp4` becomes
+  `a.mp4`). It can miss one now and then, so look before you send.
+- **Passwords:** DoD Studio doesn't write your passwords to its logs. The game's
+  console can show one, like after `rcon_password` or in chat, and it is hidden
+  where DoD Studio recognizes it. One written another way can stay, so look
+  before you send.
+- **Crash dumps:** a copy of the program's memory. DoD Studio hides your Windows
+  user name, your PC name, email addresses, passwords and sign-in tokens where it
+  recognizes them, but a dump can hold anything that was in memory. A dump is
+  never ticked for you. Tick one only when asked.
+- **Where it goes:** through a small relay at Cloudflare to a private project at
+  [Sentry](https://sentry.io), a service for collecting reports. Only the people
+  who work on DoD Studio can read it there. Your internet address is not kept
+  with it.
+- **For how long:** at most 90 days, then Sentry deletes it. To have a report
+  deleted sooner, ask in a
+  [GitHub issue](https://github.com/ccoventry/dod-studio/issues) with its report
+  ID and nothing else from it, since anyone can read the issue. DoD Studio shows
+  the ID when the report is sent and writes it in its activity log.
+
+A report that can't be sent waits on your PC, and DoD Studio tries again each
+time it starts. After two weeks it gets one last try and is then deleted. If you
+no longer want it sent, delete it in the report window before you close DoD
+Studio.
+
+**Save report…** sends nothing. It saves a `.zip` on your PC for you to pass on
+yourself. The same things are taken out of its logs, but the folder paths stay
+in. If you attach it to a GitHub issue, anyone can download it. **Open a GitHub
+issue** opens GitHub's page in your browser with what you wrote and the versions
+filled in. It is posted only when you press Submit there.
+
 ## Documentation
 
 - [Use at your own risk](#use-at-your-own-risk): what can go wrong, and who
   carries it.
+- [Privacy](#privacy): what DoD Studio uses the internet for, and what a report
+  you send holds.
 - [`docs/vac_safety.md`](docs/vac_safety.md): every way the game gets started,
   and what keeps each one away from VAC-secured servers.
 - [`docs/features.md`](docs/features.md): what the app does, page by page.
 - [`docs/dodstudio_commands.md`](docs/dodstudio_commands.md): every in-game
   `ds_*` console command and setting, with its default.
-- [Wiki](https://github.com/ccoventry/dod-studio/wiki): the same commands
-  list, and links back here.
+- [Wiki](https://github.com/ccoventry/dod-studio/wiki): a page for each
+  in-game command and setting, in sections, with a line to copy.
 - [Releases](https://github.com/ccoventry/dod-studio/releases): what changed in
   each version.
 
@@ -142,7 +254,8 @@ For developers:
   [`analysis/examples/`](analysis/examples/README.md),
   [`studio/`](studio/README.md), [`studio/tests/e2e/`](studio/tests/e2e/README.md),
   [`web-analyzer/`](web-analyzer/README.md), [`dem-patch/`](dem-patch/README.md),
-  [`test-fixtures/`](test-fixtures/README.md), [`blender/`](blender/README.md) and
+  [`test-fixtures/`](test-fixtures/README.md), [`blender/`](blender/README.md),
+  [`relay/`](relay/README.md) and
   [`goldsrc-hooks/tools/hd/`](goldsrc-hooks/tools/hd/README.md).
 - Bugs and planned work are in
   [GitHub Issues](https://github.com/ccoventry/dod-studio/issues).
@@ -163,7 +276,7 @@ before judging the codebase by whichever part you happen to open.
 | `dod/` — DoD 1.3 message parsers | **Stable** | Hand-written parsers for the mod's user messages. No public library covers this layer. |
 | `analysis/` — match analytics | **Stable** | Players, scoreboard, kills, rounds, chat, survival times, highlights. Validated across 624 demos; derived kill counts reconcile exactly with the game server's own frag counter for ~75% of players and within one kill for ~90%. |
 | `dem-patch/` — demo reader/writer | **Stable** | Vendored fork of the [`dem`](https://github.com/khanghugo/dem) crate. See *Why the fork* below. |
-| `hl-demo-auditor/` — duplicate finder | **Stable** | Small, self-contained. The app's Demo Auditor builds on it. |
+| `hl-demo-auditor/` — duplicate finder | **Stable** | Small, self-contained. The app's Demo Auditor builds on it; released versions have that page switched off while it is being tested. |
 | `native/` — capture engine & patcher | **Active development** | Capture planning, batch scheduling, take management and FFmpeg. Changes often. |
 | `goldsrc-hooks/` — in-game DLL | **Active development** | The `ds_*` console surface, HLTV fixes, HUD control and HD textures, on both engine builds. See its [README](goldsrc-hooks/README.md). |
 | `studio/` — Tauri desktop app | **Released, changing fast** | Ships as DoD Studio. Expect new features and UI changes between releases. |
@@ -183,18 +296,16 @@ If you are here to look at demo parsing or stats extraction, `dod/` and
     goldsrc-hooks/    32-bit DLL injected into hl.exe: HLTV fixes, HUD control, HD textures
     studio/           Tauri v2 + Vite frontend
     web-analyzer/     analysis/ compiled to wasm, browser-based demo viewer
+    relay/            Cloudflare Worker that passes a sent report on to Sentry
     blender/          scripts that rebuild an HLAE .agr take in Blender (the Blender page runs them)
     test-fixtures/    the real demo and data files CI's tests read
 
 ### Quick start
 
-Analyse a demo and print match analytics:
+Compare the first frames of two demos, a primer and a chain (a dev probe; it takes
+both demos on the command line and exits with a usage line otherwise):
 
-    cargo run -p analysis --bin parse_demo -- path/to/demo.dem
-
-Headless preview CLI (accepts a demo or a folder):
-
-    cargo run -p native --bin preview_cli -- path/to/demo-or-folder
+    cargo run -p analysis --bin parse_demo -- primer.dem chain.dem
 
 Check demos for silently lost frames, one line each, non-zero exit if any is
 broken (#41; see `docs/goldsrc_demo_salvage.md`):

@@ -12,7 +12,10 @@
 //! again, as if there were no older entry. A bump with no step simply has no
 //! upgrade: its old entries are a miss, as before upgrades existed.
 
+use crate::kill::lands_from_the_life_before;
+use crate::mortality::MortalityChange;
 use crate::objective::recount_cancels;
+use crate::time::GameTime;
 use crate::{CaptureAttempt, Connection, KillPosition, PlayerGlobalId};
 use serde::Deserialize;
 use serde_json::Value;
@@ -30,8 +33,11 @@ pub enum Upgrade {
 
 /// One step: rewrites an entry's `analysis` from schema `from` to `to`.
 pub struct Migration {
+    /// Schema version the step reads.
     pub from: u32,
+    /// Schema version the step writes.
     pub to: u32,
+    /// Rewrites the entry in place and says whether it worked.
     pub upgrade: fn(&mut Value) -> Upgrade,
 }
 
@@ -88,6 +94,23 @@ pub const MIGRATIONS: &[Migration] = &[
         to: 19,
         upgrade: v18_to_v19,
     },
+    Migration {
+        from: 19,
+        to: 20,
+        upgrade: v19_to_v20,
+    },
+    // No step to 21 (#448): how far each player walked comes from the demo's
+    // entity snapshots, which no entry keeps. The steps above stay for the day
+    // a later step chains from 26; until then a shipped build upgrades nothing.
+    // No step to 22 (#2297): where a connection stall stops a POV demo comes
+    // from its entity updates, which no entry keeps.
+    // No step to 23 or 24 (#621): the rounds and the zoom around a kill, and
+    // the bullet holes and the brush entities a wallshot is told from, aren't
+    // kept either.
+    // No step to 25 (#2364): when a player left the server alive comes from
+    // the demo's user-info updates, which no entry keeps.
+    // No step to 26 (#621): where the view pointed before a shot comes from
+    // the demo's frames, which no entry keeps.
 ];
 
 const NO_HEADER_CHECKSUM: &str = "an HLTV demo's map build is in its server info";
@@ -102,9 +125,38 @@ fn steps() -> &'static [Migration] {
     MIGRATIONS
 }
 
+/// What the cache's tests run on unless they ask otherwise: [`MIGRATIONS`]
+/// itself, plus one step to the current schema that changes nothing when the
+/// real table has none (right after a bump with no step: v26, #621), so tests
+/// of the upgrade plumbing keep a schema that upgrades. Built from the real
+/// table, never a copy of it, so a real step added later is the one tested.
+#[cfg(test)]
+fn test_default() -> &'static [Migration] {
+    static TABLE: std::sync::OnceLock<Vec<Migration>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table: Vec<Migration> = MIGRATIONS
+            .iter()
+            .map(|m| Migration {
+                from: m.from,
+                to: m.to,
+                upgrade: m.upgrade,
+            })
+            .collect();
+        let last = table.last().map_or(0, |m| m.to);
+        if last < super::SCHEMA_VERSION {
+            table.push(Migration {
+                from: last,
+                to: super::SCHEMA_VERSION,
+                upgrade: |_| Upgrade::Done,
+            });
+        }
+        table
+    })
+}
+
 #[cfg(test)]
 thread_local! {
-    static TEST_STEPS: std::cell::Cell<&'static [Migration]> = const { std::cell::Cell::new(MIGRATIONS) };
+    static TEST_STEPS: std::cell::Cell<&'static [Migration]> = std::cell::Cell::new(test_default());
 }
 
 #[cfg(test)]
@@ -129,6 +181,13 @@ impl Drop for StepsGuard {
 #[cfg(test)]
 pub(crate) fn use_steps(table: &'static [Migration]) -> StepsGuard {
     StepsGuard(TEST_STEPS.with(|t| t.replace(table)))
+}
+
+/// The steps this thread uses, for threads the cache starts itself (the
+/// rescan estimate's, #1714) to take on with [`use_steps`].
+#[cfg(test)]
+pub(crate) fn this_threads_steps() -> &'static [Migration] {
+    steps()
 }
 
 /// v7 upgraded by the real steps as far as they go (v13), standing in for a
@@ -417,6 +476,57 @@ fn v18_to_v19(analysis: &mut Value) -> Upgrade {
     Upgrade::Done
 }
 
+const PROJECTILE_AT_RESPAWN: &str =
+    "a kill streak holds a grenade or rocket kill landing as its player respawned";
+
+/// #1591: a grenade or rocket kill landing right after its killer's respawn
+/// joins the life it was fired in. v19 put it in the new life's streak,
+/// anywhere in it (a kill made in the new life can come first), so an entry
+/// with such a kill in any streak can differ; every other entry is what v20
+/// writes. Moving the kill in place would mean redoing `kill.rs`'s slot
+/// split too, so the few entries that differ are read again.
+fn v19_to_v20(analysis: &mut Value) -> Upgrade {
+    let Some(players) = analysis.pointer("/state/players").and_then(Value::as_array) else {
+        return Upgrade::NeedsReparse(MALFORMED);
+    };
+    for player in players {
+        let mortality = player
+            .get("mortality")
+            .map(Vec::<MortalityChange>::deserialize);
+        let Some(Ok(mortality)) = mortality else {
+            return Upgrade::NeedsReparse(MALFORMED);
+        };
+        let Some(streaks) = player.get("kill_streaks").and_then(Value::as_array) else {
+            return Upgrade::NeedsReparse(MALFORMED);
+        };
+        for streak in streaks {
+            let Some(kills) = streak.get("kills").and_then(Value::as_array) else {
+                return Upgrade::NeedsReparse(MALFORMED);
+            };
+            for kill in kills {
+                let time = kill.get(0).map(GameTime::deserialize);
+                let weapon = kill.get(1).map(dod::Weapon::deserialize);
+                let (Some(Ok(time)), Some(Ok(weapon))) = (time, weapon) else {
+                    return Upgrade::NeedsReparse(MALFORMED);
+                };
+                if weapon.is_projectile() && lands_at_a_respawn(&mortality, &time) {
+                    return Upgrade::NeedsReparse(PROJECTILE_AT_RESPAWN);
+                }
+            }
+        }
+    }
+    Upgrade::Done
+}
+
+/// Whether a kill at `time` lands right after one of the player's respawns,
+/// as `kill.rs` now puts in the life before.
+fn lands_at_a_respawn(mortality: &[MortalityChange], time: &GameTime) -> bool {
+    mortality.windows(2).any(|pair| match pair {
+        [death, spawn] => lands_from_the_life_before(death, spawn, time),
+        _ => false,
+    })
+}
+
 /// A playback time over this many times the server-clock span is suspect.
 const INFLATED_PLAYBACK_RATIO: f64 = 1.5;
 
@@ -436,48 +546,6 @@ fn duration_secs(value: &Value) -> Option<f64> {
 /// time.
 fn has_no_playback_time(time: f64, frames: f64) -> bool {
     time <= 0.0 && frames > 0.0
-}
-
-/// How much of an entry's start [`needs_full_parse_from_head`] reads: the
-/// stamp, `file_info` (a path) and the first fields of `demo_info`.
-pub const HEAD_PEEK_LEN: usize = 4096;
-
-/// Whether an entry from schema `version` is known, from its first
-/// [`HEAD_PEEK_LEN`] bytes, to need a full parse instead of an upgrade, so an
-/// estimate can price it right without reading megabytes (#1539). Two steps
-/// re-parse what the head shows, both from fields `demo_info` writes before
-/// the first 4 KB ends:
-/// - a v16 HLTV entry (`demo_info.map_checksum` 0), re-parsed by
-///   [`v16_to_v17`];
-/// - a v16 or v17 entry with frames but no playback time, re-parsed by
-///   [`v17_to_v18`] (#1541).
-pub fn needs_full_parse_from_head(version: u32, head: &[u8]) -> bool {
-    const ZERO_HEADER_CHECKSUM: &[u8] = b"\"map_checksum\":0,";
-    let hltv_without_checksum = || {
-        head.windows(ZERO_HEADER_CHECKSUM.len())
-            .any(|w| w == ZERO_HEADER_CHECKSUM)
-    };
-    let without_playback_time = || match (
-        head_number(head, b"\"playback_time\":"),
-        head_number(head, b"\"playback_frames\":"),
-    ) {
-        (Some(time), Some(frames)) => has_no_playback_time(time, frames),
-        _ => false,
-    };
-    match version {
-        16 => hltv_without_checksum() || without_playback_time(),
-        17 => without_playback_time(),
-        _ => false,
-    }
-}
-
-/// The number after `key` in an entry's head (compact JSON), when it is
-/// there whole.
-fn head_number(head: &[u8], key: &[u8]) -> Option<f64> {
-    let at = head.windows(key.len()).position(|w| w == key)? + key.len();
-    let rest = head.get(at..)?;
-    let end = rest.iter().position(|&b| b == b',' || b == b'}')?;
-    std::str::from_utf8(&rest[..end]).ok()?.parse().ok()
 }
 
 #[cfg(test)]
@@ -565,16 +633,127 @@ mod tests {
     /// kills, chat and captures were the replay's.
     /// Nor v17 from anything older than v16 (#1539): a step exists only from
     /// v16, so older entries stay a miss. v18 (#1541) has a step from v17,
-    /// and v19 (#1555) one from v18.
+    /// v19 (#1555) one from v18, and v20 (#1591) one from v19. Nor v21
+    /// (#448): a v20 entry has no player movement to total up. Nor v22
+    /// (#2297): a v21 entry has no entity updates to find a connection stall
+    /// in. Nor v23 or v24 (#621): no older entry has the rounds fired or the
+    /// zoom around a kill, nor the bullet holes a wallshot is told from.
+    /// Nor v25 (#2364): no entry keeps when a player left alive. Nor v26
+    /// (#621): nor where the view pointed before a shot, so every older entry
+    /// is a miss.
     #[test]
-    fn only_v16_to_v18_entries_upgrade_to_19() {
-        assert_eq!(super::super::SCHEMA_VERSION, 19);
-        for version in 0..16 {
-            assert!(!upgrades_from(version), "v{version}");
+    fn the_test_default_is_the_real_table_plus_one_step_to_the_current_schema() {
+        let table = test_default();
+        let real = MIGRATIONS.len();
+        assert!(table.len() <= real + 1);
+        for (copy, real) in table.iter().zip(MIGRATIONS) {
+            assert_eq!((copy.from, copy.to), (real.from, real.to));
         }
-        assert!(upgrades_from(16));
-        assert!(upgrades_from(17));
-        assert!(upgrades_from(18));
+        assert_eq!(
+            table.last().map(|m| m.to),
+            Some(super::super::SCHEMA_VERSION)
+        );
+    }
+
+    #[test]
+    fn no_older_entry_upgrades_to_26() {
+        let current = super::super::SCHEMA_VERSION;
+        assert_eq!(current, 26);
+        for version in 0..current {
+            assert!(chain(MIGRATIONS, version, current).is_none(), "v{version}");
+        }
+    }
+
+    /// A v19 player entry: `mortality` as (seconds, alive) and streaks of
+    /// (seconds, weapon) kills.
+    fn v19_player(mortality: &[(f32, bool)], streaks: &[&[(f32, dod::Weapon)]]) -> Value {
+        use crate::mortality::Mortality;
+        let time = |secs: f32| {
+            let offset = std::time::Duration::from_secs_f32(secs);
+            GameTime {
+                real_offset: offset,
+                viewdemo_offset: offset,
+                frame_index: 0,
+            }
+        };
+        let mortality: Vec<_> = mortality
+            .iter()
+            .map(|&(secs, alive)| {
+                let state = if alive {
+                    Mortality::Alive
+                } else {
+                    Mortality::Dead
+                };
+                MortalityChange::new(time(secs), state)
+            })
+            .collect();
+        let streaks: Vec<Value> = streaks
+            .iter()
+            .map(|kills| {
+                let kills: Vec<_> = kills
+                    .iter()
+                    .map(|(secs, weapon)| json!([time(*secs), weapon, "victim"]))
+                    .collect();
+                json!({"kills": kills})
+            })
+            .collect();
+        json!({"mortality": mortality, "kill_streaks": streaks})
+    }
+
+    #[test]
+    fn a_v19_entry_is_reparsed_only_when_a_streak_holds_a_projectile_kill_at_a_respawn() {
+        use dod::Weapon::{K98, Stg44, StickGrenade};
+        let entry = |player: Value| json!({"state": {"players": [player]}});
+        // #1591: died 137.68 s, back 139.03 s, the Stick kill in that update.
+        let lives = [(100.0, true), (137.68, false), (139.03, true)];
+        assert_eq!(
+            v19_to_v20(&mut entry(v19_player(
+                &lives,
+                &[&[], &[(139.03, StickGrenade), (147.64, Stg44)]]
+            ))),
+            Upgrade::NeedsReparse(PROJECTILE_AT_RESPAWN)
+        );
+        // A kill in the new life before the old grenade lands: v19 had the
+        // grenade second, v20 moves it to the life before (#1593 review).
+        assert_eq!(
+            v19_to_v20(&mut entry(v19_player(
+                &lives,
+                &[&[], &[(140.5, K98), (141.0, StickGrenade)]]
+            ))),
+            Upgrade::NeedsReparse(PROJECTILE_AT_RESPAWN)
+        );
+        for streaks in [
+            // Thrown after the respawn, a hitscan kill at it, or a grenade
+            // kill later in the life: what v20 writes too.
+            &[&[][..], &[(143.0, StickGrenade)][..]][..],
+            &[&[], &[(139.03, K98)]],
+            &[&[], &[(140.5, K98), (143.0, StickGrenade)]],
+            // The first spawn has no death before it.
+            &[&[(100.2, StickGrenade)]],
+        ] {
+            let mut value = entry(v19_player(&lives, streaks));
+            let before = value.clone();
+            assert_eq!(v19_to_v20(&mut value), Upgrade::Done);
+            assert_eq!(value, before);
+        }
+        for mut value in [
+            json!({}),
+            json!({"state": {"players": [{"kill_streaks": []}]}}),
+            json!({"state": {"players": [{"mortality": []}]}}),
+        ] {
+            assert_eq!(v19_to_v20(&mut value), Upgrade::NeedsReparse(MALFORMED));
+        }
+    }
+
+    /// The fixture's grenade kill lands while its thrower is still dead, and
+    /// no kill of it lands at a respawn, so v19 wrote what v20 writes: its
+    /// entry upgrades as it is, with no re-parse.
+    #[test]
+    fn the_fixtures_v19_entry_upgrades_unchanged() {
+        let fresh = serde_json::to_value(crate::tests_fixture::analysis()).unwrap();
+        let mut old = fresh.clone();
+        assert_eq!(v19_to_v20(&mut old), Upgrade::Done);
+        assert_eq!(old, fresh);
     }
 
     #[test]
@@ -618,21 +797,6 @@ mod tests {
     }
 
     #[test]
-    fn a_v16_entrys_head_says_whether_it_is_an_hltv_one() {
-        let head = |checksum: u32| {
-            serde_json::to_string(
-                &json!({"demo_info": {"demo_type": "HLTV", "map_checksum": checksum, "x": 1}}),
-            )
-            .unwrap()
-        };
-        assert!(needs_full_parse_from_head(16, head(0).as_bytes()));
-        assert!(!needs_full_parse_from_head(16, head(7).as_bytes()));
-        assert!(!needs_full_parse_from_head(15, head(0).as_bytes()));
-        // v17 already has the server info's checksum: no re-parse for it.
-        assert!(!needs_full_parse_from_head(17, head(0).as_bytes()));
-    }
-
-    #[test]
     fn a_v16_entry_with_a_header_checksum_upgrades_and_an_hltv_one_is_reparsed() {
         let mut pov = json!({"demo_info": {"map_checksum": 2_149_000_000u64}});
         assert_eq!(v16_to_v17(&mut pov), Upgrade::Done);
@@ -668,61 +832,6 @@ mod tests {
         ] {
             assert_eq!(v17_to_v18(&mut value), Upgrade::NeedsReparse(MALFORMED));
         }
-    }
-
-    #[test]
-    fn an_entrys_head_says_whether_it_has_no_playback_time() {
-        // As the cache writes an entry: compact JSON, `playback_time` before
-        // `playback_frames` and `map_checksum`.
-        let head = |time: f32, frames: i32, checksum: u32| {
-            serde_json::to_string(&json!({"demo_info": {
-                "playback_time": time,
-                "playback_frames": frames,
-                "map_checksum": checksum,
-            }}))
-            .unwrap()
-        };
-        for version in [16, 17] {
-            assert!(needs_full_parse_from_head(
-                version,
-                head(0.0, 46_449, 7).as_bytes()
-            ));
-            assert!(!needs_full_parse_from_head(
-                version,
-                head(1325.6, 46_449, 7).as_bytes()
-            ));
-            assert!(!needs_full_parse_from_head(
-                version,
-                head(0.0, 0, 7).as_bytes()
-            ));
-        }
-        assert!(!needs_full_parse_from_head(
-            15,
-            head(0.0, 46_449, 7).as_bytes()
-        ));
-        // A head cut off inside the number says nothing.
-        let cut = head(0.0, 46_449, 7);
-        let cut = &cut.as_bytes()[..cut.find("46").unwrap() + 1];
-        assert!(!needs_full_parse_from_head(17, cut));
-    }
-
-    /// What the analysis writes: `playback_time` and `playback_frames` come
-    /// early enough in `demo_info` for the head peek to see them.
-    #[test]
-    fn the_fixtures_entry_shows_its_playback_time_in_the_head() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../test-fixtures/ci_fixture.dem"
-        );
-        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-        let mut analysis = Analysis::try_from_bytes(&bytes).unwrap();
-        let head = serde_json::to_string(&analysis).unwrap();
-        let head = &head.as_bytes()[..HEAD_PEEK_LEN.min(head.len())];
-        assert!(!needs_full_parse_from_head(17, head));
-        analysis.demo_info.playback_time = 0.0;
-        let head = serde_json::to_string(&analysis).unwrap();
-        let head = &head.as_bytes()[..HEAD_PEEK_LEN.min(head.len())];
-        assert!(needs_full_parse_from_head(17, head));
     }
 
     /// The chain up to v13, where the first run of steps ends (v14 to v16

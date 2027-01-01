@@ -114,11 +114,15 @@ fn read_next_frame(file: &mut std::fs::File, demo_protocol: i32) -> Option<(Fram
 }
 
 fn main() {
-    let path_a = Path::new("./local/demos/wsod25-grp_r1-dyelife_gskill_armory_h1.dem");
-    let path_b = Path::new("./local/demos/chain_01.dem");
+    let args: Vec<String> = std::env::args().collect();
+    let [_, primer, chain] = args.as_slice() else {
+        eprintln!("usage: parse_demo <primer.dem> <chain.dem>");
+        std::process::exit(2);
+    };
+    let (path_a, path_b) = (Path::new(primer), Path::new(chain));
 
     if !path_a.exists() || !path_b.exists() {
-        eprintln!("Error: Both primer.dem and chain_01.dem must exist.");
+        eprintln!("Error: both demos must exist (the primer and the chain).");
         std::process::exit(1);
     }
 

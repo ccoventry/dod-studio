@@ -28,6 +28,9 @@ use std::collections::HashSet;
 
 use dem::types::{Demo, FrameData};
 
+use crate::messages::trimmed_copies as messages;
+use crate::patch::settled_demo::NotSettled;
+
 pub use map_props::MapProps;
 pub use select::{Dropped, Tier};
 
@@ -74,6 +77,18 @@ pub enum Outcome {
 pub enum TrimError {
     /// The demo would not parse.
     Unreadable(String),
+    /// The demo parses, with nothing in its directory's entries.
+    NoFrames,
+    /// The demo isn't the file that was read any more, or isn't done being
+    /// written (`settled_demo`).
+    NotSettled(NotSettled),
+    /// The demo is damaged partway, and the part before the damage is over
+    /// the limit already (`damaged_playable`).
+    DamagedOver {
+        peak: u32,
+        /// The repair has a gap to cut out, after which it can be trimmed.
+        repairable: bool,
+    },
     /// There are not enough entities that are safe to drop.
     NotEnough {
         peak: u32,
@@ -86,12 +101,17 @@ pub enum TrimError {
     /// The trimmed demo did not pass the check it is put through before
     /// anything plays it.
     CheckFailed(String),
+    /// The copy could not be written.
+    NotSaved(String),
     /// The drive the copy goes on hasn't room for it.
     NoRoom {
         folder: std::path::PathBuf,
         free_bytes: u64,
         needed_bytes: u64,
     },
+    /// The copy without the zeros the demo ends in (`zero_tail_copies`) couldn't
+    /// be made: nothing to do with its entities.
+    ZerosNotLeftOut(Box<TrimError>),
     Cancelled,
 }
 
@@ -99,6 +119,8 @@ impl std::fmt::Display for TrimError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             TrimError::Unreadable(why) => write!(f, "the demo could not be read: {why}"),
+            TrimError::NoFrames => f.write_str(messages::NO_FRAMES),
+            TrimError::NotSettled(why) => write!(f, "{why}"),
             TrimError::NotEnough {
                 peak,
                 target,
@@ -119,6 +141,9 @@ impl std::fmt::Display for TrimError {
                 }
                 Ok(())
             }
+            TrimError::DamagedOver { peak, repairable } => {
+                f.write_str(&messages::damaged_over(*peak, *repairable))
+            }
             TrimError::CheckFailed(why) => {
                 write!(
                     f,
@@ -134,6 +159,8 @@ impl std::fmt::Display for TrimError {
                 *free_bytes,
                 *needed_bytes,
             )),
+            TrimError::NotSaved(why) => f.write_str(why),
+            TrimError::ZerosNotLeftOut(why) => write!(f, "{why}"),
             TrimError::Cancelled => write!(f, "cancelled"),
         }
     }
@@ -180,6 +207,12 @@ pub fn trim_demo(bytes: &[u8], request: TrimRequest<'_>) -> Result<Outcome, Trim
         progress(Step::Reading(read as f32 / total.max(1) as f32));
     })
     .map_err(|e| TrimError::Unreadable(e.to_string()))?;
+    // A directory whose entries hold no frames says nothing of the demo's
+    // entities. A file whose end isn't written yet (a download that set its
+    // size first) has a directory of zeros, which the parser refuses (#2059).
+    if demo.directory.entries.iter().all(|e| e.frames.is_empty()) {
+        return Err(TrimError::NoFrames);
+    }
     let before = rewrite::measure(&mut demo, &HashSet::new());
     if before.peak_before <= limit {
         return Ok(Outcome::Unneeded {
@@ -401,6 +434,20 @@ mod tests {
         (bytes, out, dropping)
     }
 
+    /// Its size set, its end not written yet: its directory is zeros, which
+    /// does not read (#2059), so no count either.
+    #[test]
+    fn a_demo_whose_end_is_zeros_is_unreadable_not_under_the_limit() {
+        let mut bytes = fixture();
+        let half = bytes.len() / 2;
+        bytes[half..].fill(0);
+        let outcome = trim(&bytes, 256, &|| false);
+        assert!(
+            matches!(&outcome, Err(TrimError::Unreadable(_))),
+            "{outcome:?}"
+        );
+    }
+
     #[test]
     fn a_demo_under_the_limit_is_left_alone() {
         let bytes = fixture();
@@ -550,7 +597,7 @@ mod tests {
     /// for Movies install's `dod\` folder; the map from that folder's `maps\`
     /// (or `DOD_TRIM_MAP`).
     #[test]
-    #[ignore]
+    #[ignore = "needs an over-limit HLTV demo and its map: DOD_TRIM_DEMO or the PRE install's wsod25_grp3_h1_hltv.dem"]
     fn a_dod_lennon2_hltv_demo_trims_under_the_pre_anniversary_limit() {
         let dod = std::path::Path::new(
             "C:/Program Files (x86)/Steam/steamapps/common/Half-Life - PRE-Anniversary for Movies/dod",

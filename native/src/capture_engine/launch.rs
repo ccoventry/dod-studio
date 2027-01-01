@@ -45,7 +45,8 @@ pub(super) struct LaunchPlan {
     pub(super) extra_args: String,
     /// Sent as soon as the game takes commands.
     pub(super) early_lines: Vec<String>,
-    /// Sent once the game has settled: what starts the batch. Empty when the
+    /// What starts the batch: sent once a launched game has settled, or once
+    /// one that is already open has run `early_lines` (#2121). Empty when the
     /// launch line already does.
     pub(super) first_lines: Vec<String>,
     /// The open game the batch runs in instead of starting one (#725).
@@ -110,13 +111,20 @@ impl LaunchPlan {
         }
     }
 
-    /// What the poll loop sends the game once it is up, when anything is.
+    /// What the poll loop sends the game once it is up, when anything is. A
+    /// launched game settles before the start; one that is already open
+    /// started up long ago, so it only waits until it has run the early
+    /// lines (#2121).
     pub(super) fn handoff(&mut self) -> Option<crate::game_handoff::GameHandoff> {
+        use crate::game_handoff::GameHandoff;
         (!self.first_lines.is_empty()).then(|| {
-            crate::game_handoff::GameHandoff::with_early(
-                std::mem::take(&mut self.early_lines),
-                std::mem::take(&mut self.first_lines),
-            )
+            let early = std::mem::take(&mut self.early_lines);
+            let first = std::mem::take(&mut self.first_lines);
+            if self.reuse_game.is_some() {
+                GameHandoff::after_echo(early, first)
+            } else {
+                GameHandoff::with_early(early, first)
+            }
         })
     }
 }
@@ -172,8 +180,14 @@ pub(super) fn start_game(
     let handoff = plan.handoff();
     let reuse_game = plan.reuse_game;
 
+    // The batch watches for this folder, so one left from before would read
+    // as this batch done at once; one that isn't Studio's, or can't be
+    // cleared, is left as it is, so the batch can't start (#2273).
     let dummy_path = export_dir.join("DOD_BATCH_DONE");
-    let _ = std::fs::remove_dir_all(&dummy_path);
+    if let Some(msg) = super::workspace::signal_folder_stop(&dummy_path) {
+        super::abort(&batch.tx, &msg);
+        return None;
+    }
 
     let mut cmd = config.build_hlae_process(&plan.extra_args);
 
@@ -184,6 +198,7 @@ pub(super) fn start_game(
         crate::tool_versions::log_reused_game(config);
     } else {
         crate::tool_versions::log_hlae_launch(config);
+        crate::problem_report::console_log::note_launch(Path::new(&config.game_path));
         log_markdown(&crate::messages::hlae_spawning(
             cmd.get_program(),
             cmd.get_args().collect::<Vec<_>>(),
@@ -319,9 +334,8 @@ mod tests {
     fn batch(reuse_game: Option<u32>) -> RuntimeBatch {
         RuntimeBatch {
             file: PathBuf::from("D:/batch.txt"),
-            source_copies: Vec::new(),
-            other_drives_in_place: false,
             reuse_game,
+            ..RuntimeBatch::default()
         }
     }
 
@@ -373,6 +387,26 @@ mod tests {
         assert_eq!(
             plan.early_lines,
             lines(&["ds_capture_run_in_background 1", "ds_capture_stay_behind 0"])
+        );
+    }
+
+    /// #2121: a launched game keeps its settle before the start; the open
+    /// game starts once it has echoed back its early lines.
+    #[test]
+    fn only_a_launched_game_settles_before_the_start() {
+        let dir = crate::test_support::Scratch::new("capture_engine_plan_settle");
+        let cfg = config(&dir.path().join("hooks.dll"));
+        let launched = LaunchPlan::new(&cfg, Some(&batch(None)), &[])
+            .handoff()
+            .expect("lines to send");
+        assert!(!launched.waits_on_echo());
+        let reused = LaunchPlan::new(&cfg, Some(&batch(Some(4242))), &[])
+            .handoff()
+            .expect("lines to send");
+        assert!(reused.waits_on_echo());
+        assert_eq!(
+            reused.lines,
+            lines(&["ds_capture_batch start \"D:/batch.txt\""])
         );
     }
 

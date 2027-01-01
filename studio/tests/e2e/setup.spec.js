@@ -32,6 +32,19 @@ test('the card counts what is done and offers a fix on each missing row', async 
   await expect(page.locator('#setup-step-content')).toContainText('412 GB free on D:');
 });
 
+// A capture folder on G: that is a junction to F: (#2419): the window names
+// the drive the takes land on, which the backend gives as `drive`.
+test('the captures step names the drive behind a junction', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    window.__snapshot.targetDrives = [{ path: 'G:\\Captures', drive: 'F:\\', freeBytes: 518 * 1024 ** 3 }];
+    window.__draw();
+  });
+  await page.locator('#setup-card .setup-row[data-step="captures"] button').click();
+  await expect(page.locator('#setup-step-content')).toContainText('518 GB free on F:');
+  await expect(page.locator('#setup-step-content')).not.toContainText('free on G:');
+});
+
 test('the card hides once every required step is set', async ({ page }) => {
   await loadHarness(page);
   await page.evaluate(() => {
@@ -56,6 +69,30 @@ test("the Half-Life step warns about Steam's own install and names the build", a
   await expect(page.locator('#setup-next-btn')).toHaveText('Skip this step');
   await page.locator('#setup-hlae-get').click();
   expect(await calls(page)).toContainEqual(['openHlaePage']);
+});
+
+test('the first step opens with the line about game servers, whatever is picked', async ({ page }) => {
+  await loadHarness(page);
+  const note = page.locator('#setup-step-content > :first-child');
+  // A fresh install: nothing picked yet.
+  await page.evaluate(() => {
+    Object.assign(window.__snapshot, { hlPath: '', hlState: 'empty', hlBuild: null });
+    window.__win.open(0);
+  });
+  await expect(note).toHaveText("Don't join a game server from a game DoD Studio started: play from Steam as usual.");
+  await expect(note).toBeVisible();
+  // It stays with a movie copy picked, which drops the dod folder's own note.
+  await page.evaluate(() => {
+    Object.assign(window.__snapshot, {
+      hlPath: 'C:\\Steam\\steamapps\\common\\Half-Life\\hl.exe', hlState: 'ok',
+      gameFolder: 'dod_movies', gameFolders: ['dod', 'dod_movies'],
+    });
+    window.__win.render();
+  });
+  await expect(page.locator('#setup-hl-play-warning')).toHaveCount(0);
+  await expect(page.locator('#setup-hl-online-play')).toBeVisible();
+  await page.locator('#setup-next-btn').click();
+  await expect(page.locator('#setup-hl-online-play')).toHaveCount(0);
 });
 
 test('the Half-Life step offers Make a movie copy once hl.exe has a dod beside it (#939)', async ({ page }) => {

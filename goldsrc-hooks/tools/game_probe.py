@@ -67,7 +67,14 @@ always ends the game it started, and only that one.
                                 back to normal speed (gives up after `secs`, default 300)
     spectate <index> [tries]    step the in-eye camera (+attack) to the player
                                 with that entity index; reads the animation fix's
-                                log, so it needs ds_spec_match_pov 1
+                                log, so it sets ds_spec_match_pov 1 first (off by
+                                default since #1770); set it back after if needed
+
+`waitfor`, `expect` and `expect_not` read the hook log too, and the hook's start-up
+line ("demo_damage: watching Host_EndGame (+0x...) and Host_Error (+0x...)") names
+both engine functions within a second of launch. To match the engine's own end or
+error, write `Host_EndGame:` / `Host_Error:` with the colon, as play_through.py's
+END_WAIT does (#2069).
 
 Examples:
 
@@ -76,20 +83,39 @@ Examples:
         --step "cmd ds_hud_deathmsg players" --step "wait 1" ^
         --step "expect STEAM_0:" --step "shot kill-feed"
 
-    # A first-demo crash: start the demo at launch, as a batch does (#546),
+    # A first-demo crash: start the demo at launch, as a batch without the hook DLL once did (#546),
     # with a hook DLL built elsewhere.
     python goldsrc-hooks/tools/game_probe.py --install pre --at-launch ^
         --demo ktps8w1-stealth_soul_lenn_h1 --dll <path to dodstudio_goldsrc_hooks.dll> ^
-        --step "waitfor Playing demo from dodstudio_probe" --step "wait 20" --step "shot after"
+        --step "waitfor Playing demo from dstest_probe" --step "wait 20" --step "shot after"
 
     python goldsrc-hooks/tools/game_probe.py --check     # only the refusal checks
 
 A demo started from the menu goes through the remote pipe, since the engine
 cuts its launch command line at every '-'; `--at-launch` plays a copy named
-dodstudio_probe.dem instead, deleted afterwards.
+dstest_probe.dem instead, deleted afterwards. The prefix is every test-made
+demo's (docs/pr_rules.md), so one a crash left behind is plain to see.
+
+`--quiet` turns the game's own volume and its menu music off over the pipe, before the demo starts,
+and ends the run when the game doesn't confirm it: for a game the user must not hear, such as one
+on a hidden desktop. `+volume 0` on the launch line doesn't hold, since config.cfg sets it again.
+The sound is off about four seconds in; a game that isn't in front sent nothing to the speakers
+before that either (measured on both builds, #2517). For a test that needs no sound at all,
+`--launch-args=-nosound` keeps it off from the start. Never record with it: HLAE crashes the game
+as a recording starts (AfxHookGoldSrc.dll+0x11d86, both builds), so `shot` and `clip` steps do too.
+A game that quits by itself saves its volume in config.cfg: once it has gone, the probe puts those
+two lines back as they were before the launch, and the report says so. The run's folder keeps a
+copy of the file from before the launch.
 
 The report (report.md + report.json) and screenshots go to
-local/game-probe/<timestamp>/. Exit code 0 when every expect passed and the
+<test folder>/game-probe/<timestamp>/, where the test folder is
+the DS_TEST_OUT environment variable, else the system temp
+folder's dodstudio-tests. The game gets <that folder>\dod-studio as the hook's
+data folder (DOD_STUDIO_DATA_DIR: its log, players table, analyzer cache,
+window layout and Studio's settings it reads), so a probe never reads or
+writes the user's own (an open Studio asked for a demo's highlights still saves
+them in its own cache); `--owner-data`, or DOD_STUDIO_DATA_DIR already set
+to a full path, keeps that (#2038). Exit code 0 when every expect passed and the
 game neither crashed nor exited early; 1 otherwise; 2 when it refused to run.
 Needs Pillow for screenshots.
 """
@@ -102,11 +128,17 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
-import winreg
-from ctypes import wintypes
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+
+# The probe drives the game through Win32 and only runs on Windows; these are
+# kept behind the check so its unit tests import on CI's Linux runner (#1780).
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    import winreg
+    from ctypes import wintypes
 
 
 STEAM = Path(r"C:\Program Files (x86)\Steam\steamapps\common")
@@ -196,6 +228,12 @@ def resolve_paths(args):
 
 
 def preflight(args):
+    # Off Windows the module still imports (for its unit tests), so refuse here
+    # rather than fail later on a name the Windows-only setup never made.
+    if not WINDOWS:
+        raise Refused("game_probe drives the game through Win32 and only runs on Windows")
+    if args.quiet and args.at_launch:
+        raise Refused("--quiet can't go with --at-launch: that demo starts before the sound can be turned off")
     args.account_label = check_account()
     if pids_named("hl.exe"):
         raise Refused("hl.exe is already running; the probe never touches a game it didn't start")
@@ -220,11 +258,65 @@ class Tail:
             return f.read().decode("utf-8", "replace")
 
 
-def hook_log_path():
-    return APPDATA / "logs" / f"dodstudio_goldsrc_hooks_{datetime.now():%Y%m%d}.log"
+def hook_data_dir(env=os.environ):
+    """The hook's data folder, as `goldsrc-hooks/src/data_folder.rs` resolves it:
+    `DOD_STUDIO_DATA_DIR` when it is a full Windows path (#1923), else
+    %APPDATA%\\dod-studio."""
+    passed = env.get("DOD_STUDIO_DATA_DIR")
+    if passed and PureWindowsPath(passed).is_absolute():
+        return Path(passed)
+    return APPDATA
+
+
+def missing_hook_log(path, gained, owner_data):
+    """What to say when the game wrote nothing to the hook log at `path` (`gained`:
+    what the log got during the run), so its lines and crashes went unread, or None
+    when it did. A hook DLL from before #1923
+    ignores DOD_STUDIO_DATA_DIR and logs in %APPDATA% as before."""
+    if gained:
+        return None
+    older = "" if owner_data else ("; a hook DLL from before #1923 logs elsewhere: pass --owner-data"
+                                   " or set DOD_STUDIO_LOG_DIR")
+    return f"the game wrote no hook log at {path}, so no crash or hook line was seen{older}"
+
+
+def hook_log_path(env=os.environ):
+    """The hook's log for today, for a game launched with `env`. `DOD_STUDIO_LOG_DIR`
+    moves it (and the hang reporter's dumps) out of the user's own logs folder, as
+    `goldsrc-hooks/src/debug.rs` does, so a test run's output stays in its test folder.
+    Without it the log is in the hook's data folder (`hook_data_dir`)."""
+    redirected = env.get("DOD_STUDIO_LOG_DIR")
+    folder = Path(redirected) if redirected else hook_data_dir(env) / "logs"
+    return folder / f"dodstudio_goldsrc_hooks_{datetime.now():%Y%m%d}.log"
+
+
+def game_env(out, *, owner_data, env=os.environ):
+    """The environment the game is launched with: `env`, plus SteamAppId (without it
+    the game fails Steam's authentication at start-up, as Studio's launch knows) and,
+    unless `owner_data` is set or `env` already names a full path, `DOD_STUDIO_DATA_DIR`
+    as `<out>\\dod-studio`, so the hook's files go to the run's folder rather than the
+    user's (#2038). `out` is the run's absolute output folder."""
+    game = {**env, "SteamAppId": "30"}
+    if owner_data:
+        return game
+    inherited = env.get("DOD_STUDIO_DATA_DIR")
+    if inherited and PureWindowsPath(inherited).is_absolute():
+        return game
+    game["DOD_STUDIO_DATA_DIR"] = str(Path(out) / "dod-studio")
+    if inherited:
+        # The hook refuses a relative value and falls back to %APPDATA%, the user's folder.
+        print(f"DOD_STUDIO_DATA_DIR={inherited} is not a full path, so the hook would use the user's "
+              f"own folder: using {game['DOD_STUDIO_DATA_DIR']} instead")
+    return game
 
 
 # ── The game ─────────────────────────────────────────────────────────────────
+
+def play_command(play, demo):
+    """`playdemo "<demo>"`: quoted, because the console splits an unquoted name at
+    every space (a `../Half-Life - POST.../x` path played nothing, #1671)."""
+    return f'{play} "{demo}"'
+
 
 def send_commands(pid, commands, timeout=30):
     """Writes console commands to the hook's remote pipe, retrying while the
@@ -242,8 +334,81 @@ def send_commands(pid, commands, timeout=30):
             time.sleep(0.5)
 
 
+# The game's sounds and its menu music, off, then asked for: the console answers `"volume" is "0"`.
+QUIET = ["volume 0", "MP3Volume 0", "volume", "MP3Volume"]
+QUIET_ANSWERS = [re.compile(rf'"{name}" is "([^"]*)"', re.IGNORECASE) for name in ("volume", "mp3volume")]
+
+
+def is_quiet(console_text):
+    """Whether the game's last two answers for each volume are both 0: it held for a second."""
+    for answer in QUIET_ANSWERS:
+        last = answer.findall(console_text)[-2:]
+        if len(last) < 2 or not all(re.fullmatch(r"0(\.0*)?", value) for value in last):
+            return False
+    return True
+
+
+# The run folder's copy of config.cfg from before a quiet run.
+CONFIG_COPY = "config-before.cfg"
+VOLUME_LINE = re.compile(rb"^[ \t]*(volume|mp3volume)[ \t][^\r\n]*(?:\r?\n|\Z)", re.IGNORECASE | re.MULTILINE)
+
+
+def with_volumes_of(before, after):
+    """The config.cfg `after`, with the volume lines it had `before`: one that is new goes,
+    one that is missing comes back at the end. Everything else stays as the game saved it,
+    line ends included."""
+    old = {m[1].lower(): m[0].rstrip(b"\r\n") for m in VOLUME_LINE.finditer(before)}
+
+    def as_before(match):
+        line = old.pop(match[1].lower(), None)
+        return b"" if line is None else line + match[0][len(match[0].rstrip(b"\r\n")):]
+
+    text = VOLUME_LINE.sub(as_before, after)
+    if old and text and not text.endswith(b"\n"):
+        text += b"\r\n"
+    return text + b"".join(line + b"\r\n" for line in old.values())
+
+
+def put_volumes_back(config, before):
+    """Undoes what a quiet game that quit by itself saved in `config`, whose bytes were
+    `before` (none when there was no file). Written beside it first, so the file is never
+    half there. Returns a line for the report, or None when there was nothing to undo."""
+    # The file itself where config.cfg is a link: a link must stay one.
+    config = config.resolve()
+    beside = config.with_name(config.name + ".probe")
+    try:
+        after = config.read_bytes() if config.is_file() else before
+        restored = with_volumes_of(before, after)
+        if after == before or restored == after:
+            return None
+        try:
+            beside.write_bytes(restored)
+            os.replace(beside, config)
+        finally:
+            beside.unlink(missing_ok=True)
+    except OSError as why:
+        return f"the game's volume is off in {config.name} and could not be put back: {why}; the run's folder has the file from before as {CONFIG_COPY}"
+    return f"the game saved its volume as off; put back in {config.name} (the file from before: {CONFIG_COPY} in the run's folder)"
+
+
+def silence(pid, console, timeout=60, clock=time.time, sleep=time.sleep):
+    """Turns the game's own volume off and waits until its console confirms it. Sent
+    again every second: config.cfg, which sets the volume too, may still be to come.
+    Returns an error or None."""
+    err = send_commands(pid, QUIET, timeout=timeout)
+    deadline = clock() + 15
+    while err is None and clock() < deadline:
+        sleep(1)
+        if is_quiet(console.text()):
+            return None
+        err = send_commands(pid, QUIET, timeout=5)
+    return f"could not turn the game's sound off: {err or 'its console never confirmed it'}"
+
+
 DEMO_TIME = re.compile(r"\[demo\s+(\d+\.\d+)\]")
 SPECTATING = re.compile(r"now spectating idx (\d+)")
+# What `spectate` reads is logged only while this is on.
+SPECTATE_NEEDS = "ds_spec_match_pov 1"
 
 
 def demo_time(pid, hooklog):
@@ -274,9 +439,33 @@ def fast_forward(pid, hooklog, target, timeout):
         send_commands(pid, ["host_framerate 0"], timeout=5)
 
 
+def wait_for_new_spectating_line(hooklog, seen_before, polls=20):
+    """Waits up to about 2 s for a "now spectating" line past the first
+    `seen_before`. The fix logs only when the watched player changes, so a
+    camera still on the player it last logged writes nothing new: the wait
+    then ends and the last line already in the log stands."""
+    for _ in range(polls):
+        if len(SPECTATING.findall(hooklog.text())) > seen_before:
+            return
+        time.sleep(0.1)
+
+
 def spectate(pid, hooklog, index, tries):
     """Steps the spectator camera with +attack until the animation fix logs
-    that it is in-eye on `index`. Returns an error or None."""
+    that it is in-eye on `index`. Returns an error or None.
+
+    The animation fix logs only while `ds_spec_match_pov` is on, which is off
+    by default since #1770, so this turns it on first; without it every try
+    would read "last seen: none", which looks like a camera problem.
+
+    The fix logs on a later game frame than the one the cvar lands on, so
+    this waits for that line before the first step; reading the log at once
+    would find nothing and step a camera already on `index` off it."""
+    seen_before = len(SPECTATING.findall(hooklog.text()))
+    err = send_commands(pid, [SPECTATE_NEEDS], timeout=5)
+    if err:
+        return f"could not set `{SPECTATE_NEEDS}`, which `spectate` needs: {err}"
+    wait_for_new_spectating_line(hooklog, seen_before)
     for _ in range(tries):
         seen_now = SPECTATING.findall(hooklog.text())
         if seen_now and int(seen_now[-1]) == index:
@@ -289,8 +478,9 @@ def spectate(pid, hooklog, index, tries):
     return f"never reached player {index} (last seen: {seen_now[-1] if seen_now else 'none'})"
 
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+if WINDOWS:
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
 
 def screenshot(pid, path, timeout=15):
@@ -669,12 +859,13 @@ def window_state(pid):
             f"foreground={user32.GetForegroundWindow() == hwnd}, {mouse_capture(hwnd)}")
 
 
-class GUITHREADINFO(ctypes.Structure):
-    _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
-                ("hwndActive", wintypes.HWND), ("hwndFocus", wintypes.HWND),
-                ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
-                ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND),
-                ("rcCaret", wintypes.RECT)]
+if WINDOWS:
+    class GUITHREADINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
+                    ("hwndActive", wintypes.HWND), ("hwndFocus", wintypes.HWND),
+                    ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
+                    ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND),
+                    ("rcCaret", wintypes.RECT)]
 
 
 def mouse_capture(hwnd):
@@ -710,16 +901,24 @@ def find_new_hl(before, timeout=45):
     return None
 
 
+def default_test_out():
+    # Outside the repo so a probe's screenshots never land in a checkout.
+    env = os.environ.get("DS_TEST_OUT")
+    return (Path(env) if env else Path(tempfile.gettempdir()) / "dodstudio-tests").resolve()
+
+
 # ── Run ──────────────────────────────────────────────────────────────────────
 
 def run(args):
     install, hl, hlae, afx, dll = preflight(args)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    out = Path(args.out or REPO / "local" / "game-probe" / stamp)
+    # Absolute: the game resolves mirv_movie_filename against its own folder, Python against its cwd.
+    out = Path(args.out or default_test_out() / "game-probe" / stamp).resolve()
     out.mkdir(parents=True, exist_ok=True)
 
     console = Tail(install / "qconsole.log")
-    hooklog = Tail(hook_log_path())
+    env = game_env(out, owner_data=args.owner_data)
+    hooklog = Tail(hook_log_path(env))
     # The same line Studio builds (native::patch::types::build_hlae_process).
     mode = "-full" if args.fullscreen else "-windowed"
     game_cmd = (f"-game {args.game} -insecure {mode} -w {args.width} -h {args.height} "
@@ -735,23 +934,39 @@ def run(args):
         source = install / args.game / f"{args.demo}.dem"
         if not source.is_file():
             raise Refused(f"demo not found: {source}")
-        probe_copy = install / args.game / "dodstudio_probe.dem"
-        import shutil
-        shutil.copyfile(source, probe_copy)
-        game_cmd += f" +{args.play} dodstudio_probe"
+        probe_copy = install / args.game / "dstest_probe.dem"
+        # The copy is deleted after the run, so it can't be the demo asked for.
+        if probe_copy.exists() and probe_copy.samefile(source):
+            raise Refused(f"{source.name} is the name --at-launch gives its own copy; rename that demo first")
+        game_cmd += f" +{args.play} dstest_probe"
+    config = install / args.game / "config.cfg"
+    config_before = None
+    if args.quiet:
+        config_before = config.read_bytes() if config.is_file() else b""
+        (out / CONFIG_COPY).write_bytes(config_before)
     before = pids_named("hl.exe")
     # Checked again at the last moment: the account can change while a run is set up.
     check_account()
-    # SteamAppId and HLAE's own folder as the working directory, as Studio
-    # does: without them the game fails Steam's authentication at start-up.
-    launcher = subprocess.Popen([
-        str(hlae), "-customLoader", "-noGui", "-autoStart",
-        "-hookDllPath", str(afx), "-hookDllPath", str(dll),
-        "-programPath", str(hl), "-cmdLine", game_cmd,
-    ], cwd=str(hlae.parent), env={**os.environ, "SteamAppId": "30"})
+    # SteamAppId (in `env`) and HLAE's own folder as the working directory, as
+    # Studio does: without them the game fails Steam's authentication at start-up.
+    try:
+        # Made only now, so a run refused above leaves no copy in the game's folder.
+        if probe_copy:
+            import shutil
+            shutil.copyfile(source, probe_copy)
+        launcher = subprocess.Popen([
+            str(hlae), "-customLoader", "-noGui", "-autoStart",
+            "-hookDllPath", str(afx), "-hookDllPath", str(dll),
+            "-programPath", str(hl), "-cmdLine", game_cmd,
+        ], cwd=str(hlae.parent), env=env)
+    except BaseException:  # Ctrl+C while it copies too
+        if probe_copy:
+            probe_copy.unlink(missing_ok=True)
+        raise
     report = {
         "started": stamp, "install": args.install, "demo": args.demo, "dll": str(dll),
         "account": args.account_label, "steps": [], "shots": [],
+        "data_dir": str(hook_data_dir(env)),
     }
     pid = None
     try:
@@ -767,10 +982,16 @@ def run(args):
             return bool(rx.search(console.text()) or rx.search(hooklog.text())
                         or rx.search("\n".join(events)))
 
+        if args.quiet:
+            err = silence(pid, console)
+            if err:
+                report["error"] = err
+                return report, out
+            report["quiet"] = True
         if args.demo and not args.at_launch:
             # Through the pipe, not `+playdemo` on the command line: the engine
             # splits its command line at every '-', which cuts most demo names.
-            err = send_commands(pid, [f"{args.play} {args.demo}"], timeout=60)
+            err = send_commands(pid, [play_command(args.play, args.demo)], timeout=60)
             if err:
                 report["error"] = f"could not start the demo: {err}"
                 return report, out
@@ -953,10 +1174,13 @@ def run(args):
         if launcher.poll() is None:
             launcher.kill()
         time.sleep(1)
+        if config_before is not None:
+            report["volume_put_back"] = put_volumes_back(config, config_before)
         if probe_copy:
             probe_copy.unlink(missing_ok=True)
         report["console_log"] = console.text()[-20000:]
         report["hook_log"] = hooklog.text()[-20000:]
+        report["no_hook_log"] = missing_hook_log(hooklog.path, report["hook_log"], args.owner_data)
         report["crashes"] = [l for l in report["hook_log"].splitlines() if "CRASH:" in l]
     return report, out
 
@@ -982,6 +1206,12 @@ def write_report(report, out):
     ]
     if report.get("error"):
         lines.append(f"- error: {report['error']}")
+    if report.get("quiet"):
+        lines.append("- quiet: the game's own volume was off")
+    if report.get("volume_put_back"):
+        lines.append(f"- {report['volume_put_back']}")
+    if report.get("no_hook_log"):
+        lines.append(f"- **{report['no_hook_log']}**")
     for d in report.get("dialogs", []):
         lines.append(f"- **message box open:** {d}")
     lines += ["", "## Steps", ""]
@@ -1000,7 +1230,7 @@ def main():
     p.add_argument("--demo", help="demo name as the game takes it (relative to dod/, no .dem)")
     p.add_argument("--play", choices=["playdemo", "viewdemo"], default="playdemo")
     p.add_argument("--at-launch", action="store_true",
-                   help="start the demo from the launch command line (as a batch does), not from the menu")
+                   help="start the demo from the launch command line (as a batch without the hook DLL once did), not from the menu")
     p.add_argument("--step", action="append", default=[])
     p.add_argument("--dll", help="hook DLL (default: Studio's setting, then the repo's release build)")
     p.add_argument("--hlae", help="HLAE.exe (default: Studio's setting)")
@@ -1016,10 +1246,16 @@ def main():
                    help="-full instead of -windowed (Studio always launches windowed)")
     p.add_argument("--launch-args", default="",
                    help="appended to the game's command line as given, e.g. Studio's "
-                        "-dodstudio_start_behind and +ds_capture_stay_behind 1 (#1059)")
+                        "-dodstudio_start_behind and +ds_capture_stay_behind 1 (#1059). One that "
+                        "starts with - on its own needs an =: --launch-args=-nosound")
+    p.add_argument("--quiet", action="store_true",
+                   help="turn the game's own sound off before the demo starts (see above)")
     p.add_argument("--width", type=int, default=1280)
     p.add_argument("--height", type=int, default=720)
-    p.add_argument("--out", help="report folder (default: local/game-probe/<timestamp>)")
+    p.add_argument("--owner-data", action="store_true",
+                   help="let the hook use the user's own data folder (%%APPDATA%%\\dod-studio: their "
+                        "players table, analyzer cache, settings and log) instead of <out>\\dod-studio (#2038)")
+    p.add_argument("--out", help="report folder (default: $DS_TEST_OUT/game-probe/<timestamp>, else <system temp>/dodstudio-tests/game-probe/<timestamp>)")
     p.add_argument("--check", action="store_true", help="only run the refusal checks")
     args = p.parse_args()
     try:
@@ -1032,6 +1268,8 @@ def main():
         print(f"REFUSED: {why}")
         return 2
     ok = write_report(report, out)
+    if report.get("no_hook_log"):
+        print(f"WARNING: {report['no_hook_log']}")
     print(f"{'PASS' if ok else 'FAIL'} -- report: {out / 'report.md'}")
     return 0 if ok else 1
 

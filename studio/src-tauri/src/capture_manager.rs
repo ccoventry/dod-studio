@@ -25,8 +25,7 @@ use std::sync::{Arc, Mutex};
 /// real parallelism here.
 const PATCH_CONCURRENCY: usize = 4;
 
-use native::capture_engine::clip_verdict::{demo_ordinals, recording_order};
-use native::capture_engine::{CaptureJob, EngineEvent, spawn_capture_engine};
+use native::capture_engine::{EngineEvent, spawn_capture_engine};
 use native::log_markdown;
 use native::patch::{
     CaptureBlock, CaptureStreak, CommandRelation, CustomCommand, PatcherConfig, StreamPatcher,
@@ -35,7 +34,8 @@ use native::patch::{
 use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 
-use crate::clip_verdicts::ClipEvidence;
+use crate::capture_batch_end::{BatchEnd, PreGameEnd};
+use crate::clip_verdicts::{ClipEvidence, mark_cut_short};
 use crate::game_process_manager::saved_settings;
 
 /// Every patch job's stage, folded into the one status line a batch shows
@@ -190,6 +190,10 @@ pub struct CapturePayload {
     /// with `streaks`, recorded in the manifest (#545).
     #[serde(default)]
     pub streak_uids: Vec<String>,
+    /// One clip captured alone (the Clips page's Capture again), not what is
+    /// ticked, so nothing about it changes a tick.
+    #[serde(default)]
+    pub one_alone: bool,
     /// The project file the batch was started from, when it had one.
     #[serde(default)]
     pub project_path: Option<String>,
@@ -219,8 +223,6 @@ pub struct CapturePayload {
     pub fast_forward_speed: f32,
     #[serde(default)]
     pub auto_clear_logs: bool,
-    #[serde(default)]
-    pub auto_clear_previews: bool,
     #[serde(default)]
     pub auto_clear_temp_demos: bool,
     /// Timestamped batch id (e.g. `session_20260813_142233`) stamped by the
@@ -338,8 +340,20 @@ pub struct SerializedStreak {
     /// existed: `scanIsCurrent` rescans it.
     #[serde(default)]
     pub flag_tags: Vec<Vec<::analysis::FlagTag>>,
+    /// The shot behind each kill (#621): zoomed or not, how long the gun was
+    /// quiet around it, how the view turned into it, and how far. `None` for a
+    /// kill the demo's recorder didn't make. Empty on a demo scanned before it
+    /// existed, and without `turn` on one scanned before that was added:
+    /// `scanIsCurrent` rescans both.
+    #[serde(default)]
+    pub shots: Vec<Option<native::clip_facts::KillShot>>,
+    /// What each kill's bullet went through first (#621): `wall`, `corner` or
+    /// `None`, also when the game didn't have the demo's map at the scan.
+    /// Empty on a demo scanned before it existed: `scanIsCurrent` rescans it.
+    #[serde(default)]
+    pub through: Vec<Option<native::maps::wall_check::Through>>,
     /// The scanned file's size and start hash, checked against the file on
-    /// disk before a batch or preview patches it (#196). Absent from
+    /// disk before a batch patches it (#196). Absent from
     /// projects saved before it existed.
     #[serde(default)]
     pub source_key: Option<String>,
@@ -381,6 +395,7 @@ impl From<SerializedStreak> for CaptureStreak {
             spectated: s.spectated,
             steam_id: s.steam_id,
             recorded_this_demo: s.recorded_this_demo.unwrap_or(false),
+            headshots: s.headshots,
         }
     }
 }
@@ -428,7 +443,10 @@ pub struct CaptureManager {
     pub is_running: Arc<Mutex<bool>>,
     /// Raised to `true` to request mid-batch cancellation.
     pub cancel_token: Arc<std::sync::atomic::AtomicBool>,
-    /// Cached config from the most recent run (used for status queries).
+    /// Why `cancel_token` went up when the user didn't raise it (#1685).
+    pub stop_cause: Arc<native::capture_engine::StopCause>,
+    /// The running or last batch's config, read by the close prompt
+    /// (`batch_close.rs`). `None` from `claim_batch` until it is built.
     pub last_config: Arc<Mutex<Option<PatcherConfig>>>,
     /// Recording blocks the most recent batch planned, used to verify takes
     /// against disk once the batch ends.
@@ -443,6 +461,7 @@ impl CaptureManager {
         Self {
             is_running: Arc::new(Mutex::new(false)),
             cancel_token: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            stop_cause: Arc::new(native::capture_engine::StopCause::default()),
             last_config: Arc::new(Mutex::new(None)),
             last_manifest: Arc::new(Mutex::new(None)),
             batch_start: Arc::new(native::game_handoff::BatchStart::default()),
@@ -457,7 +476,7 @@ impl CaptureManager {
 
 // ── Internal helpers ───────────────────────────────────────────────────────────
 
-fn config_from_payload(payload: &CapturePayload) -> PatcherConfig {
+pub(crate) fn config_from_payload(payload: &CapturePayload) -> PatcherConfig {
     let mut cfg = PatcherConfig::default();
     cfg.hlae_path = payload.hlae_path.clone();
     cfg.game_path = payload.game_path.clone();
@@ -507,7 +526,6 @@ fn config_from_payload(payload: &CapturePayload) -> PatcherConfig {
     cfg.hook_runs_batch = payload.hook_runs_batch;
     cfg.keep_game_behind = payload.keep_game_behind;
     cfg.auto_clear_logs = payload.auto_clear_logs;
-    cfg.auto_clear_previews = payload.auto_clear_previews;
     cfg.auto_clear_temp_demos = payload.auto_clear_temp_demos;
     cfg.session_id = payload.session_id.clone();
     cfg.init_commands = payload.init_commands.clone();
@@ -560,6 +578,9 @@ pub struct CaptureManifest {
     /// Each payload highlight's source demo, index-aligned the same way.
     #[serde(default)]
     pub streak_sources: Vec<String>,
+    /// The payload's `one_alone`, for a batch caught up on after a restart.
+    #[serde(default)]
+    pub one_alone: bool,
     /// The project file the batch was started from, when it had one.
     #[serde(default)]
     pub project_path: Option<String>,
@@ -615,6 +636,25 @@ pub struct VerifiedBlock {
     /// The batch ended before it got to this clip (#1434): no take, but
     /// nothing went wrong with it, so it isn't missing.
     pub not_reached: bool,
+    /// The game's batch skipped this clip's demo (#2025): why, in the hook's
+    /// words. No take, and Last Batch says why rather than only "Missing".
+    pub skipped_by_game: Option<String>,
+    /// A direct-to-video take that holds HLAE's sound and no picture: its
+    /// FFmpeg never started (#2082, `no_video_takes`). Not captured, not
+    /// renderable, and Last Batch and the toasts say why.
+    pub no_video: bool,
+    /// An OBS take salvaged after OBS's stop failed (#2066,
+    /// `salvaged_obs_takes`): cut off where OBS's recording ended. Not
+    /// captured, not renderable, and Last Batch and the toasts say why.
+    pub obs_salvaged: bool,
+    /// OBS's recording of this clip did not start (#2271, `clip_verdicts`):
+    /// reached, not captured, whatever its folder holds; Last Batch: Missing.
+    pub obs_not_recorded: bool,
+    /// The seconds of each freeze the game came back from while this OBS
+    /// clip recorded (#2388, `clip_verdicts`): OBS went on recording the
+    /// still window, so the take holds a still picture that long. Captured
+    /// still; Last Batch says how long. Empty for every other take.
+    pub freeze_secs: Vec<f64>,
 }
 
 /// What ended a batch while a clip was recording: the Last Batch panel and
@@ -629,6 +669,12 @@ pub enum CutBy {
     /// The batch stopped on an error with the game still up (a stall, OBS
     /// lost, an error box): the engine ended the game.
     Stopped,
+    /// Render While Capturing stopped the batch for lack of room (#1685): not
+    /// the user's Cancel, and not a fault.
+    Room,
+    /// The user had the batch stop after a clip (`stop_after_clip.rs`), so
+    /// what it left out was never started.
+    AfterClip,
     /// DoD Studio closed while OBS recorded the clip, so nobody stopped the
     /// recording at the clip's end (#20). Only a catch-up after a restart
     /// says this.
@@ -641,6 +687,8 @@ impl CutBy {
             CutBy::Cancel => "was cut short by Cancel",
             CutBy::GameClosed => "was cut short when the game closed",
             CutBy::Stopped => "was cut short when the batch stopped",
+            CutBy::Room => "was cut short when the batch stopped for lack of room",
+            CutBy::AfterClip => "was cut short when the batch stopped after a clip",
             CutBy::StudioClosed => "was still recording in OBS when DoD Studio closed",
         }
     }
@@ -651,6 +699,8 @@ impl CutBy {
             CutBy::Cancel => "the batch was cancelled",
             CutBy::GameClosed => "the game closed",
             CutBy::Stopped => "the batch stopped",
+            CutBy::Room => "the batch stopped for lack of room",
+            CutBy::AfterClip => "the batch was stopped after an earlier clip",
             CutBy::StudioClosed => "DoD Studio closed",
         }
     }
@@ -661,32 +711,39 @@ impl CutBy {
 /// clean-up leave it alone. Takes with nothing on disk, or whose lengths
 /// can't be read cheaply (OBS, AGR), are left as they are.
 ///
-/// With `settle`, a take that looks short is looked at once more after it:
-/// the game is killed the moment the batch ends, and HLAE's FFmpeg may still
-/// be writing the last take's AVI header, which reads as 0 frames until it
-/// is finalised.
+/// With `settle`, a take that looks short is looked at again every `settle`
+/// until its files stop growing (`take_length::still_short`): the game is
+/// killed the moment the batch ends, and HLAE's FFmpeg may still be writing
+/// the last take.
 fn mark_short_takes(
     manifest: &CaptureManifest,
     verified: &mut [VerifiedBlock],
     settle: Option<std::time::Duration>,
 ) {
+    // The plan holds a take with no sound to its length (#2300).
     let judge = |i: usize| {
-        native::hlcr::take_length::short_take(&manifest.blocks[i].take_folder, manifest.capture_fps)
+        let block = &manifest.blocks[i];
+        native::hlcr::take_length::short_take(
+            &block.take_folder,
+            manifest.capture_fps,
+            block.plan.as_ref(),
+        )
     };
     let mut short: Vec<(usize, native::hlcr::take_length::ShortTake)> = verified
         .iter()
         .enumerate()
         .filter(|(_, v)| v.captured && !v.rendered)
         .filter_map(|(i, _)| judge(i).map(|s| (i, s)))
+        // Render While Capturing renders only a whole take, so a short one it
+        // finished is what a delete that stopped partway left. A short take
+        // rendered by hand before the batch ends counts as captured too: the
+        // history doesn't say who asked for the render.
+        .filter(|(i, _)| !rendered_while_capturing(&manifest.blocks[*i].take_folder))
         .collect();
-    if let Some(settle) = settle
-        && !short.is_empty()
-    {
-        std::thread::sleep(settle);
-        short = short
-            .into_iter()
-            .filter_map(|(i, _)| judge(i).map(|s| (i, s)))
-            .collect();
+    if let Some(settle) = settle {
+        let bytes = |i: usize| folder_bytes(&manifest.blocks[i].take_folder);
+        let limit = crate::capture_room_manager::SETTLE_LIMIT;
+        short = native::hlcr::take_length::still_short(short, judge, bytes, settle, limit);
     }
     for (i, s) in short {
         let v = &mut verified[i];
@@ -729,6 +786,11 @@ impl Records {
         self.last_start_tick
     }
 
+    /// How many `STOP_RECORD`s the markers counted.
+    pub(crate) fn stopped(&self) -> usize {
+        self.stopped
+    }
+
     /// `DEMO_START`: a clip the last demo left recording (it ended or stopped
     /// playing mid-clip, and the hook's batch skipped on) is over, so a
     /// Cancel later in the batch can't count it as still recording.
@@ -747,119 +809,15 @@ impl Records {
         self.stopped += 1;
     }
 
+    /// A clip is recording: the markers counted more starts than stops.
+    pub(crate) fn recording(&self) -> bool {
+        self.started > self.stopped
+    }
+
     /// A demo started playing, so the batch may have left takes on disk.
     fn reached_game(&self) -> bool {
         self.demo.is_some() || self.started > 0
     }
-}
-
-/// How a batch that reached the game ended, for [`finish_batch`].
-struct BatchEnd<'a> {
-    /// The footer's last line.
-    status: &'a str,
-    /// The manifest file's outcome (#19): "complete", "cancelled" or
-    /// "error". Anything but "planned" keeps the next start's catch-up
-    /// (#545) from checking the batch again.
-    outcome: &'a str,
-    /// The batch failed: the line and toasts say so.
-    error: bool,
-    /// The clip recordings the markers reported, for [`mark_cut_short`].
-    records: Records,
-    cut_by: CutBy,
-    /// What the game and OBS said about each clip (#1109, #1401).
-    clips: ClipEvidence,
-}
-
-impl<'a> BatchEnd<'a> {
-    fn complete() -> Self {
-        BatchEnd {
-            status: "Complete",
-            outcome: "complete",
-            error: false,
-            records: Records::default(),
-            cut_by: CutBy::Cancel,
-            clips: ClipEvidence::default(),
-        }
-    }
-
-    fn cancelled(records: Records) -> Self {
-        BatchEnd {
-            status: "Cancelled",
-            outcome: "cancelled",
-            error: false,
-            records,
-            cut_by: CutBy::Cancel,
-            clips: ClipEvidence::default(),
-        }
-    }
-
-    /// What ended a batch that stopped early; `None` for a complete one,
-    /// whose `cut_by` is only a default.
-    fn ended_by(&self) -> Option<CutBy> {
-        (self.outcome != "complete").then_some(self.cut_by)
-    }
-
-    fn with_clips(self, clips: ClipEvidence) -> BatchEnd<'a> {
-        BatchEnd { clips, ..self }
-    }
-
-    /// The engine stopped the batch with `message`. `game_closed`: the game
-    /// went away by itself rather than being ended by the engine.
-    fn failed(message: &str, records: Records, game_closed: bool) -> BatchEnd<'_> {
-        BatchEnd {
-            status: message,
-            outcome: "error",
-            error: true,
-            records,
-            cut_by: if game_closed {
-                CutBy::GameClosed
-            } else {
-                CutBy::Stopped
-            },
-            clips: ClipEvidence::default(),
-        }
-    }
-}
-
-/// Marks the clip the batch's end cut short (#1081), with what ended it.
-/// With a clip still recording
-/// (more starts than stops), it is the block of the demo playing whose
-/// `record_start_tick` is the tick the last `START_RECORD` named. Without a
-/// demo, the first block from position `stopped` in recording order with that
-/// tick: a demo the hook's batch skipped sends no markers, so the recording
-/// clip can sit further on than the count says (#861's `resolve_block` does
-/// the same). With no tick, or none matching, the block at `stopped`.
-/// Without markers both counts are 0 and nothing changes.
-pub(crate) fn mark_cut_short(
-    manifest: &CaptureManifest,
-    verified: &mut [VerifiedBlock],
-    records: Records,
-    cut_by: CutBy,
-) {
-    if records.started <= records.stopped {
-        return;
-    }
-    let order = recording_order(&manifest.blocks);
-    let demo = demo_ordinals(&manifest.blocks);
-    let by_tick = records.last_start_tick.and_then(|tick| {
-        let starts_at = |i: usize| i64::from(manifest.blocks[i].record_start_tick) == tick;
-        match records.last_start_demo {
-            Some(d) => order.iter().find(|&&i| demo[i] == d && starts_at(i)),
-            None => order.iter().skip(records.stopped).find(|&&i| starts_at(i)),
-        }
-    });
-    let Some(&i) = by_tick.or_else(|| order.get(records.stopped)) else {
-        return;
-    };
-    let block = &mut verified[i];
-    // A cut clip's take is short too: the batch's end is the reason it gives.
-    block.cut_short = block.captured || block.cut_short;
-    if block.cut_short {
-        block.cut_by = Some(cut_by);
-    }
-    block.short_take = None;
-    block.captured = false;
-    block.renderable = false;
 }
 
 /// One OBS drop-rate report as the `capture_obs_drop_rate` event (#172):
@@ -884,14 +842,33 @@ fn obs_drop_rate_payload(report: &native::obs::ObsDropReport) -> serde_json::Val
     })
 }
 
-/// Ends a batch that stopped before its game started: clears the running
-/// flag and shows `status` on the Capture footer as an error.
-fn end_unstarted_batch(app: &tauri::AppHandle, is_running: &Mutex<bool>, status: String) {
+/// A freeze the hook reported, or its end, as the `capture_game_freeze`
+/// event (#2388): whether the game is frozen now, and the seconds without a
+/// frame to one decimal (`freeze_warning.js`).
+fn freeze_payload(freeze: native::capture_engine::GameFreeze) -> serde_json::Value {
+    use native::capture_engine::GameFreeze;
+    let (frozen, stalled) = match freeze {
+        GameFreeze::Frozen(stalled) => (true, stalled),
+        GameFreeze::Resumed(stalled) => (false, stalled),
+    };
+    let seconds = (stalled.as_secs_f64() * 10.0).round() / 10.0;
+    serde_json::json!({ "frozen": frozen, "seconds": seconds })
+}
+
+/// Ends a batch that stopped before its game started (#1888): closes the
+/// manifest file `written` holds with `end`'s outcome, so the next start
+/// doesn't check it on disk (#545), clears the running flag and shows the
+/// end on the Capture footer. `written` is `None` until this batch has
+/// written its manifest: the slot still holds the last batch's before then.
+fn end_before_game(
+    app: &tauri::AppHandle,
+    is_running: &Mutex<bool>,
+    written: Option<&Mutex<Option<CaptureManifest>>>,
+    end: PreGameEnd,
+) {
+    crate::manifest_file::close_before_game(written, &end);
     *lock_or_recover(is_running) = false;
-    let _ = app.emit(
-        "capture_status",
-        serde_json::json!({ "running": false, "error": true, "status": status }),
-    );
+    let _ = app.emit("capture_status", end.status_event());
 }
 
 /// Everything under `path`, in bytes. 0 for a folder that isn't there.
@@ -903,16 +880,24 @@ fn folder_bytes(path: &Path) -> u64 {
         .sum()
 }
 
+/// Whether a file anywhere under `path` is captured output. Stops at the
+/// first one, so a take of thousands of frames costs a few reads.
 fn take_folder_has_content(path: &Path) -> bool {
     // Our own metadata does not count as captured output. It is written into
     // this folder after verification, so it cannot affect the batch that made
     // it — but a re-verification of an older session would otherwise report a
     // capture that never happened.
+    //
+    // Folders don't count either: OBS mode makes `take0000\all` before it
+    // starts recording, so a clip OBS never recorded left only empty folders
+    // and was counted captured, its highlight unticked (#2027).
     std::fs::read_dir(path)
         .map(|entries| {
-            entries
-                .flatten()
-                .any(|e| !native::hlcr::take_meta::is_metadata(&e.file_name()))
+            entries.flatten().any(|e| match e.file_type() {
+                Ok(t) if t.is_dir() => take_folder_has_content(&e.path()),
+                Ok(_) => !native::hlcr::take_meta::is_metadata(&e.file_name()),
+                Err(_) => false,
+            })
         })
         .unwrap_or(false)
 }
@@ -920,7 +905,7 @@ fn take_folder_has_content(path: &Path) -> bool {
 /// Whether a block's take was rendered and then deleted while the batch ran
 /// (Render While Capturing, #861): its folder keeps only the render history,
 /// which shows a finished render. That take was captured.
-fn rendered_while_capturing(block_folder: &Path) -> bool {
+pub(crate) fn rendered_while_capturing(block_folder: &Path) -> bool {
     native::hlcr::take_meta::read_history(block_folder)
         .iter()
         .any(|r| r.outcome == native::hlcr::take_meta::RenderOutcome::Finished)
@@ -976,6 +961,11 @@ pub(crate) fn verify_capture_takes_settling(
                 clip_verdict: None,
                 ramped_gaps: block.ramped_gaps,
                 not_reached: false,
+                skipped_by_game: None,
+                no_video: false,
+                obs_salvaged: false,
+                obs_not_recorded: false,
+                freeze_secs: Vec::new(),
             }
         })
         .collect();
@@ -996,6 +986,8 @@ pub(crate) fn verify_capture_takes_settling(
         }
     }
     mark_short_takes(manifest, &mut verified, settle);
+    crate::no_video_takes::mark_no_video_takes(manifest, &mut verified);
+    crate::salvaged_obs_takes::mark_salvaged_obs_takes(manifest, &mut verified);
     for (i, (v, block)) in verified.iter_mut().zip(manifest.blocks.iter()).enumerate() {
         v.bytes = folder_bytes(&block.take_folder);
         on_checked(i + 1);
@@ -1014,7 +1006,7 @@ pub(crate) fn verify_capture_takes_settling(
 /// Runs **after** verification and only for blocks that actually landed. A
 /// metadata file in a block that produced nothing would be misleading on its
 /// own, and `take_folder_has_content` decides a take was captured by asking
-/// whether its folder is non-empty — that check now skips our own file, so the
+/// whether its folder holds a file — that check now skips our own file, so the
 /// ordering here is belt-and-braces rather than the only thing holding it up.
 ///
 /// Best-effort throughout: a capture that succeeded must never be reported as
@@ -1035,27 +1027,27 @@ pub(crate) fn record_capture_settings(manifest: &CaptureManifest, blocks: &[Veri
 
     for block in blocks.iter().filter(|b| b.captured) {
         let folder = Path::new(&block.take_folder);
-        // A take rendered while the batch ran (#861) already has a history;
-        // writing the settings keeps it.
+        // What the plan held for this block, so the take's length and
+        // kills can be checked against it (#1084).
+        let planned = manifest.blocks.iter().find(|b| b.take_folder == folder);
+        let plan = crate::clip_verdicts::plan_to_record(
+            planned.and_then(|b| b.plan.clone()),
+            block.clip_verdict,
+        );
         let meta = native::hlcr::take_meta::SessionMeta {
-            renders: native::hlcr::take_meta::read_history(folder),
-            // What the plan held for this block, so the take's length and
-            // kills can be checked against it (#1084).
-            plan: manifest
-                .blocks
-                .iter()
-                .find(|b| b.take_folder == folder)
-                .and_then(|b| b.plan.clone()),
+            plan,
             // Everything else the batch captured with (part of #1085).
             settings: manifest.settings.clone(),
             ..meta.clone()
         };
-        if let Err(e) = native::hlcr::take_meta::write(folder, &meta) {
+        if let Err(e) = native::hlcr::take_meta::write_keeping_renders(folder, meta) {
             log_markdown(
                 &crate::messages::capture::take_verify_settings_not_recorded(folder.display(), e),
             );
         }
     }
+    let captured = blocks.iter().filter(|b| b.captured).map(|b| &b.take_folder);
+    native::hlcr::kill_list::keep_for_batch(captured.map(Path::new), &manifest.capture_mode);
 }
 
 /// What `check_takes` found: the `capture_takes_verified` payload and the
@@ -1072,12 +1064,15 @@ struct TakeReport {
 /// takes: N of M" on the status line while it runs (#952, throttled to
 /// ~33 ms like the patch line). `end.outcome` goes into the manifest file
 /// (#19); `end.records` and `end.cut_by` find the clip the end cut short
-/// ([`mark_cut_short`]). `None` when the batch planned no takes.
+/// ([`mark_cut_short`]). `None` when the batch planned no takes. Takes
+/// proof that no clip changes drive any more (#1489): a change after this
+/// would write its manifest file back as planned.
 fn check_takes(
     app: &tauri::AppHandle,
     manifest_slot: &Arc<Mutex<Option<CaptureManifest>>>,
     end: &BatchEnd,
     rendered_while_capturing: bool,
+    _routes: crate::capture_room_manager::route::RoutesClosed,
 ) -> Option<TakeReport> {
     let outcome = end.outcome;
     let manifest = {
@@ -1126,9 +1121,7 @@ fn check_takes(
     }
     for block in blocks.iter().filter(|b| b.cut_short) {
         let why = match block.short_take {
-            Some(s) => {
-                crate::messages::capture::take_stopped_writing_video(s.video_secs, s.audio_secs)
-            }
+            Some(s) => crate::messages::capture::take_stopped_writing_video(&s),
             None => block.cut_by.unwrap_or(end.cut_by).log_text().to_string(),
         };
         log_markdown(&crate::messages::capture::take_verify_cut_short(
@@ -1201,85 +1194,65 @@ fn finish_batch(
     is_running: &Arc<Mutex<bool>>,
     manifest_slot: &Arc<Mutex<Option<CaptureManifest>>>,
     end: BatchEnd,
-    rendered_while_capturing: bool,
+    room: Option<&crate::capture_room_manager::CaptureRoom>,
 ) {
-    let report = check_takes(app, manifest_slot, &end, rendered_while_capturing);
+    let routes = crate::capture_room_manager::route::close_routes(room);
+    let rendered_while_capturing = room.is_some();
+    let report = check_takes(app, manifest_slot, &end, rendered_while_capturing, routes);
+    crate::capture_room_manager::route::remove_unused_session_folders(room);
     *lock_or_recover(is_running) = false;
-    let mut status = serde_json::json!({
-        "running": false,
-        "status": end.status,
-        "clips_captured": report.as_ref().map(|r| r.captured),
-        "clips_total": report.as_ref().map(|r| r.total),
-        "clips_short": report.as_ref().map(|r| r.short),
-    });
-    if end.error {
-        status["error"] = serde_json::Value::Bool(true);
-    }
+    let status = end.status_event(
+        report.as_ref().map(|r| r.captured),
+        report.as_ref().map(|r| r.total),
+        report.as_ref().map(|r| r.short),
+    );
     let _ = app.emit("capture_status", status);
     if let Some(report) = report {
         // An OBS capture test's clip (#646) is the test's alone: it must not
         // mark highlights captured, fill Last Batch or start Finish clips.
-        let test = report.payload["session_id"]
-            .as_str()
-            .is_some_and(crate::obs_test_manager::is_test_session);
-        let event = if test {
-            "obs_test_takes_verified"
-        } else {
-            "capture_takes_verified"
-        };
+        // A Test Capture's 1 s take is its own too (#2113).
+        let event = crate::test_capture::takes_event(report.payload["session_id"].as_str());
         let _ = app.emit(event, report.payload);
     }
 }
 
 // ── Public command handler ─────────────────────────────────────────────────────
 
-/// `Some(message)` when `init_commands` or any `custom_commands` entry is too
-/// long for a demo's ConsoleCommand frame (`native::game_config::too_long_commands`),
-/// names a `native::game_config::cfg_scan::BANNED_COMMANDS` cvar (refused everywhere), or
-/// `custom_commands` names a `SCHEDULED_BANNED_COMMANDS` one (fine in Initial
-/// Commands, refused only here) — the first one found, checking the
-/// everywhere-banned tier before the scheduled-only tier. `None` means clean.
-///
-/// Pure so it can be tested without a `tauri::AppHandle`; `start_capture_batch_impl`
-/// is the only caller.
-fn first_banned_command_error(
-    init_commands: &[String],
-    custom_commands: &[CustomCommandPayload],
-) -> Option<String> {
-    let custom_texts: Vec<String> = custom_commands.iter().map(|c| c.command.clone()).collect();
+/// Whether a batch renders its takes as they land (Render While Capturing,
+/// #861): the setting is `enabled`, the batch is not AGR, and it is not a
+/// Test Capture, whose take is never rendered or deleted (#2113).
+fn renders_while_capturing(
+    enabled: bool,
+    mode: native::patch::CaptureMode,
+    session_id: &str,
+) -> bool {
+    enabled
+        && mode != native::patch::CaptureMode::Agr
+        && !crate::test_capture::keeps_its_take(session_id)
+}
 
-    // Each command is written into one ConsoleCommand frame as typed; one that
-    // does not fit used to abort the whole app partway through patching (#453).
-    let mut too_long = native::game_config::too_long_commands(init_commands);
-    too_long.extend(native::game_config::too_long_commands(&custom_texts));
-    if let Some(command) = too_long.first() {
-        return Some(format!(
-            "\"{command}\" is {} bytes — Initial and Scheduled Commands must be under {} bytes each to fit in a demo. Split it into shorter commands.",
-            command.len(),
-            native::patch::MAX_CONSOLE_CMD_LEN
-        ));
+/// Claims the running flag for a new batch, or refuses while one runs, and
+/// clears what the last batch left in the same lock: its cancel, its stop
+/// reason, its start state and its config. Done before any await, so a close
+/// that sees the flag up (`batch_close.rs`) reads this batch's state, and a
+/// Cancel sent from then on stands (#2264). A refused claim touches none of
+/// them: they are the running batch's.
+fn claim_batch(manager: &CaptureManager) -> Result<(), String> {
+    let mut running = lock_or_recover(&manager.is_running);
+    if *running {
+        return Err(crate::messages::CAPTURE_BATCH_ALREADY_RUNNING.to_string());
     }
-
-    let mut banned = native::game_config::cfg_scan::banned_commands(init_commands);
-    banned.extend(native::game_config::cfg_scan::banned_commands(
-        &custom_texts,
-    ));
-    if let Some((cvar, command)) = banned.first() {
-        return Some(format!(
-            "\"{command}\" is not allowed in Initial or Scheduled Commands — {cvar} is controlled entirely by the app."
-        ));
-    }
-
-    // Fine in Initial Commands — that's how the decal flush is meant to be
-    // configured — but the flush sizes itself against these once, before the
-    // demo plays, so a Scheduled Command changing one mid-demo would silently
-    // break that sizing rather than merely surprise.
-    let scheduled_banned = native::game_config::cfg_scan::scheduled_banned_commands(&custom_texts);
-    scheduled_banned.first().map(|(cvar, command)| {
-        format!(
-            "\"{command}\" is not allowed in Scheduled Commands — {cvar} must not change mid-demo; set it in Initial Commands instead."
-        )
-    })
+    *running = true;
+    manager
+        .cancel_token
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    manager.stop_cause.clear();
+    crate::takes_recording::batch_claimed();
+    manager
+        .batch_start
+        .set(native::game_handoff::StartState::Preparing);
+    *lock_or_recover(&manager.last_config) = None;
+    Ok(())
 }
 
 /// Async entry point called by the Tauri `start_capture_batch` command.
@@ -1294,13 +1267,15 @@ pub async fn start_capture_batch_impl(
     // check is only as good as the frontend" reasoning as the separate-HUD
     // guard below: whatever reaches this command directly must be refused
     // independently, not trusted because some UI state claimed it was clean.
-    if let Some(err) = first_banned_command_error(&payload.init_commands, &payload.custom_commands)
-    {
+    if let Some(err) = crate::capture_guards::first_banned_command_error(
+        &payload.init_commands,
+        &payload.custom_commands,
+    ) {
         return Err(err);
     }
 
-    // ── Guard: an AGR batch needs its own rate (the UI blocks it too) ─────────
-    crate::capture_guards::require_agr_rate(&config_from_payload(&payload))?;
+    // ── Guards: an AGR batch's own rate, DoD Studio's hook DLL ────────────────
+    crate::capture_guards::refuse_before_start(&config_from_payload(&payload))?;
 
     // ── Guard: separate HUD cannot be captured through mirv_movie_ffmpeg ──────
     // HLAE writes blank frames to the HUD stream on the FFmpeg path — measured
@@ -1312,21 +1287,12 @@ pub async fn start_capture_batch_impl(
     // Rejected before the running flag is claimed, so a refused batch does not
     // leave the manager wedged.
     // ── Guard: reject concurrent batches ──────────────────────────────────────
-    {
-        let mut running = lock_or_recover(&manager.is_running);
-        if *running {
-            return Err(crate::messages::CAPTURE_BATCH_ALREADY_RUNNING.to_string());
-        }
-        *running = true;
-    }
+    claim_batch(manager)?;
 
-    // ── Reset cancel token from any prior run ──────────────────────────────────
-    manager
-        .cancel_token
-        .store(false, std::sync::atomic::Ordering::Relaxed);
-    manager
-        .batch_start
-        .set(native::game_handoff::StartState::Preparing);
+    // The game's events pipe takes one reader, so Watch in Game's follow lets
+    // go of it; a Test Capture removes the earlier ones first (#2113).
+    crate::watch_in_game::let_go_of_the_game();
+    crate::test_capture::before_batch(&payload.capture_directories, &payload.session_id).await;
 
     // ── Build PatcherConfig from the IPC payload ───────────────────────────────
     let mut patcher_config = config_from_payload(&payload);
@@ -1336,8 +1302,12 @@ pub async fn start_capture_batch_impl(
     // Render While Capturing (#861) renders each take as it lands. Only a
     // batch the hook runs can hold for space, and only deleted takes free
     // any, so only then may the planner route more than the drives hold now.
-    let render_while_capturing = crate::capture_room_manager::enabled(&app_handle)
-        && patcher_config.capture_mode != native::patch::CaptureMode::Agr;
+    // A Test Capture's take is never rendered or deleted (#2113).
+    let render_while_capturing = renders_while_capturing(
+        crate::capture_room_manager::enabled(&app_handle),
+        patcher_config.capture_mode,
+        &payload.session_id,
+    );
     patcher_config.render_while_capturing = render_while_capturing
         && patcher_config.hook_runs_batch
         && saved_settings(&app_handle).take_after_finish == "delete";
@@ -1345,10 +1315,14 @@ pub async fn start_capture_batch_impl(
         let mut slot = lock_or_recover(&manager.last_config);
         *slot = Some(patcher_config.clone());
     }
+    // Each config an Initial `exec` runs is read once for this batch's jobs,
+    // flush and recorded settings, until its planning ends (#1975).
+    let execs_held = native::game_config::hold_followed_execs(&patcher_config);
 
     let reuse_game_pid = payload.reuse_game_pid;
     // For the manifest (#545): which highlight each payload index is.
     let streak_uids = payload.streak_uids.clone();
+    let one_alone = payload.one_alone;
     let streak_sources: Vec<String> = payload
         .streaks
         .iter()
@@ -1357,22 +1331,18 @@ pub async fn start_capture_batch_impl(
     let project_path = payload.project_path.clone().filter(|p| !p.is_empty());
 
     // ── Convert IPC streaks → native CaptureStreak ────────────────────────────
-    let raw_streaks: Vec<CaptureStreak> = payload
+    let mut raw_streaks: Vec<CaptureStreak> = payload
         .streaks
         .into_iter()
         .map(CaptureStreak::from)
         .collect();
 
     if raw_streaks.is_empty() {
-        let mut running = lock_or_recover(&manager.is_running);
-        *running = false;
-        let _ = app_handle.emit(
-            "capture_status",
-            serde_json::json!({
-                "running": false,
-                "error": true,
-                "status": crate::messages::NO_STREAKS_IN_PAYLOAD
-            }),
+        end_before_game(
+            &app_handle,
+            &manager.is_running,
+            None,
+            PreGameEnd::Failed(crate::messages::NO_STREAKS_IN_PAYLOAD.to_string()),
         );
         return Err(crate::messages::NO_STREAKS_IN_PAYLOAD.to_string());
     }
@@ -1380,6 +1350,7 @@ pub async fn start_capture_batch_impl(
     // ── Clone Arcs into the worker closure ────────────────────────────────────
     let is_running_arc = Arc::clone(&manager.is_running);
     let cancel_token_arc = Arc::clone(&manager.cancel_token);
+    let stop_cause_arc = Arc::clone(&manager.stop_cause);
     let batch_start_arc = Arc::clone(&manager.batch_start);
     let manifest_arc = Arc::clone(&manager.last_manifest);
     let hl_path = PathBuf::from(&patcher_config.game_path);
@@ -1388,6 +1359,8 @@ pub async fn start_capture_batch_impl(
 
     // ── Offload blocking I/O to a dedicated thread ────────────────────────────
     tokio::task::spawn_blocking(move || {
+        // Released when planning ends, however it ends.
+        let _execs_held = execs_held;
         // The first line at once (#952): the steps before the first count
         // (the unchanged check below, copies beside the game) report none.
         let _ = app_handle_clone.emit(
@@ -1408,22 +1381,42 @@ pub async fn start_capture_batch_impl(
             .map_err(crate::messages::failed_to_check_demo_sources)
         {
             log_markdown(&crate::messages::capture::capture_error_line(&e));
-            let mut running = lock_or_recover(&is_running_arc);
-            *running = false;
-            let _ = app_handle_clone.emit(
-                "capture_status",
-                serde_json::json!({
-                    "running": false,
-                    "error": true,
-                    "status": e
-                }),
+            return end_before_game(
+                &app_handle_clone,
+                &is_running_arc,
+                None,
+                PreGameEnd::Failed(e),
             );
-            return;
+        }
+
+        // One unplugged capture drive doesn't cost the batch: the plan, the
+        // room made for it and the folder links all go by the folders left
+        // (#2446).
+        if let Err(e) =
+            native::patch::capture_folders::leave_out_unusable_folders(&mut patcher_config)
+        {
+            log_markdown(&crate::messages::capture::capture_error_line(&e));
+            return end_before_game(
+                &app_handle_clone,
+                &is_running_arc,
+                None,
+                PreGameEnd::Failed(e.to_string()),
+            );
+        }
+
+        // The hook-run route places each tick by the kills' demo-player times
+        // (#434). A highlight from a project saved before those existed gets
+        // them from a fresh read of its demo, before anything is planned: the
+        // room made, the takes and their plans, and the hook's batch file all
+        // go by them.
+        if patcher_config.hook_runs_batch {
+            crate::hook_batch::refresh_viewdemo_times(&app_handle_clone, &mut raw_streaks);
         }
 
         // #644: with "Only when space is needed", finished takes make room on
-        // the capture drives before build_batch_queue routes blocks to them.
-        // The Capture footer shows each step.
+        // the capture drives before build_batch_queue routes blocks to them,
+        // once more when a delete failed (#1988). The Capture footer shows
+        // each step.
         if crate::take_cleanup_manager::makes_room(&app_handle_clone) {
             let need = native::hlcr::take_cleanup::SpaceNeed {
                 targets: patcher_config.capture_directories.clone(),
@@ -1431,11 +1424,11 @@ pub async fn start_capture_batch_impl(
                 fallback_pieces: None,
                 headroom_bytes: native::sys::disk::MIN_DRIVE_HEADROOM_BYTES,
             };
-            crate::take_cleanup_manager::make_room(
+            crate::take_cleanup_manager::make_room_at_batch_start(
                 &app_handle_clone,
                 crate::take_cleanup_manager::RoomFor::Capture,
-                need,
-                Some(&cancel_token_arc),
+                &need,
+                &cancel_token_arc,
                 |line, done, total| {
                     let _ = app_handle_clone.emit(
                         "capture_status",
@@ -1449,65 +1442,56 @@ pub async fn start_capture_batch_impl(
                 },
             );
             if cancel_token_arc.load(std::sync::atomic::Ordering::Relaxed) {
-                let mut running = lock_or_recover(&is_running_arc);
-                *running = false;
-                let _ = app_handle_clone.emit(
-                    "capture_status",
-                    serde_json::json!({
-                        "running": false,
-                        "status": crate::messages::CAPTURE_CANCELLED_WHILE_MAKING_ROOM
-                    }),
+                return end_before_game(
+                    &app_handle_clone,
+                    &is_running_arc,
+                    None,
+                    PreGameEnd::Cancelled(
+                        crate::messages::CAPTURE_CANCELLED_BEFORE_THE_GAME.to_string(),
+                    ),
                 );
-                return;
             }
         }
 
-        // Kept for the hook-run route, which places each tick by the kills'
-        // demo-player times (#434). A highlight from a project saved before
-        // those existed gets them from a fresh read of its demo first.
-        let planned_streaks = if patcher_config.hook_runs_batch {
-            let mut raw_streaks = raw_streaks.clone();
-            crate::hook_batch::refresh_viewdemo_times(&app_handle_clone, &mut raw_streaks);
-            raw_streaks
-        } else {
-            Vec::new()
-        };
-        let planned_capture_bytes = if render_while_capturing {
-            native::patch::estimate_batch_capture_bytes(&raw_streaks, &patcher_config)
-        } else {
-            0
-        };
         let (mut patch_jobs, drive_headroom) = match build_batch_queue(
-            raw_streaks,
+            raw_streaks.clone(),
             &patcher_config,
             &std::collections::HashMap::new(),
         ) {
             Ok(v) => v,
             Err(e) => {
+                // A build that failed part way may have made clip links (#1489).
+                drop(native::patch::TakeLinksGuard::new(&patcher_config));
                 log_markdown(&crate::messages::capture::build_batch_queue_failed(&e));
-                let mut running = lock_or_recover(&is_running_arc);
-                *running = false;
-                let _ = app_handle_clone.emit(
-                    "capture_status",
-                    serde_json::json!({
-                        "running": false,
-                        "error": true,
-                        // The error toast's text; the log line above names the step.
-                        "status": e.to_string()
-                    }),
+                // The error toast's text; the log line above names the step.
+                return end_before_game(
+                    &app_handle_clone,
+                    &is_running_arc,
+                    None,
+                    PreGameEnd::Failed(e.to_string()),
                 );
-                return;
             }
         };
 
-        // Built from the same flattened walk as the manifest, deliberately
-        // adjacent to it. In OBS mode the engine consumes these positionally as
-        // each block's AUDIO_SYNC marker arrives, so the two orders have to
-        // agree — computing them apart is how they would come to disagree.
-        let obs_take_folders: Vec<std::path::PathBuf> = patch_jobs
-            .iter()
-            .flat_map(|j| j.blocks.iter().map(|b| b.take_folder.clone()))
-            .collect();
+        // The clips' own links (#1489) go however the batch ends, also when
+        // it ends before the game starts: the listener holds this from there.
+        let take_links = native::patch::TakeLinksGuard::new(&patcher_config);
+
+        // Nothing to capture: an error, and no manifest for the next start
+        // to check (#1888).
+        if patch_jobs.is_empty() {
+            log_markdown(crate::messages::capture::BUILD_BATCH_QUEUE_NO_JOBS);
+            return end_before_game(
+                &app_handle_clone,
+                &is_running_arc,
+                None,
+                PreGameEnd::Failed(crate::messages::capture::STATUS_NO_JOBS.to_string()),
+            );
+        }
+
+        // In OBS mode the engine points OBS at a clip's own folder before it
+        // records, found by the demo and the clip the game's markers name.
+        let obs_take_folders = native::obs::TakeFolders::of_jobs(&patch_jobs);
         let map_demos = crate::map_builds_manager::map_demos(&patch_jobs);
 
         {
@@ -1522,6 +1506,7 @@ pub async fn start_capture_batch_impl(
                 agr_fps: patcher_config.effective_agr_fps(),
                 streak_uids,
                 streak_sources,
+                one_alone,
                 project_path,
                 settings: Some(native::hlcr::take_settings::CaptureSettings::from_config(
                     &patcher_config,
@@ -1538,20 +1523,6 @@ pub async fn start_capture_batch_impl(
             *slot = Some(manifest);
         }
 
-        if patch_jobs.is_empty() {
-            log_markdown(crate::messages::capture::BUILD_BATCH_QUEUE_NO_JOBS);
-            let mut running = lock_or_recover(&is_running_arc);
-            *running = false;
-            let _ = app_handle_clone.emit(
-                "capture_status",
-                serde_json::json!({
-                    "running": false,
-                    "status": crate::messages::capture::STATUS_NO_JOBS
-                }),
-            );
-            return;
-        }
-
         // ── Copies played in place of a demo: trimmed (#207), protocol 48 (#1549) ──
         let copies = match crate::batch_copies::prepare(
             &app_handle_clone,
@@ -1560,13 +1531,20 @@ pub async fn start_capture_batch_impl(
             &cancel_token_arc,
         ) {
             Ok(copies) => copies,
-            Err(status) => return end_unstarted_batch(&app_handle_clone, &is_running_arc, status),
+            Err(end) => {
+                return end_before_game(
+                    &app_handle_clone,
+                    &is_running_arc,
+                    Some(&manifest_arc),
+                    end,
+                );
+            }
         };
         // ── Or hand the plan to the hook DLL instead of patching (#434) ─────────
         let runtime_batch = if patcher_config.hook_runs_batch {
             match crate::hook_batch::prepare(
                 &patch_jobs,
-                &planned_streaks,
+                &raw_streaks,
                 &patcher_config,
                 &copies.hook_plays,
             ) {
@@ -1579,7 +1557,12 @@ pub async fn start_capture_batch_impl(
                 Err(why) if reuse_game_pid.is_some() => {
                     let status = crate::messages::batch_needs_fresh_game(&why);
                     log_markdown(&crate::messages::capture::batch_not_started_line(&status));
-                    return end_unstarted_batch(&app_handle_clone, &is_running_arc, status);
+                    return end_before_game(
+                        &app_handle_clone,
+                        &is_running_arc,
+                        Some(&manifest_arc),
+                        PreGameEnd::Failed(status),
+                    );
                 }
                 Err(why) => {
                     log_markdown(&crate::messages::capture::batch_patched_instead_of_seeking(
@@ -1600,6 +1583,31 @@ pub async fn start_capture_batch_impl(
                     ) {
                         log_markdown(&line);
                     }
+                    // The jobs and the recorded settings were planned for a
+                    // seeking batch, which counts what a config an Initial
+                    // `exec` sets; patched, the filter drops that `exec`, so
+                    // the ring, the flush and the FOV go by the patched rule
+                    // (#1975).
+                    patcher_config.hook_runs_batch = false;
+                    native::game_config::pin_decals_for_patched_batch(
+                        &mut patch_jobs,
+                        &patcher_config,
+                    );
+                    if let Some(manifest) = lock_or_recover(&manifest_arc).as_mut() {
+                        let settings = native::hlcr::take_settings::CaptureSettings::from_config(
+                            &patcher_config,
+                            env!("CARGO_PKG_VERSION"),
+                        );
+                        // The log and the file on disk said the seeking
+                        // batch's settings; say the ones the takes get.
+                        if manifest.settings.as_ref() != Some(&settings) {
+                            log_markdown(&crate::messages::capture::take_settings_recorded(
+                                &settings,
+                            ));
+                            manifest.settings = Some(settings);
+                            crate::manifest_file::write(manifest, "planned", None);
+                        }
+                    }
                     None
                 }
             }
@@ -1610,19 +1618,11 @@ pub async fn start_capture_batch_impl(
         // Fast-forwarded gaps need the hook's demo player (#831): a patched
         // batch records them at real time, and its takes' labels say so.
         if runtime_batch.is_none() {
-            let kept = native::patch::builder::kill_gaps::keep_gaps(&mut patch_jobs);
-            if kept > 0 {
-                log_markdown(&native::patch::builder::kill_gaps::kept_gaps_message(kept));
-                // The manifest was written before the route was known, and
-                // its blocks carry the plans the takes are checked against.
-                let mut slot = lock_or_recover(&manifest_arc);
-                if let Some(manifest) = slot.as_mut() {
-                    manifest
-                        .blocks
-                        .iter_mut()
-                        .for_each(native::patch::builder::kill_gaps::keep_block_gaps);
-                }
-            }
+            crate::patched_route::fit_plans(
+                &crate::manifest_file::manifests_dir(),
+                &mut patch_jobs,
+                lock_or_recover(&manifest_arc).as_mut(),
+            );
         }
 
         // ── Write each job's patched demo before the capture engine copies it ───
@@ -1644,6 +1644,21 @@ pub async fn start_capture_batch_impl(
             .filter(|j| !j.blocks.is_empty())
             .map(|j| demo_file_name(&j.source_demo))
             .collect();
+        // Which highlight each clip is, for the page's rows.
+        let batch_plan = crate::stop_after_clip::BatchPlan::new(
+            &lock_or_recover(&manifest_arc)
+                .as_ref()
+                .map(|m| m.streak_uids.clone())
+                .unwrap_or_default(),
+            patch_jobs
+                .iter()
+                .filter(|j| !j.blocks.is_empty())
+                .map(|j| j.blocks.as_slice()),
+        );
+        let _ = app_handle_clone.emit(
+            "capture_batch_planned",
+            batch_plan.event(&patcher_config.session_id, runtime_batch.is_some()),
+        );
         // What each clip records, in batch order, for the time left (#643).
         let clip_frames: Vec<i64> = patch_jobs
             .iter()
@@ -1659,11 +1674,20 @@ pub async fn start_capture_batch_impl(
             crate::capture_room_manager::CaptureRoom::new(
                 app_handle_clone.clone(),
                 &blocks,
-                planned_capture_bytes,
+                crate::capture_room_manager::route::capture_drives(
+                    &patcher_config.capture_directories,
+                    &patcher_config.session_id,
+                ),
+                crate::capture_room_manager::route::session_folders(
+                    &patcher_config.capture_directories,
+                    &patcher_config.session_id,
+                ),
+                Arc::clone(&manifest_arc),
                 patcher_config.session_id.clone(),
                 patcher_config.capture_fps,
                 patcher_config.capture_mode.to_str_id().to_string(),
                 Arc::clone(&cancel_token_arc),
+                Arc::clone(&stop_cause_arc),
                 runtime_batch.is_some(),
             )
         });
@@ -1824,30 +1848,38 @@ pub async fn start_capture_batch_impl(
                 &source_demo,
                 &e,
             ));
-            let mut running = lock_or_recover(&is_running_arc);
-            *running = false;
-            let _ = app_handle_clone.emit(
-                "capture_status",
-                serde_json::json!({
-                    "running": false,
-                    "error": true,
-                    "status": crate::messages::capture::patch_failed_status(&source_demo, &e)
-                }),
+            return end_before_game(
+                &app_handle_clone,
+                &is_running_arc,
+                Some(&manifest_arc),
+                PreGameEnd::Failed(crate::messages::capture::patch_failed_status(
+                    &source_demo,
+                    &e,
+                )),
             );
-            return;
         }
         if was_cancelled {
-            let mut running = lock_or_recover(&is_running_arc);
-            *running = false;
-            let _ = app_handle_clone.emit(
-                "capture_status",
-                serde_json::json!({
-                    "running": false,
-                    "status": "Cancelled"
-                }),
+            return end_before_game(
+                &app_handle_clone,
+                &is_running_arc,
+                Some(&manifest_arc),
+                PreGameEnd::Cancelled(
+                    crate::messages::CAPTURE_CANCELLED_BEFORE_THE_GAME.to_string(),
+                ),
             );
-            return;
         }
+
+        let capture_jobs = match copies.capture_jobs(patch_jobs) {
+            Ok(jobs) => jobs,
+            Err(end) => {
+                return end_before_game(
+                    &app_handle_clone,
+                    &is_running_arc,
+                    Some(&manifest_arc),
+                    end,
+                );
+            }
+        };
 
         if total_patch_jobs > 0 {
             let _ = app_handle_clone.emit(
@@ -1858,13 +1890,6 @@ pub async fn start_capture_batch_impl(
             );
         }
 
-        let capture_jobs: Vec<CaptureJob> = patch_jobs
-            .into_iter()
-            .map(|job| CaptureJob {
-                patched_demo_path: job.output_demo,
-            })
-            .collect();
-
         let (engine_tx, engine_rx) = std::sync::mpsc::channel();
 
         // Spawn a listener to clear the running flag when the batch terminates and forward events to frontend
@@ -1874,7 +1899,11 @@ pub async fn start_capture_batch_impl(
         let is_running_for_panic = Arc::clone(&is_running_arc);
         let app_emitter_for_panic = app_handle_clone.clone();
         let room = capture_room;
-        let rendered_while_capturing = room.is_some();
+        let mut after_clip = crate::stop_after_clip::AfterClip::new(
+            batch_plan,
+            Arc::clone(&stop_cause_arc),
+            Arc::clone(&cancel_token_arc),
+        );
         // The listener ends the room from here on.
         room_guard.0 = None;
         std::thread::spawn(move || {
@@ -1883,6 +1912,7 @@ pub async fn start_capture_batch_impl(
             // The batch's trimmed and converted copies can't be pruned until
             // it ends (#207, #1549).
             let _copy_pins = copies.pins;
+            let _take_links = take_links;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 // `through_current_demo` counts clips through and including the
                 // current demo -- updated once per DemoLoading (never per
@@ -1960,6 +1990,8 @@ pub async fn start_capture_batch_impl(
                         EngineEvent::DemoLoading(job_idx, total, clip_count) => {
                             clips.demo_loading(clip_count);
                             records.demo_started(job_idx);
+                            crate::takes_recording::demo_started();
+                            after_clip.demo_started(job_idx);
                             let current_demo = demo_name(job_idx);
                             emit_step(
                                 "loading",
@@ -2017,25 +2049,37 @@ pub async fn start_capture_batch_impl(
                         }
                         EngineEvent::ClipStarted(tick) => {
                             records.clip_started(tick);
+                            crate::takes_recording::clip_started(&manifest_for_listener, records);
                             if let Some(room) = &room {
                                 room.clip_started(tick);
                             }
+                            let clip = after_clip.clip_started(tick);
+                            let _ = app_emitter
+                                .emit("capture_clip_started", serde_json::json!({ "clip": clip }));
                         }
                         EngineEvent::ClipRecorded(tick) => {
                             records.clip_stopped();
+                            crate::takes_recording::clip_stopped(room.is_some());
                             if let Some(room) = &room {
                                 room.clip_recorded(tick);
                             }
+                            let clip = after_clip.clip_recorded(tick);
+                            let _ = app_emitter
+                                .emit("capture_clip_recorded", serde_json::json!({ "clip": clip }));
                         }
                         EngineEvent::Held => {
                             if let Some(room) = &room {
                                 room.game_held(true);
                             }
+                            crate::stop_after_clip::emit_held(&app_emitter, true);
+                            let room = room.clone();
+                            after_clip.held(move || room.as_ref().is_some_and(|r| r.settling()));
                         }
                         EngineEvent::Going => {
                             if let Some(room) = &room {
                                 room.game_held(false);
                             }
+                            crate::stop_after_clip::emit_held(&app_emitter, false);
                         }
                         EngineEvent::GameClosed => {
                             game_closed = true;
@@ -2053,7 +2097,38 @@ pub async fn start_capture_batch_impl(
                             }
                             clip_evidence.late_starts.push(late);
                         }
-                        EngineEvent::ClipReported(clip) => clip_evidence.reports.push(clip),
+                        EngineEvent::ObsSalvaged(folder) => {
+                            if let Some(room) = &room {
+                                room.clip_salvaged(&folder);
+                            }
+                            clip_evidence.salvaged.push(folder);
+                        }
+                        EngineEvent::ObsNotRecorded(folder) => {
+                            clip_evidence.not_recorded.push(folder);
+                        }
+                        // At most once as the batch starts and once as it
+                        // ends: a toast (obs_connection_ui.js).
+                        EngineEvent::ObsWarning(warning) => {
+                            let _ = app_emitter.emit("obs_warning", warning);
+                        }
+                        EngineEvent::ClipReported(clip) => {
+                            if let Some(room) = &room {
+                                room.clip_reported(&clip);
+                            }
+                            clip_evidence.reports.push(clip);
+                        }
+                        // Once per skipped demo (#2025): no throttle. The
+                        // activity log's line is native's (markers.rs).
+                        EngineEvent::BatchProblem(problem) => {
+                            let payload = clip_evidence.note_skipped(&problem, &demo_names);
+                            let _ = app_emitter.emit("capture_demo_skipped", payload);
+                        }
+                        // Once per freeze and once at its end (#2388): no
+                        // throttle. A warning only (freeze_warning.js).
+                        EngineEvent::GameFreeze(freeze) => {
+                            clip_evidence.note_freeze(freeze, records);
+                            let _ = app_emitter.emit("capture_game_freeze", freeze_payload(freeze));
+                        }
                         // Once, before the game starts (#1547): each line a
                         // warning toast (map_builds.js).
                         EngineEvent::MapBuildWarnings(warnings) => {
@@ -2072,20 +2147,19 @@ pub async fn start_capture_batch_impl(
                                 &manifest_for_listener,
                                 BatchEnd::failed(&msg, records, game_closed)
                                     .with_clips(std::mem::take(&mut clip_evidence)),
-                                rendered_while_capturing,
+                                room.as_deref(),
                             );
                             break;
                         }
+                        // Before the game: no takes to check, and its manifest
+                        // is closed as "error" so the next start's catch-up
+                        // (#545) doesn't check it (#1899).
                         EngineEvent::Error(msg) => {
-                            let mut running = lock_or_recover(&is_running_clone);
-                            *running = false;
-                            let _ = app_emitter.emit(
-                                "capture_status",
-                                serde_json::json!({
-                                    "running": false,
-                                    "error": true,
-                                    "status": msg
-                                }),
+                            end_before_game(
+                                &app_emitter,
+                                &is_running_clone,
+                                Some(&manifest_for_listener),
+                                PreGameEnd::Failed(msg),
                             );
                             break;
                         }
@@ -2095,7 +2169,34 @@ pub async fn start_capture_batch_impl(
                                 &is_running_clone,
                                 &manifest_for_listener,
                                 BatchEnd::complete().with_clips(std::mem::take(&mut clip_evidence)),
-                                rendered_while_capturing,
+                                room.as_deref(),
+                            );
+                            break;
+                        }
+                        EngineEvent::StoppedFor(native::capture_engine::StopReason::Room {
+                            clip,
+                            why,
+                        }) => {
+                            // Like a cancel, the takes it left are real
+                            // (#1081): verify them, and name the stop.
+                            finish_batch(
+                                &app_emitter,
+                                &is_running_clone,
+                                &manifest_for_listener,
+                                BatchEnd::stopped_for_room(records, clip, why)
+                                    .with_clips(std::mem::take(&mut clip_evidence)),
+                                room.as_deref(),
+                            );
+                            break;
+                        }
+                        EngineEvent::StoppedFor(native::capture_engine::StopReason::AfterClip) => {
+                            finish_batch(
+                                &app_emitter,
+                                &is_running_clone,
+                                &manifest_for_listener,
+                                BatchEnd::stopped_after_clip(records)
+                                    .with_clips(std::mem::take(&mut clip_evidence)),
+                                room.as_deref(),
                             );
                             break;
                         }
@@ -2109,7 +2210,7 @@ pub async fn start_capture_batch_impl(
                                 &manifest_for_listener,
                                 BatchEnd::cancelled(records)
                                     .with_clips(std::mem::take(&mut clip_evidence)),
-                                rendered_while_capturing,
+                                room.as_deref(),
                             );
                             break;
                         }
@@ -2131,6 +2232,9 @@ pub async fn start_capture_batch_impl(
                     serde_json::json!({
                         "running": false,
                         "error": true,
+                        // It may have happened after the game ran, but no take
+                        // check follows either way (#1899).
+                        "no_take_check": true,
                         "status": crate::messages::capture::listener_panicked_status(&msg)
                     }),
                 );
@@ -2143,6 +2247,7 @@ pub async fn start_capture_batch_impl(
             Arc::new(hl_path),
             engine_tx,
             cancel_token_arc,
+            stop_cause_arc,
             patcher_config,
             drive_headroom,
             obs_take_folders,
@@ -2207,10 +2312,11 @@ fn collapse_whitespace_outside_quotes(line: &str) -> String {
 }
 
 /// Reads a `.cfg` file the user picked through a native dialog (never a typed
-/// path — see CLAUDE.md's filesystem-picking rule) and returns its console
-/// commands: one per line, blank lines and full-line `//` comments dropped,
-/// alignment whitespace outside quotes collapsed. Read-only, same as
-/// `cfg_scan.rs` — this never writes the file it reads.
+/// path — see CLAUDE.md's filesystem-picking rule) and returns one entry per
+/// command the game would run, each line split as the game splits it
+/// (`cfg_scan::commands_in`): comments dropped, `// old; fps_max 60` giving
+/// `fps_max 60` (#2232), alignment whitespace outside quotes collapsed.
+/// Read-only, same as `cfg_scan.rs` — this never writes the file it reads.
 #[tauri::command]
 pub async fn read_cfg_commands(path: String) -> Result<Vec<String>, String> {
     tokio::task::spawn_blocking(move || {
@@ -2218,9 +2324,8 @@ pub async fn read_cfg_commands(path: String) -> Result<Vec<String>, String> {
             .map_err(|e| crate::messages::failed_to_read_file(&path, e))?;
         Ok(content
             .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with("//"))
-            .map(collapse_whitespace_outside_quotes)
+            .flat_map(native::game_config::cfg_scan::commands_in)
+            .map(|command| collapse_whitespace_outside_quotes(&command))
             .collect())
     })
     .await

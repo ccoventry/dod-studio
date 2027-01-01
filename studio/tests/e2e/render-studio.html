@@ -49,10 +49,11 @@
     <select id="render-codec-select">
       <option value="prores_422">ProRes 422 (2/3 the size of HQ)</option>
       <option value="prores">ProRes 422 HQ</option>
-      <option value="prores_lt">ProRes 422 LT (half the size of HQ)</option>
+      <option value="prores_lt">ProRes 422 LT (about 2/5 the size of HQ)</option>
       <option value="dnxhr">DNxHR HQ</option>
       <option value="h264">H.264 (Software, MP4)</option>
       <option value="h264_nvenc">H.264 (NVENC GPU, MP4)</option>
+      <option value="hevc_nvenc">HEVC (NVENC GPU, MP4)</option>
       <option value="custom">Custom (paste FFmpeg args)</option>
     </select>
     <p id="render-codec-hint" hidden></p>
@@ -126,11 +127,13 @@
   </div>
 
   <div id="render-recovery-modal" class="modal" style="display: none;">
-    <span id="render-recovery-source"></span>
-    <span id="render-recovery-completed"></span>
-    <span id="render-recovery-pending"></span>
-    <button id="render-recovery-recover-btn">Recover</button>
-    <button id="render-recovery-discard-btn">Discard</button>
+    <div class="modal-content" role="dialog" aria-modal="true" aria-label="Render Batch Interrupted">
+      <span id="render-recovery-source"></span>
+      <span id="render-recovery-completed"></span>
+      <span id="render-recovery-pending"></span>
+      <button id="render-recovery-recover-btn">Recover</button>
+      <button id="render-recovery-discard-btn">Discard</button>
+    </div>
   </div>
 
   <script type="module">

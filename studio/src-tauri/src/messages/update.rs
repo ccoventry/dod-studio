@@ -5,6 +5,38 @@
 
 use std::fmt::Display;
 
+/// The update folders earlier updates left in the temp folder, removed at
+/// start (`update_leftovers.rs`, #1595).
+pub fn leftovers_removed(
+    removed: usize,
+    failed: usize,
+    temp: &std::path::Path,
+    took: std::time::Duration,
+) -> String {
+    format!(
+        "[update] removed {} earlier updates left in {} ({failed} could not be removed) in {} ms",
+        native::utils::plural::counted(removed, "folder", "folders"),
+        temp.display(),
+        took.as_millis()
+    )
+}
+
+/// One of those folders that could not be removed; the next start tries again.
+pub fn leftover_not_removed(path: &std::path::Path, err: impl Display) -> String {
+    format!(
+        "[update] could not remove {} (Studio tries again at its next start): {err}",
+        path.display()
+    )
+}
+
+/// The temp folder could not be listed, so no update folder was looked at.
+pub fn leftovers_unreadable(temp: &std::path::Path, err: impl Display) -> String {
+    format!(
+        "[update] could not list {} to remove earlier updates' folders: {err}",
+        temp.display()
+    )
+}
+
 /// An update check that could not read the channel's feed.
 pub fn update_check_failed(channel: &str, err: impl Display) -> String {
     format!("[update] check on {channel} failed: {err}")
@@ -36,6 +68,12 @@ pub const UPDATE_DOWNLOADED_INSTALLING: &str = "[update] downloaded, installing"
 /// The install failed.
 pub fn update_install_failed(err: impl Display) -> String {
     format!("[update] install failed: {err}")
+}
+
+/// The install failed after Studio's window was hidden for it, and the window
+/// could not be shown again (#2080).
+pub fn window_not_shown_again(err: impl Display) -> String {
+    format!("[update] could not show Studio's window again: {err}")
 }
 
 #[cfg(test)]

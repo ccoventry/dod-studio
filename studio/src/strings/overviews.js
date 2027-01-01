@@ -1,10 +1,14 @@
 // strings/overviews.js: the app's text for the Overviews page.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { counted, plural } from '../plural.js';
+
 export const OVERVIEWS_STRINGS = {
   // ── overviews_pane.js: the Overviews page (#371) ────────────────────────
   OVERVIEWS: {
     MAPS_TITLE: 'Maps',
+    saveFailed: (err) => `Could not save the overview edits: ${err}`,
+    resetFailed: (err) => `Could not reset the overview edits: ${err}`,
     INSTALL_LABEL: 'Half-Life install',
     FILTER_PLACEHOLDER: 'Filter maps',
     NO_INSTALLS: 'No Half-Life install with Day of Defeat was found. Set the Half-Life Executable in Configuration → Paths.',
@@ -113,8 +117,13 @@ export const OVERVIEWS_STRINGS = {
     saved: (hd, game = 'dod') => (hd
       ? `Saved the overview in ${game}/overviews, and the high-quality copy and your edits in ${game}_addon/overviews.`
       : `Saved the overview in ${game}/overviews, and your edits in ${game}_addon/overviews.`),
-    backedUp: (game = 'dod') => `Your own overview was kept in ${game}/overviews/dodstudio_backup first.`,
-    savedPaths: (paths) => `Saved:\n${paths.join('\n')}`,
+    // Any file a save replaced or removed that wasn't DoD Studio's last save
+    // (the player's own, one put there later, one of ours edited since), in
+    // the dodstudio_backup of the folder it was in; the tooltip says where.
+    backedUp: (n) => `Kept ${counted(n, 'file', 'files')} that ${plural(n, "wasn't", "weren't")} DoD Studio's last save in dodstudio_backup first (hover for where).`,
+    savedPaths: (paths, kept = []) => (kept.length
+      ? `Saved:\n${paths.join('\n')}\n\nKept first:\n${kept.join('\n')}`
+      : `Saved:\n${paths.join('\n')}`),
     savedToast: (map) => `${map} overview saved.`,
     BADGE_HAS_OVERVIEW: 'has one',
     BADGE_HAS_OVERVIEW_TIP: 'The game already has an overview for this map',
@@ -122,6 +131,6 @@ export const OVERVIEWS_STRINGS = {
     BADGE_OURS_TIP: 'The game has an overview for this map saved from this page',
     BADGE_EDITED: 'edited',
     BADGE_EDITED_TIP: 'You have changes for this map here',
-    footer: (map, areas, faces) => `${map}: ${areas} areas, ${faces} floor pieces`,
+    footer: (map, areas, faces) => `${map}: ${counted(areas, 'area', 'areas')}, ${faces} floor ${plural(faces, 'piece', 'pieces')}`,
   },
 };

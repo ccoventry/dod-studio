@@ -36,8 +36,6 @@
 //! Every read is of a fixed `.data` array in a mapped `client.dll`, bounded
 //! to 1..=32 first, so it can't fault or run past the table.
 
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 /// `g_PlayerExtraInfo`, as an RVA in `client.dll`.
 const TABLE_RVA: usize = 0xe9_118;
 /// `sizeof(extra_player_info_t)`.

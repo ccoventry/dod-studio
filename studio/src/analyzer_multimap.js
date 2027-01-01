@@ -4,7 +4,9 @@
 // says so above every tab and offers Split now: the Demo Auditor's Split
 // Maps (#624) on this one demo, after which each map is a demo of its own.
 // Once its maps were split next to it (split_status.js), the notice is a
-// quiet line saying so instead, with no button.
+// quiet line saying so instead, with no button. When the first map has no
+// kills (a short warm-up before the map change, #1938), the report is empty
+// for that reason, so the notice says so and stays a warning even once split.
 //
 // Splitting and opening the result are the caller's, through `onSplit`;
 // whether the maps were already split is split_status.js's.
@@ -14,14 +16,8 @@ import { splitProgressBar } from './split_progress.js';
 import { isAlreadySplit, splitStatus } from './split_status.js';
 import { isDamagedDemo } from './repair_view.js';
 import { mapsToSplit, repairableStatus, splitDamageReason } from './repair_status.js';
+import { firstMapKills, multiMapList } from './several_maps.js';
 import { STRINGS } from './strings.js';
-
-/** The maps a report's demo recorded, when there is more than one; else null.
- *  An older cache entry has no `signon_maps` and shows nothing. */
-export function multiMapList(report) {
-  const maps = report?.state?.signon_maps || [];
-  return maps.length > 1 ? maps : null;
-}
 
 /**
  * Fills `el` with the notice for `report`, or hides it for a one-map demo.
@@ -48,16 +44,17 @@ export function renderMultiMapBanner(el, report, onSplit, status = splitStatus, 
   }
   el.hidden = false;
   const demo = report?.demo_info;
+  const kills = firstMapKills(report);
   let split = path ? status.last(path) : null;
   let canRepair = path ? repairable.last(path) : null;
   let shown = null;
   const show = () => {
-    const notice = multiMapNotice(maps, split);
+    const notice = multiMapNotice(maps, split, kills);
     const blocked = splitDamageReason(demo, canRepair);
-    const key = `${notice.quiet}/${blocked}`;
+    const key = `${notice.split}/${blocked}`;
     if (key === shown) return;
     shown = key;
-    if (notice.quiet) renderAlreadySplit(el, notice);
+    if (notice.split) renderAlreadySplit(el, notice);
     else renderSplitHint(el, notice, onSplit, blocked);
   };
   show();
@@ -78,25 +75,31 @@ export function renderMultiMapBanner(el, report, onSplit, status = splitStatus, 
 }
 
 /**
- * What the notice says for `maps` and `answer` (split_status.js's, or null
- * when unknown): `{ quiet: true, text, title }` once the maps were already
- * split next to the demo (the title names the files), else
- * `{ quiet: false, text }` for the notice with Split now.
+ * What the notice says for `maps`, `answer` (split_status.js's, or null
+ * when unknown) and `kills`, the first map's kill count (null when unknown):
+ * `{ split: true, quiet, text, title }` once the maps were already split
+ * next to the demo (the title names the files), else
+ * `{ split: false, quiet: false, text }` for the notice with Split now.
+ * An already-split demo's line is quiet unless the first map has no kills,
+ * where the report is empty and the line says why (#1938).
  */
-export function multiMapNotice(maps, answer) {
+export function multiMapNotice(maps, answer, kills = null) {
+  const noKills = kills === 0;
   if (isAlreadySplit(answer)) {
     return {
-      quiet: true,
-      text: STRINGS.ANALYZER.multiMapAlreadySplit(maps),
+      split: true,
+      quiet: !noKills,
+      text: noKills ? STRINGS.ANALYZER.multiMapAlreadySplitNoKills(maps) : STRINGS.ANALYZER.multiMapAlreadySplit(maps),
       title: STRINGS.ANALYZER.multiMapAlreadySplitTitle(answer.files),
     };
   }
-  return { quiet: false, text: STRINGS.ANALYZER.multiMapNotice(maps) };
+  return { split: false, quiet: false, text: noKills ? STRINGS.ANALYZER.multiMapNoKills(maps) : STRINGS.ANALYZER.multiMapNotice(maps) };
 }
 
-/** The quiet line for a demo whose maps were already split next to it. */
+/** The line for a demo whose maps were already split next to it, with no
+ *  button: quiet, or a warning when `notice.quiet` is false. */
 function renderAlreadySplit(el, notice) {
-  el.classList.add('analyzer-multimap-quiet');
+  el.classList.toggle('analyzer-multimap-quiet', notice.quiet);
   el.title = notice.title;
   el.innerHTML = `<span class="analyzer-multimap-text">${esc(notice.text)}</span>`;
 }

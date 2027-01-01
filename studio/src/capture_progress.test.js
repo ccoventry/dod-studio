@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
-  CAPTURE_SHARES, captureStepView, heldView, endLine, endKind, createCaptureProgress, completedToast,
+  CAPTURE_SHARES, captureStepView, heldView, endLine, endKind, createCaptureProgress, completedToast, stopToast,
 } from './capture_progress.js';
 
 afterEach(() => vi.useRealTimers());
@@ -107,11 +107,58 @@ describe('the end of a batch', () => {
   });
 
   it('says a cancelled or failed batch as today', () => {
-    expect(endLine({ status: 'Cancelled', clips_captured: 2, clips_total: 5 }, 1000)).toBe('Cancelled');
+    expect(endLine({ status: 'Cancelled', cancelled: true, clips_captured: 2, clips_total: 5 }, 1000)).toBe('Cancelled');
     expect(endLine({ error: true, status: 'Failed to launch HLAE: x' }, 1000)).toBe('Error: Failed to launch HLAE: x');
     expect(endKind({ error: true })).toBe('error');
-    expect(endKind({ status: 'Cancelled' })).toBe('cancelled');
+    expect(endKind({ status: 'Cancelled', cancelled: true })).toBe('cancelled');
     expect(endKind({ status: 'Complete' })).toBe('completed');
+  });
+
+  // #1888: a cancel before the game started ends on its step's line, and is
+  // still a cancel, not "completed successfully" or an error.
+  it('reads every early cancel as a cancel and keeps its step line', () => {
+    for (const status of [
+      'Capture cancelled before the game started. Nothing was captured.',
+      'Capture cancelled while making a trimmed copy. Nothing was captured.',
+    ]) {
+      const p = { running: false, cancelled: true, status };
+      expect(endKind(p)).toBe('cancelled');
+      expect(endLine(p, 1000)).toBe(status);
+      expect(stopToast(endKind(p), p)).toEqual({ text: 'Batch capture cancelled.', type: 'info' });
+    }
+  });
+
+  // #1685: Render While Capturing ending the batch is not a Cancel.
+  it('tells a stop for room from the player cancelling', () => {
+    const room = { status: 'Stopped for room', stopped_for: 'room', stopped_clip: 13, stopped_why: 'clip 13 needs 1.0 GB more on G:' };
+    expect(endKind(room)).toBe('room_stop');
+    expect(endLine(room, 1000)).not.toBe('Cancelled');
+    const toast = stopToast('room_stop', room);
+    expect(toast.type).toBe('warning');
+    expect(toast.text).toContain('before clip 13');
+    expect(toast.text).not.toMatch(/cancel/i);
+    // It raises a Windows notification too; a Cancel (below) has no title for one (#1704).
+    expect(toast.notifyTitle).toBe('Captures stopped early');
+    expect(stopToast('cancelled', { status: 'Cancelled', cancelled: true })).toEqual({ text: 'Batch capture cancelled.', type: 'info' });
+  });
+
+  it('says a stop after a clip as the user\'s own, not as a cancel or a fault', () => {
+    const p = { running: false, status: 'Stopped after a clip', stopped_for: 'after_clip', clips_captured: 3, clips_total: 9 };
+    expect(endKind(p)).toBe('clip_stop');
+    expect(endLine(p, 1000)).toBe('Stopped after a clip');
+    const toast = stopToast('clip_stop', p);
+    expect(toast.type).toBe('info');
+    expect(toast.text).toContain('as you asked');
+    expect(toast.notifyTitle).toBe(undefined);
+  });
+
+  // Windows cuts a closed notification after a few words (#1704).
+  it('starts a room stop with the clip and what it is short', () => {
+    const text = (stopped_why) => stopToast('room_stop', { stopped_clip: 13, stopped_why }).text;
+    const rest = '. The batch stopped before clip 13. The clips recorded so far are kept.';
+    expect(text('clip 13 needs 1.0 GB more on G:')).toBe(`Clip 13 needs 1.0 GB more on G:${rest}`);
+    // A reason that ends its own sentence gets no second full stop.
+    expect(text('clip 13 needs 1.0 GB more on G:, or add a folder.')).toBe(`Clip 13 needs 1.0 GB more on G:, or add a folder${rest}`);
   });
 });
 
@@ -144,14 +191,24 @@ describe('createCaptureProgress', () => {
     progress.end({ running: false, status: 'Complete', clips_captured: 2, clips_total: 2 });
     expect(progress.isRunning()).toBe(false);
     expect(statusEl.textContent).toBe('Done in 6 min 12 s: 2 clips captured');
-    expect(log).toHaveBeenLastCalledWith('[capture] completed after 6 min 12 s: 2 of 2 clip(s) captured');
+    expect(log).toHaveBeenLastCalledWith('[capture] completed after 6 min 12 s: 2 of 2 clips captured');
 
     // The log line carries the footer's failed and short counts (#1401).
     const log2 = vi.fn();
     const p2 = createCaptureProgress({ statusEl, container: null, now: () => t, log: log2 });
     p2.update({ running: true, stage: 'capturing', index: 0, total: 3 });
     p2.end({ running: false, status: 'Complete', clips_captured: 2, clips_total: 3, clips_short: 1 });
-    expect(log2).toHaveBeenLastCalledWith('[capture] completed after 0.0 s: 2 of 3 clip(s) captured, 1 failed, 1 shorter than planned');
+    expect(log2).toHaveBeenLastCalledWith('[capture] completed after 0.0 s: 2 of 3 clips captured, 1 failed, 1 shorter than planned');
+  });
+
+  it('logs and says a stop for room as that, not as a cancel (#1685)', () => {
+    const statusEl = { textContent: '', title: '' };
+    const log = vi.fn();
+    const progress = createCaptureProgress({ statusEl, container: null, now: () => 0, log });
+    progress.update({ running: true, stage: 'capturing', index: 0, total: 31 });
+    progress.end({ running: false, status: 'Stopped for room', stopped_for: 'room', stopped_clip: 13, clips_captured: 12, clips_total: 31 });
+    expect(log).toHaveBeenLastCalledWith('[capture] stopped for lack of room after 0.0 s: 12 of 31 clips captured');
+    expect(statusEl.textContent).toBe('Stopped: no room');
   });
 
   it('keeps the hold line on through the clock and later reports', () => {

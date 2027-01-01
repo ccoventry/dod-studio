@@ -13,6 +13,8 @@
 //! Std only, with no threads outside the tests, so it builds for the 32-bit
 //! hook DLL and for wasm32 too.
 
+#![warn(missing_docs)]
+
 use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// Locks `mutex`, taking the guard even if the lock is poisoned.

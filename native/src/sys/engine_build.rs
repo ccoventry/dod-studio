@@ -546,7 +546,7 @@ mod tests {
 
     /// The real installs, where this PC has them.
     #[test]
-    #[ignore]
+    #[ignore = "reads this PC's real installs"]
     fn the_installs_on_this_pc() {
         let common = Path::new("C:/Program Files (x86)/Steam/steamapps/common");
         for install in [

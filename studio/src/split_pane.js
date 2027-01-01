@@ -1,10 +1,12 @@
 // split_pane.js
 // The Demo Auditor's Split Maps tab (#624): every demo in the folder that
 // recorded more than one map, each map's length, and a button that writes
-// the ticked maps out as demos of their own (native::demo_split). Find shows
+// the ticked maps out as demos of their own (native::demo_split_run). Find shows
 // a bar through both its steps (finding the demos, then reading each one's
 // map lengths), and a demo's card appears once its lengths are in, ready to
-// use: nothing on it changes after it shows (#844).
+// use: nothing on it changes after it shows (#844). While a split runs, each
+// ticked map's row shows its Status, bar, size and Show in folder, like a
+// Render tab job (#876, split_job_rows.js).
 
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -12,6 +14,9 @@ import {
 } from './ipc_bridge.js';
 import { escapeHtml } from './html.js';
 import { splitProgressBar } from './split_progress.js';
+import {
+  startRows, applyProgress, applyOutcome, applyError, statusText, summaryText,
+} from './split_job_rows.js';
 import { STRINGS } from './strings.js';
 import { clockLong } from './time_format.js';
 import { setAuditorFooter } from './auditor_footer.js';
@@ -21,7 +26,29 @@ import { fileNameOf } from './path_display.js';
  *  map loading as the recording stopped. */
 export const SHORT_MAP_SECONDS = 60;
 
+/** A map's length in seconds from its MapSegment, or null when there is no
+ *  segment. A repaired demo's last map reads its real length: native's
+ *  segments end it on the frame before a closing frame an older repair
+ *  stamped 0 s (#2368), so it is ticked or not by its length like any map. */
+export function mapLength(seg) {
+  return seg ? seg.end_seconds - seg.start_seconds : null;
+}
+
+/** Whether a demo is split: each map worth keeping has its piece in
+ *  `splitFiles`, by `lengths` (one per map, null when unknown). One under a
+ *  minute isn't, unless every map is (native's keep_at_least). Pure. */
+export function everyMapSplit(splitFiles, lengths) {
+  const short = (len) => len !== null && len < SHORT_MAP_SECONDS;
+  const allShort = lengths.every(short);
+  return lengths.length > 0 && lengths.every((len, k) => Boolean(splitFiles?.[k]) || (short(len) && !allShort));
+}
+
+/** The "Already split" chip of a demo's heading. */
+const splitChip = () => `<span class="split-done-chip" title="${escapeHtml(STRINGS.SPLIT.ALREADY_SPLIT_DEMO_TITLE)}">${escapeHtml(STRINGS.SPLIT.ALREADY_SPLIT_CHIP)}</span>`;
+
 const folderOf = (path) => path.slice(0, path.length - fileNameOf(path).length).replace(/[\\/]$/, '');
+/** `name` in the folder of `path`, with `path`'s own separator. */
+const besidePath = (path, name) => path.slice(0, path.length - fileNameOf(path).length) + name;
 const mb = (bytes) => (bytes / 1e6).toFixed(1);
 
 export function initSplitPane() {
@@ -53,10 +80,11 @@ export function initSplitPane() {
   const refresh = () => { findBtn.disabled = !folderInput?.value?.trim() || scanning || splitting > 0; };
   let scanning = false;
   let splitting = 0;
-  // The listed demos, for the status bar's line (#844).
+  // The listed demos with their maps' lengths, for the status bar's line
+  // (#844).
   let shownDemos = [];
   const updateFooter = () => setAuditorFooter('split', STRINGS.SPLIT.footer(
-    shownDemos.length, shownDemos.filter((d) => (d.split_files || []).some(Boolean)).length));
+    shownDemos.length, shownDemos.filter(({ demo, lengths }) => everyMapSplit(demo.split_files, lengths)).length));
   folderInput?.addEventListener('input', refresh);
   refresh();
 
@@ -64,7 +92,7 @@ export function initSplitPane() {
     if (!scanning || reading) return;
     const { done, total, demo } = event.payload || {};
     showProgress(total ? (done / total) * 50 : 0, STRINGS.SPLIT.scanning(done, total, demo));
-  }).catch(() => {});
+  }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
 
   findBtn.addEventListener('click', async () => {
     const folder = folderInput?.value?.trim();
@@ -131,10 +159,7 @@ export function initSplitPane() {
   /// Adds `d`'s card with its maps' lengths from `segs` (ticks final: a map
   /// under a minute or already split starts unticked), or `failed`'s reason.
   function addCard(d, i, segs, failed) {
-    const length = (k) => {
-      const seg = segs?.find((s) => s.index === k);
-      return seg ? seg.end_seconds - seg.start_seconds : null;
-    };
+    const lengths = d.maps.map((_, k) => mapLength(segs?.find((s) => s.index === k)));
     const box = document.createElement('div');
     box.className = 'split-demo';
     box.dataset.demo = String(i);
@@ -142,7 +167,7 @@ export function initSplitPane() {
         <div class="split-demo-head">
           <strong class="split-demo-name" title="${escapeHtml(d.path)}">${escapeHtml(fileNameOf(d.path))}</strong>
           <span class="split-demo-meta" title="${escapeHtml(STRINGS.SPLIT.SOURCE_TITLE[d.source] || '')}">${mb(d.size_bytes)} MB · ${escapeHtml(STRINGS.SPLIT.mapsCount(d.maps.length))} · ${escapeHtml(folderOf(d.path))}</span>
-          ${(d.split_files || []).some(Boolean) ? `<span class="split-done-chip" title="${escapeHtml(STRINGS.SPLIT.ALREADY_SPLIT_TITLE)}">${escapeHtml(STRINGS.SPLIT.ALREADY_SPLIT_CHIP)}</span>` : ''}
+          ${everyMapSplit(d.split_files, lengths) ? splitChip() : ''}
         </div>
         <table class="split-maps analyzer-table">
           <thead>
@@ -152,11 +177,15 @@ export function initSplitPane() {
               <th>${escapeHtml(STRINGS.SPLIT.COL_MAP)}</th>
               <th>${escapeHtml(STRINGS.SPLIT.COL_WHEN)}</th>
               <th>${escapeHtml(STRINGS.SPLIT.COL_DONE)}</th>
+              <th>${escapeHtml(STRINGS.SPLIT.COL_STATUS)}</th>
+              <th>${escapeHtml(STRINGS.SPLIT.COL_PROGRESS)}</th>
+              <th>${escapeHtml(STRINGS.SPLIT.COL_SIZE)}</th>
+              <th></th>
             </tr>
           </thead>
           <tbody>
             ${d.maps.map((m, k) => {
-              const len = length(k);
+              const len = lengths[k];
               const done = d.split_files?.[k];
               const short = len !== null && len < SHORT_MAP_SECONDS;
               const cls = [done ? 'split-done' : '', short ? 'split-short' : ''].filter(Boolean).join(' ');
@@ -168,6 +197,10 @@ export function initSplitPane() {
                 <td class="split-map-name">${escapeHtml(m)}</td>
                 <td class="split-map-when">${len === null ? '' : escapeHtml(clockLong(len))}</td>
                 <td class="split-map-done">${escapeHtml(done || '')}</td>
+                <td class="split-map-status"></td>
+                <td class="split-map-bar"><div class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div></td>
+                <td class="split-map-size"></td>
+                <td class="split-map-actions"></td>
               </tr>`;
             }).join('')}
           </tbody>
@@ -179,17 +212,20 @@ export function initSplitPane() {
           </div>
           <span class="split-result">${failed ? escapeHtml(STRINGS.SPLIT.detailsFailed(failed)) : ''}</span>
         </div>`;
-    box.querySelector('.split-go').addEventListener('click', () => split(d, box));
+    box.querySelector('.split-go').addEventListener('click', () => split(d, box, lengths));
     box.querySelector('.split-cancel').addEventListener('click', (e) => {
       e.currentTarget.disabled = true;
       const note = box.querySelector('.split-cancel-note');
       if (note) note.textContent = STRINGS.SPLIT.CANCELLING_SPLIT;
-      cancelDemoSplit(d.path).catch(() => {});
+      cancelDemoSplit(d.path).catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
     });
     box.querySelectorAll('.split-keep').forEach((c) => c.addEventListener('change', () => updateGo(box)));
+    (d.split_files || []).forEach((name, k) => {
+      if (name) setReveal(box, k, besidePath(d.path, name));
+    });
     updateGo(box);
     list.appendChild(box);
-    shownDemos = [...shownDemos, d];
+    shownDemos = [...shownDemos, { demo: d, lengths }];
     updateFooter();
   }
 
@@ -202,7 +238,40 @@ export function initSplitPane() {
     go.title = none ? STRINGS.SPLIT.NOTHING_TICKED : '';
   }
 
-  async function split(demo, box) {
+  /// Map `k`'s Show in folder, for the file at `path`.
+  function setReveal(box, k, path) {
+    const cell = box.querySelector(`tr[data-map="${k}"] .split-map-actions`);
+    if (!cell) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'split-reveal';
+    btn.textContent = STRINGS.SPLIT.SHOW_IN_FOLDER;
+    btn.title = path;
+    btn.addEventListener('click', () => revealInExplorer(path).catch(() => {})); // revealInExplorer already toasts and logs the failure
+    cell.replaceChildren(btn);
+  }
+
+  /// Each ticked map's Status, bar, size and Show in folder (#876).
+  function drawRows(box, rows) {
+    for (const [k, row] of Object.entries(rows)) {
+      const tr = box.querySelector(`tr[data-map="${k}"]`);
+      if (!tr) continue;
+      tr.dataset.stage = row.stage;
+      const status = tr.querySelector('.split-map-status');
+      status.textContent = statusText(row);
+      status.title = row.error || '';
+      const bar = tr.querySelector('.split-map-bar .progress-bar-container');
+      bar.hidden = false;
+      bar.querySelector('.progress-bar-fill').style.width = `${row.bar}%`;
+      if (row.file) {
+        tr.querySelector('.split-map-size').textContent = STRINGS.SPLIT.sizeMb(mb(row.file.size_bytes));
+        tr.querySelector('.split-map-done').textContent = fileNameOf(row.file.path);
+        if (tr.querySelector('.split-reveal')?.title !== row.file.path) setReveal(box, k, row.file.path);
+      }
+    }
+  }
+
+  async function split(demo, box, lengths) {
     const keep = [...box.querySelectorAll('.split-keep:checked')].map((c) => Number(c.dataset.map));
     const result = box.querySelector('.split-result');
     const go = box.querySelector('.split-go');
@@ -216,34 +285,37 @@ export function initSplitPane() {
     cancel.disabled = false;
     splitting += 1;
     refresh();
+    // Each ticked map's row says what it's doing; the bar under the button
+    // is the whole split's (#876).
+    let rows = startRows(keep);
+    drawRows(box, rows);
     const bar = splitProgressBar();
     const note = document.createElement('div');
     note.className = 'split-cancel-note';
     result.replaceChildren(bar.el, note);
     const unlisten = await listen('split_progress', (event) => {
-      if (event.payload?.path === demo.path) bar.update(event.payload.progress);
+      if (event.payload?.path !== demo.path) return;
+      bar.update(event.payload.progress);
+      rows = applyProgress(rows, event.payload.progress);
+      drawRows(box, rows);
     }).catch(() => () => {});
     try {
       const outcome = await splitDemoMaps(demo.path, keep);
-      const written = outcome?.written ?? [];
-      const heading = outcome?.cancelled ? STRINGS.SPLIT.cancelledSplit(written.length) : STRINGS.SPLIT.wrote(written.length);
-      result.innerHTML = `${escapeHtml(heading)}<ul class="split-written">${
-        written.map((w, k) => `<li>${escapeHtml(STRINGS.SPLIT.writtenLine(fileNameOf(w.path), clockLong(w.seconds), mb(w.size_bytes)))}
-          <button type="button" class="split-reveal" data-k="${k}">${escapeHtml(STRINGS.SPLIT.SHOW_IN_FOLDER)}</button></li>`).join('')
-      }</ul>`;
-      result.querySelectorAll('.split-reveal').forEach((b) => {
-        b.addEventListener('click', () => revealInExplorer(written[Number(b.dataset.k)].path).catch(() => {}));
-      });
+      rows = applyOutcome(rows, outcome);
+      result.textContent = summaryText(rows);
       demo.split_files = demo.split_files || demo.maps.map(() => null);
-      for (const w of written.filter((x) => Number.isInteger(x.index))) {
+      for (const w of (outcome?.written ?? []).filter((x) => Number.isInteger(x.index))) {
         demo.split_files[w.index] = fileNameOf(w.path);
-        const cell = box.querySelector(`tr[data-map="${w.index}"] .split-map-done`);
-        if (cell) cell.textContent = fileNameOf(w.path);
+      }
+      if (everyMapSplit(demo.split_files, lengths) && !box.querySelector('.split-done-chip')) {
+        box.querySelector('.split-demo-head').insertAdjacentHTML('beforeend', splitChip());
       }
       updateFooter();
     } catch (err) {
+      rows = applyError(rows, err);
       result.textContent = STRINGS.SPLIT.splitFailed(err);
     } finally {
+      drawRows(box, rows);
       unlisten();
       box.dataset.splitting = '';
       cancel.hidden = true;

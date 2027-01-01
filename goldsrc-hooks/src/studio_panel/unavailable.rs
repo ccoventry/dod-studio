@@ -42,12 +42,28 @@ fn said(nth: u32, way: &str, why: &str) -> Said {
     ))
 }
 
-/// Counts one more meeting, prints and logs the line the first time, and
-/// returns what was said.
-pub(super) fn note(way: &str, why: &str) -> Said {
+/// The console line for the first time's text, `line`: a notice, tagged
+/// `[DoD Studio]`, when the console key or `viewdemo` met the install on its
+/// own; as it is when it answers `ds_ui_panel`, a command the player typed
+/// (`reply`), whose later lines carry no tag either.
+pub(super) fn first_line(line: &str, reply: bool) -> String {
+    let line = format!("{line}\n");
+    if reply {
+        line
+    } else {
+        crate::commands::notice_line(&line)
+    }
+}
+
+/// Counts one more meeting, logs the line the first time, and returns what
+/// was said. A notice (`reply` false) is printed here; a reply's first line
+/// is printed by its command, through [`first_line`], with its later ones.
+pub(super) fn note(way: &str, why: &str, reply: bool) -> Said {
     let said = said(TIMES.fetch_add(1, Ordering::Relaxed), way, why);
     if let Said::First(line) = &said {
-        crate::commands::console_print(&format!("{line}\n"));
+        if !reply {
+            crate::commands::console_notice(&first_line(line, false));
+        }
         // Safety: the hook log's own writer, from the engine's thread.
         unsafe { crate::debug::report(&format!("studio_panel: {line}")) };
     }
@@ -99,6 +115,13 @@ fn new_reason(last: &mut Option<String>, why: &str) -> bool {
     true
 }
 
+/// What [`note_back`] says when the Console tab failed for `why`.
+fn back_line(why: &str) -> String {
+    format!(
+        "The console key could not open the Console tab, so the game's own console stays up -- {why}"
+    )
+}
+
 /// Prints and logs why the Console tab failed after the console was hidden
 /// ([`ConsoleKey::StockBack`]), unless it is the reason said last time.
 pub(super) fn note_back(why: &str) {
@@ -109,10 +132,8 @@ pub(super) fn note_back(why: &str) {
     if !fresh {
         return;
     }
-    let line = format!(
-        "the console key could not open the Console tab, so the game's own console stays up -- {why}"
-    );
-    crate::commands::console_print(&format!("{line}\n"));
+    let line = back_line(why);
+    crate::commands::console_notice(&format!("{line}\n"));
     // Safety: the hook log's own writer, from the engine's thread.
     unsafe { crate::debug::report(&format!("studio_panel: {line}")) };
 }
@@ -167,14 +188,43 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_ds_ui_panel_gets_its_first_line_untagged() {
+        let why = "GameUI.dll is a build this was not checked against";
+        let first = |way| match said(0, way, why) {
+            Said::First(line) => line,
+            Said::Again(_) => panic!("the first time says nothing"),
+        };
+        let typed = first_line(&first("ds_ui_panel did nothing"), true);
+        assert!(typed.starts_with("ds_ui_panel did nothing -- "), "{typed}");
+        assert!(!typed.contains("[DoD Studio]"), "{typed}");
+        assert!(typed.ends_with('\n'), "{typed:?}");
+        for way in [
+            "The console key opened the game's own console",
+            "viewdemo kept the game's own VCR bar",
+        ] {
+            let own = first_line(&first(way), false);
+            assert_eq!(own, format!("[DoD Studio] {}\n", first(way)));
+        }
+    }
+
+    #[test]
+    fn the_console_key_lines_open_with_a_capital() {
+        let back = back_line("no menu");
+        assert!(
+            back.starts_with("The console key could not open the Console tab"),
+            "{back}"
+        );
+    }
+
+    #[test]
     fn the_reason_is_said_in_full_only_the_first_time() {
         let why = "GameUI.dll is a build this was not checked against (timestamp 0x1, size 0x2)";
-        let Said::First(line) = said(0, "the console key opened the game's own console", why)
+        let Said::First(line) = said(0, "The console key opened the game's own console", why)
         else {
             panic!("the first time says nothing");
         };
         assert!(line.contains(why), "{line}");
-        assert!(line.contains("the console key opened the game's own console"));
+        assert!(line.contains("The console key opened the game's own console"));
         assert_eq!(
             said(1, "viewdemo kept the game's own VCR bar", why),
             Said::Again(2)

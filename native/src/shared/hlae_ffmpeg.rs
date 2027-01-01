@@ -438,7 +438,7 @@ pub fn link_elevated(hlae_exe: &Path, ffmpeg_exe: &Path) -> Result<PathBuf, Link
                 ps_literal(&script)
             ),
         ])
-        .creation_flags(0x08000000) // CREATE_NO_WINDOW
+        .creation_flags(crate::sys::CREATE_NO_WINDOW)
         .status()
         .map_err(LinkError::Io)?;
 
@@ -482,6 +482,15 @@ pub fn resolve_absolute(configured: &str) -> Option<PathBuf> {
     }
 
     let direct = Path::new(trimmed);
+    // A bare name is looked up where starting it looks (search_path): a file
+    // of that name in the working folder is not the one that would run.
+    let mut parts = direct.components();
+    if matches!(
+        (parts.next(), parts.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    ) {
+        return search_path(trimmed);
+    }
     if direct.is_file() {
         return Some(
             std::fs::canonicalize(direct)
@@ -490,33 +499,60 @@ pub fn resolve_absolute(configured: &str) -> Option<PathBuf> {
                 .unwrap_or_else(|| direct.to_path_buf()),
         );
     }
-    if direct.components().count() > 1 {
-        // A path was given and it is not there. Searching PATH for its file
-        // name would silently substitute a different binary.
-        return None;
-    }
-
-    search_path(trimmed)
+    // A path was given and it is not there. Searching PATH for its file name
+    // would silently substitute a different binary.
+    None
 }
 
+/// Where starting a bare `name` looks: on Windows, Studio's own folder first
+/// (Rust's `Command` looks in the application's folder before PATH), then PATH.
 fn search_path(name: &str) -> Option<PathBuf> {
-    let candidates: Vec<String> = if cfg!(windows) && !name.to_ascii_lowercase().ends_with(".exe") {
-        vec![format!("{}.exe", name), name.to_string()]
+    let exe = cfg!(windows)
+        .then(std::env::current_exe)
+        .and_then(Result::ok);
+    bare_name_found(name, exe.as_deref().and_then(Path::parent))
+}
+
+/// The file starting a bare `name` would run, with `studio_dir` standing for
+/// the program's own folder, which is looked in before PATH: the one rule for
+/// `search_path` and for `render_live_ffmpeg::can_start`, which passes its
+/// own folder so its tests can.
+pub fn bare_name_found(name: &str, studio_dir: Option<&Path>) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    search_path_in(name, &path, cfg!(windows), studio_dir)
+}
+
+/// The first file `name` names in `studio_dir`, when given, then in the
+/// folders of `path` (a PATH value).
+///
+/// `windows`: a name with no extension is the `.exe` of that name, the only
+/// file Windows starts for it; a file named plain `ffmpeg` beside it is not
+/// "found", since starting `ffmpeg` would not run it. An empty entry in `path`
+/// (`;;`, a trailing `;`, which installers leave) is skipped, as starting the
+/// name skips it. A relative one (`.`, `tools`) is looked in from the working
+/// folder, as starting the name looks in it.
+fn search_path_in(
+    name: &str,
+    path: &std::ffi::OsStr,
+    windows: bool,
+    studio_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let candidate = if windows && Path::new(name).extension().is_none() {
+        format!("{name}.exe")
     } else {
-        vec![name.to_string()]
+        name.to_string()
     };
 
-    for dir in std::env::split_paths(&std::env::var_os("PATH")?) {
-        for candidate in &candidates {
-            let full = dir.join(candidate);
-            if full.is_file() {
-                return Some(
-                    std::fs::canonicalize(&full)
-                        .ok()
-                        .map(|p| strip_extended_prefix(&p))
-                        .unwrap_or(full),
-                );
-            }
+    let on_path = std::env::split_paths(path).filter(|dir| !dir.as_os_str().is_empty());
+    for dir in studio_dir.map(Path::to_path_buf).into_iter().chain(on_path) {
+        let full = dir.join(&candidate);
+        if full.is_file() {
+            return Some(
+                std::fs::canonicalize(&full)
+                    .ok()
+                    .map(|p| strip_extended_prefix(&p))
+                    .unwrap_or(full),
+            );
         }
     }
     None
@@ -568,7 +604,7 @@ pub fn verify_is_ffmpeg(exe: &Path) -> Result<String, String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
     }
 
     let mut child = cmd
@@ -664,24 +700,56 @@ fn strip_extended_prefix(path: &Path) -> PathBuf {
 const MAX_PATH: usize = 260;
 
 /// An `ffmpeg.ini`'s text, decoded the way `GetPrivateProfileStringW` does
-/// (measured on Windows 11): UTF-16 LE, with a byte-order mark or without one
-/// (every second byte of the first few is zero), is read as Unicode; anything
-/// else, a UTF-8 byte-order mark included, as the system ANSI code page. A
-/// UTF-8 mark is therefore not dropped: it spoils a `[Ffmpeg]` on the first
-/// line and nothing after a comment or blank line. A UTF-16 BE file reads as
-/// no path on Windows, and decodes here to text with no section in it.
+/// (measured, `docs/hlae_ffmpeg_ini_reading.md`): a file of odd length is never
+/// Unicode, mark or not; otherwise UTF-16 LE, with a byte-order mark or
+/// without one, is read as Unicode; anything else, a UTF-8 byte-order mark
+/// included, as the system ANSI code page. A UTF-8 mark is therefore not
+/// dropped: it spoils a `[Ffmpeg]` on the first line and nothing after a
+/// comment or blank line. A UTF-16 BE file reads as no path on Windows, and
+/// decodes here to text with no section in it.
 fn decode_ini(bytes: &[u8]) -> String {
+    if bytes.len() % 2 == 1 {
+        return ansi(bytes);
+    }
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         return utf16_le(rest);
     }
-    let head = &bytes[..bytes.len().min(64)];
-    let nul_after_each = head.len() >= 2
-        && head.as_chunks::<2>().0.iter().all(|pair| pair[1] == 0)
-        && head.as_chunks::<2>().0.iter().any(|pair| pair[0] != 0);
-    if nul_after_each {
+    if looks_like_utf16_le(bytes) {
         return utf16_le(bytes);
     }
     ansi(bytes)
+}
+
+/// Whether an even-length file with no byte-order mark is UTF-16 LE. On
+/// Windows, what `IsTextUnicode` says, which agreed with
+/// `GetPrivateProfileStringW` in every case measured (a Cyrillic or CJK
+/// comment of any length up top included, #1622).
+#[cfg(windows)]
+fn looks_like_utf16_le(bytes: &[u8]) -> bool {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn IsTextUnicode(buffer: *const u8, size: i32, result: *mut i32) -> i32;
+    }
+    let Ok(len) = i32::try_from(bytes.len()) else {
+        return false;
+    };
+    // Every test asked for, as the measurement did.
+    let mut tests: i32 = 0xFFFF;
+    // SAFETY: `bytes` is valid for `len` bytes and `tests` is a live `i32`.
+    unsafe { IsTextUnicode(bytes.as_ptr(), len, &mut tests) != 0 }
+}
+
+/// Off Windows there is no `IsTextUnicode`: at least half of the first 32
+/// units are ASCII (a zero high byte) and one of those is not a NUL. An ANSI
+/// file has no NUL bytes, so zero high bytes do not come from one.
+#[cfg(not(windows))]
+fn looks_like_utf16_le(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(64)];
+    let pairs = head.as_chunks::<2>().0;
+    let ascii = pairs.iter().filter(|pair| pair[1] == 0).count();
+    !pairs.is_empty()
+        && ascii * 2 >= pairs.len()
+        && pairs.iter().any(|pair| pair[1] == 0 && pair[0] != 0)
 }
 
 fn utf16_le(bytes: &[u8]) -> String {
@@ -748,6 +816,9 @@ fn windows_ansi(bytes: &[u8]) -> Option<String> {
 /// - only the first `[Ffmpeg]` section is searched, and a `Path=` under another
 ///   section, or before any, is not HLAE's;
 /// - a section header with no closing `]` still names a section (`[Ffmpeg`);
+/// - a lone CR ends a line, as CR LF and LF do;
+/// - a value ends at its first NUL; U+0001 to U+0020 are trimmed from lines,
+///   keys and values, and section names;
 /// - `;` starts a comment line, `#` does not, and a `;` inside a value stays;
 /// - one matched pair of quotes, `"` or `'`, around the value is dropped;
 /// - the first `Path=` is the answer, and an empty one, or a value over
@@ -757,8 +828,9 @@ fn windows_ansi(bytes: &[u8]) -> Option<String> {
 /// reports on somebody else's file.
 fn parse_ini_path(body: &str) -> Option<PathBuf> {
     let mut in_ffmpeg = false;
-    for line in body.lines() {
-        let line = line.trim();
+    // Windows' reader ends a line at a lone CR too (#1622).
+    for line in body.split(['\r', '\n']) {
+        let line = trim_blanks(line);
         if line.starts_with(';') {
             continue;
         }
@@ -768,7 +840,7 @@ fn parse_ini_path(body: &str) -> Option<PathBuf> {
                 return None;
             }
             let name = header.split_once(']').map_or(header, |(name, _)| name);
-            in_ffmpeg = name.trim().eq_ignore_ascii_case("ffmpeg");
+            in_ffmpeg = trim_blanks(name).eq_ignore_ascii_case("ffmpeg");
             continue;
         }
         if !in_ffmpeg {
@@ -777,14 +849,24 @@ fn parse_ini_path(body: &str) -> Option<PathBuf> {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
-        if key.trim().eq_ignore_ascii_case("path") {
-            let value = unquote(value.trim());
+        if trim_blanks(key).eq_ignore_ascii_case("path") {
+            // Windows reads a value up to its first NUL.
+            let value = value.split('\0').next().unwrap_or_default();
+            let value = unquote(trim_blanks(value));
             // First `Path=` wins, as in HLAE: an empty one is its answer too.
             return (!value.is_empty() && value.chars().count() <= MAX_PATH)
                 .then(|| PathBuf::from(value));
         }
     }
     None
+}
+
+/// `text` without the characters `GetPrivateProfileStringW` trims: U+0001 to
+/// U+0020 (measured). Not `str::trim`, which drops a no-break space Windows
+/// keeps as part of a value but misses control characters Windows drops, so a
+/// path could check a different file than HLAE opens (#1622).
+fn trim_blanks(text: &str) -> &str {
+    text.trim_matches(|c: char| ('\u{1}'..=' ').contains(&c))
 }
 
 /// `value` without one matched pair of `"` or `'` around it.

@@ -1,0 +1,31 @@
+# The crash and problem report relay (#2147). Setting it up: README.md.
+
+name = "dod-studio-relay"
+main = "src/index.mjs"
+compatibility_date = "2026-12-01"
+
+# The address is <name>.<account subdomain>.workers.dev. No preview addresses:
+# each would be a second way in to the same Sentry key.
+workers_dev = true
+preview_urls = false
+
+# SENTRY_DSN is not declared here on purpose. It is a secret, set on the Worker
+# itself, and `secrets.required` would refuse the first deploy, which has to
+# happen before there is a Worker to set it on. Until it is set the relay
+# answers 503.
+
+# No request logs, so no record of who sent a report.
+[observability]
+enabled = false
+
+# The counts behind the caps. A Durable Object and not Cloudflare's rate limit
+# binding, which counts per location, has no daily limit, and is reported both
+# to work and never to refuse on the free plan. SQLite classes are the kind the
+# free plan has.
+[[durable_objects.bindings]]
+name = "REPORT_CAPS"
+class_name = "ReportCaps"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ReportCaps"]

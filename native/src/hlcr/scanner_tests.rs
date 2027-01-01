@@ -19,12 +19,14 @@ fn test_renderable_take_needs_both_wav_and_frames() {
     assert!(is_renderable_take(&take));
 }
 
+/// Frames with no wav, in a folder that isn't one of HLAE's numbered takes:
+/// a stray folder of pictures, never a take with its sound off (#2300).
 #[test]
-fn test_take_without_wav_is_not_renderable() {
-    // The realistic partial-capture case: frames landed, audio never flushed.
+fn test_frames_without_wav_outside_an_hlae_take_folder_are_not_renderable() {
     let take = scratch_dir("no_wav");
     write_frames(&take, "all");
     assert!(!is_renderable_take(&take));
+    assert!(scan(&take).is_empty());
 }
 
 #[test]
@@ -48,6 +50,14 @@ fn test_subfolder_without_first_frame_does_not_count() {
 fn test_missing_take_folder_is_not_renderable() {
     let missing = Scratch::absent("scanner_test_does_not_exist");
     assert!(!is_renderable_take(&missing));
+}
+
+/// A take is rendered with its `sound.wav`, in any case, over a wav sorted
+/// before it (#2316's review).
+#[test]
+fn the_chosen_wav_is_sound_wav_over_an_earlier_wav() {
+    let wavs = ["a.wav".to_string(), "Sound.WAV".to_string()];
+    assert_eq!(chosen_wav(&wavs), Some("sound.wav".to_string()));
 }
 
 /// A minimal but structurally real AVI header: RIFF/hdrl/avih plus an
@@ -218,6 +228,80 @@ fn a_stray_soun_in_the_payload_is_not_an_audio_track() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A Matroska `TrackType` element saying "audio".
+const MKV_AUDIO_TRACK: [u8; 3] = [0x83, 0x81, 0x02];
+
+/// Whether a scratch `video.<ext>` holding `body` reads as having sound.
+fn reads_as_having_audio(name: &str, ext: &str, body: &[u8]) -> bool {
+    let root = scratch(name);
+    video_has_audio(&write_named_video(&root, "all", ext, body))
+}
+
+/// The start of a Matroska file with one track of the given `TrackType`
+/// (1 is video, 2 is audio).
+fn mkv_with_track(track_type: u8) -> Vec<u8> {
+    let mut v = vec![0x1A, 0x45, 0xDF, 0xA3, 0x8B]; // EBML header, 11 bytes long
+    v.extend_from_slice(&[0x42, 0x82, 0x88]); // DocType, 8 bytes long
+    v.extend_from_slice(b"matroska");
+    v.extend_from_slice(&[0xAE, 0x83]); // TrackEntry, 3 bytes long
+    v.extend_from_slice(&[0x83, 0x81, track_type]);
+    v
+}
+
+/// The picture data of a silent direct-to-video take holds the Matroska
+/// audio mark by chance, in the first stretch scanned or the last (#2300).
+#[test]
+fn a_silent_avi_with_the_mkv_audio_mark_in_its_picture_has_no_audio() {
+    let mut near_start = build_avi(10, Some(10));
+    near_start.extend_from_slice(&MKV_AUDIO_TRACK);
+    assert!(!reads_as_having_audio("mark_start", "avi", &near_start));
+
+    let mut near_end = build_avi(10, Some(10));
+    near_end.resize(3 * media_probe::AUDIO_SCAN_BYTES, 0);
+    near_end.extend_from_slice(&MKV_AUDIO_TRACK);
+    assert!(!reads_as_having_audio("mark_end", "avi", &near_end));
+}
+
+#[test]
+fn an_avi_with_an_audio_stream_has_audio() {
+    let mut avi = build_avi(10, Some(10));
+    avi.extend_from_slice(b"strh");
+    avi.extend_from_slice(&56u32.to_le_bytes());
+    avi.extend_from_slice(b"auds");
+    avi.extend_from_slice(&[0u8; 52]);
+    assert!(reads_as_having_audio("avi_sound", "avi", &avi));
+}
+
+/// Known by its header, so a Matroska file under another extension counts.
+#[test]
+fn an_mkv_with_an_audio_track_has_audio_whatever_its_extension() {
+    for ext in ["mkv", "avi"] {
+        let name = format!("mkv_sound_{ext}");
+        assert!(reads_as_having_audio(&name, ext, &mkv_with_track(2)));
+    }
+}
+
+/// One whose track list can be read goes by it, whatever its picture holds.
+#[test]
+fn a_silent_mkv_with_the_audio_mark_in_its_picture_has_no_audio() {
+    let mut mkv = vec![0x1A, 0x45, 0xDF, 0xA3, 0x80]; // an empty EBML header
+    mkv.extend_from_slice(&[0x18, 0x53, 0x80, 0x67, 0x92]); // Segment, 18 bytes
+    mkv.extend_from_slice(&[0x16, 0x54, 0xAE, 0x6B, 0x85]); // Tracks, 5 bytes
+    mkv.extend_from_slice(&[0xAE, 0x83, 0x83, 0x81, 0x01]); // a video TrackEntry
+    mkv.extend_from_slice(&[0x1F, 0x43, 0xB6, 0x75, 0x83]); // Cluster, 3 bytes
+    mkv.extend_from_slice(&MKV_AUDIO_TRACK);
+    assert!(!reads_as_having_audio("mkv_mark", "mkv", &mkv));
+}
+
+#[test]
+fn an_mkv_with_only_a_video_track_has_no_audio() {
+    assert!(!reads_as_having_audio(
+        "mkv_silent",
+        "mkv",
+        &mkv_with_track(1)
+    ));
+}
+
 #[test]
 fn test_stream_header_length_wins_over_avih_total_frames() {
     // Measured on a real capture: FFmpeg's AVI muxer wrote 1067 into
@@ -229,6 +313,35 @@ fn test_stream_header_length_wins_over_avih_total_frames() {
     let path = dir.join(VIDEO_FILE);
     std::fs::write(&path, &avi).unwrap();
     assert_eq!(avi_frame_count(&path), Some(1218));
+}
+
+/// FFmpeg fills in an AVI's frame counts at every 1 GiB and goes on in
+/// another `RIFF`, so a count doesn't say the file is finished; its `RIFF`s
+/// reaching the end does.
+#[test]
+fn an_avi_is_whole_once_its_last_riff_is_closed() {
+    let dir = scratch_dir("avi_whole");
+    let whole = |bytes: &[u8]| {
+        let path = dir.join("video.avi");
+        std::fs::write(&path, bytes).unwrap();
+        avi_is_whole(&path)
+    };
+    let first = build_avi(1067, Some(1067));
+    let second = |size: u32| {
+        let mut riff = b"RIFF".to_vec();
+        riff.extend_from_slice(&size.to_le_bytes());
+        riff.extend_from_slice(b"AVIX");
+        riff.resize(8 + 40, 0);
+        riff
+    };
+    assert!(whole(&first));
+    assert!(whole(&[first.clone(), second(40)].concat()));
+    for still_open in [0, u32::MAX] {
+        assert!(!whole(&[first.clone(), second(still_open)].concat()));
+    }
+    assert!(!whole(&first[..first.len() - 4]), "cut off");
+    assert!(!whole(b""), "just made");
+    assert!(!avi_is_whole(&dir.join("missing.avi")));
 }
 
 /// `build_avi`'s file with the video `strh`'s scale, rate and start set.
@@ -343,7 +456,7 @@ fn test_hud_pair_carries_both_folder_names_as_written() {
     let clips = scan(&take);
     let hud = clips
         .iter()
-        .find(|c| c.clip_type == "hud_only")
+        .find(|c| c.clip_type == ClipType::HudOnly)
         .expect("hud pair was not bundled");
     assert_eq!(hud.img_folder, "hudColor");
     assert_eq!(hud.alpha_folder.as_deref(), Some("hudAlpha"));
@@ -352,7 +465,7 @@ fn test_hud_pair_carries_both_folder_names_as_written() {
     assert_eq!(clips.len(), 2, "expected exactly the all + hud pair");
     let all = clips
         .iter()
-        .find(|c| c.clip_type == "single")
+        .find(|c| c.clip_type == ClipType::Single)
         .expect("all stream missing");
     assert_eq!(all.img_folder, "all");
     assert_eq!(all.alpha_folder, None);
@@ -374,7 +487,7 @@ fn test_video_take_hud_pair_names_the_video_in_both_halves() {
     let clips = scan(&take);
     let hud = clips
         .iter()
-        .find(|c| c.clip_type == "hud_only")
+        .find(|c| c.clip_type == ClipType::HudOnly)
         .expect("hud pair was not bundled");
     assert_eq!(hud.video_file.as_deref(), Some(VIDEO_FILE));
     assert_eq!(hud.alpha_folder.as_deref(), Some("hudalpha"));
@@ -429,6 +542,70 @@ fn scan_finds_an_obs_take_with_no_wav() {
     assert_eq!(clips[0].video_file.as_deref(), Some("video.mp4"));
     assert_eq!(clips[0].img_folder, "all");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A partial OBS take (#2110) is still listed, with why it is partial read
+/// from the state the session left in its block; a whole one and an HLAE
+/// take beside it carry nothing.
+#[test]
+fn scan_marks_an_obs_take_the_session_saw_end_partial() {
+    use crate::obs::take_state::{self, ObsTakeState, PartialTake};
+    let root = scratch("obs_partial");
+    let session = root.join("dodstudio_chain_01");
+    let salvaged = session.join("b0");
+    let late = session.join("b1");
+    let whole = session.join("b2");
+    let not_stopped = session.join("b4");
+    let cut = session.join("b5");
+    for block in [&salvaged, &late, &whole, &not_stopped, &cut] {
+        write_named_video(&block.join("take0000"), "all", "mp4", &mp4_with_audio());
+    }
+    let hlae = session.join("b3").join("take0000");
+    write_frames(&hlae, "all");
+    std::fs::write(hlae.join("sound.wav"), b"RIFF").unwrap();
+    take_state::save(
+        &salvaged,
+        ObsTakeState {
+            salvaged: true,
+            ..ObsTakeState::default()
+        },
+    );
+    take_state::save(
+        &late,
+        ObsTakeState {
+            started_late_ms: Some(605),
+            ..ObsTakeState::default()
+        },
+    );
+
+    take_state::save(
+        &not_stopped,
+        ObsTakeState {
+            recording: true,
+            ..ObsTakeState::default()
+        },
+    );
+    // The clip the batch's end cut (#2115), as its take check leaves it.
+    take_state::note_cut_by_batch_end(&cut);
+
+    let clips = scan(&root);
+    let partial_of = |block: &Path| {
+        let folder = block.join("take0000").to_string_lossy().into_owned();
+        clips
+            .iter()
+            .find(|c| c.take_folder == folder)
+            .map(|c| c.partial)
+            .expect("every take is still listed")
+    };
+    assert_eq!(partial_of(&salvaged), Some(PartialTake::Salvaged));
+    assert_eq!(
+        partial_of(&late),
+        Some(PartialTake::StartedLate { ms: 605 })
+    );
+    assert_eq!(partial_of(&not_stopped), Some(PartialTake::NotStopped));
+    assert_eq!(partial_of(&cut), Some(PartialTake::CutByBatchEnd));
+    assert_eq!(partial_of(&whole), None);
+    assert_eq!(partial_of(&session.join("b3")), None);
 }
 
 /// Without a wav to derive a name from, the base name still has to be
@@ -557,7 +734,304 @@ fn a_hud_bundle_with_no_wav_admits_all_but_not_the_hud_pair() {
             .map(|c| (&c.img_folder, &c.clip_type))
             .collect::<Vec<_>>()
     );
-    assert_eq!(clips[0].clip_type, "single");
+    assert_eq!(clips[0].clip_type, ClipType::Single);
     assert_eq!(clips[0].img_folder, "all");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A clip as an autosave from before `ClipType` was an enum wrote it: the type
+/// is the plain text `single` or `hud_only` (#1811).
+fn old_clip_json(clip_type: &str) -> String {
+    format!(
+        r#"{{"take_folder":"t","clip_type":"{clip_type}","img_folder":"i","wav_file":null,"base_name":"b","frame_count":3,"date":"d"}}"#
+    )
+}
+
+#[test]
+fn a_saved_clip_with_the_old_text_clip_type_still_loads_and_saves_the_same_text() {
+    for (text, expected) in [
+        ("single", ClipType::Single),
+        ("hud_only", ClipType::HudOnly),
+    ] {
+        let clip: ClipData = serde_json::from_str(&old_clip_json(text)).unwrap();
+        assert_eq!(clip.clip_type, expected);
+        let saved = serde_json::to_value(&clip).unwrap();
+        assert_eq!(
+            saved["clip_type"], text,
+            "the spelling on disk is unchanged"
+        );
+        // Saved before #2110: a whole take, and saved back without the field.
+        assert_eq!(clip.partial, None);
+        assert!(saved.get("partial").is_none());
+    }
+}
+
+#[test]
+fn a_clip_type_this_build_does_not_know_reads_as_single() {
+    let clip: ClipData = serde_json::from_str(&old_clip_json("something_newer")).unwrap();
+    assert_eq!(clip.clip_type, ClipType::Single);
+}
+
+/// The order the scanner's deterministic sort relies on: the HUD stream of a
+/// take sorts before its plain one, as the text `hud_only` < `single` did.
+#[test]
+fn clip_types_sort_hud_only_before_single_like_their_text() {
+    assert!(ClipType::HudOnly < ClipType::Single);
+    assert_eq!(
+        ClipType::HudOnly.as_str().cmp(ClipType::Single.as_str()),
+        ClipType::HudOnly.cmp(&ClipType::Single)
+    );
+}
+
+/// #2082: a direct-to-video take whose FFmpeg never started holds HLAE's
+/// sound and no picture; one with a video or a frame anywhere under it
+/// holds one, and an empty or absent folder is missing, not picture-less.
+#[test]
+fn a_take_with_only_its_sound_holds_no_picture() {
+    let block = scratch_dir("no_picture_sound_only");
+    let take = block.join("take0000");
+    std::fs::create_dir_all(take.join("all")).unwrap();
+    std::fs::write(take.join("sound.wav"), b"wav").unwrap();
+    assert!(holds_no_picture(&block));
+
+    let video = scratch_dir("no_picture_video");
+    std::fs::create_dir_all(video.join("take0000").join("all")).unwrap();
+    std::fs::write(video.join("take0000").join("sound.wav"), b"wav").unwrap();
+    std::fs::write(video.join("take0000").join("all").join("video.AVI"), b"avi").unwrap();
+    assert!(!holds_no_picture(&video));
+
+    // A picture in a layout the scanner doesn't know still counts.
+    let odd = scratch_dir("no_picture_odd_layout");
+    std::fs::create_dir_all(odd.join("x").join("y")).unwrap();
+    std::fs::write(odd.join("sound.wav"), b"wav").unwrap();
+    std::fs::write(odd.join("x").join("y").join("clip.mkv"), b"mkv").unwrap();
+    assert!(!holds_no_picture(&odd));
+
+    let frames = scratch_dir("no_picture_frames");
+    std::fs::write(frames.join("sound.wav"), b"wav").unwrap();
+    write_frames(&frames, "all");
+    assert!(!holds_no_picture(&frames));
+
+    let empty = scratch_dir("no_picture_empty");
+    std::fs::create_dir_all(empty.join("take0000").join("all")).unwrap();
+    assert!(!holds_no_picture(&empty));
+    assert!(!holds_no_picture(&empty.join("not_there")));
+}
+
+/// A Test Capture's 1 s take (#2113) is a look check: the Render tab's scan
+/// leaves its session folder out, and still finds the session beside it.
+#[test]
+fn test_a_test_captures_take_is_not_listed_for_rendering() {
+    let root = scratch_dir("test_capture_skipped");
+    for session in ["session_20261217_100000", "test_capture_20261217_100500"] {
+        let take = root.join(session).join("dodstudio_chain_01_b0");
+        std::fs::create_dir_all(&take).unwrap();
+        std::fs::write(take.join("sound.wav"), b"wav").unwrap();
+        write_frames(&take, "all");
+    }
+    let clips = scan(&root);
+    assert_eq!(clips.len(), 1, "{clips:?}");
+    assert!(
+        clips[0].take_folder.contains("session_20261217_100000"),
+        "{}",
+        clips[0].take_folder
+    );
+}
+
+/// #2300: HLAE writes no `sound.wav` when the game's sound export is off. A
+/// frame sequence or `mirv_movie_ffmpeg` video in one of HLAE's numbered
+/// take folders is still a take, for the capture side and Render Studio
+/// alike, and scans as one with no sound.
+#[test]
+fn an_hlae_take_with_no_sound_is_renderable_and_scans_as_one() {
+    for (name, write) in [
+        (
+            "bmp",
+            (|take: &Path| write_frames(take, "all")) as fn(&Path),
+        ),
+        ("avi", |take: &Path| {
+            write_video(take, "all", &build_avi(30, Some(30)))
+        }),
+    ] {
+        let root = scratch(&format!("silent_hlae_{name}"));
+        let block = root.join("dodstudio_chain_01_b0");
+        let take = block.join("take0000");
+        write(&take);
+        assert!(is_renderable_take(&take), "{name}: the take folder");
+        assert!(
+            is_renderable_take(&block),
+            "{name}: through the take* nesting, as the capture side asks"
+        );
+        assert!(is_take_folder(&take), "{name}: Delete Take sees it");
+
+        let clips = scan(&root);
+        assert_eq!(clips.len(), 1, "{name}: {clips:?}");
+        let clip = &clips[0];
+        assert!(clip.has_no_sound, "{name}");
+        assert_eq!(clip.wav_file, None, "{name}");
+        assert_eq!(clip.clip_type, ClipType::Single, "{name}");
+        assert_eq!(
+            clip.base_name, "dodstudio_chain_01_b0-take0000-silent",
+            "{name}: named as a take with no sound, not an OBS one"
+        );
+        assert!(
+            !clip_is_skip_eligible(clip),
+            "{name}: a copy would have no sound"
+        );
+    }
+}
+
+/// OBS takes sit under `take0000/all/` too: a silent MP4 there is still a
+/// muted OBS source, never an HLAE take with its sound off (#2300).
+#[test]
+fn a_silent_obs_video_in_an_hlae_take_folder_is_still_not_renderable() {
+    for ext in ["mp4", "mkv", "mov"] {
+        let root = scratch(&format!("silent_obs_{ext}"));
+        let take = root.join("b0").join("take0000");
+        write_named_video(&take, "all", ext, &mp4_without_audio());
+        assert!(!is_renderable_take(&take), ".{ext}");
+        assert!(scan(&root).is_empty(), ".{ext}");
+    }
+}
+
+/// OBS's Custom Output (FFmpeg) can write an AVI, so a muted OBS take in
+/// `take0000/all/video.avi` looks like an HLAE one on disk. The capture mode
+/// its `dodstudio_take.json` records says it is OBS's: not a take with no
+/// sound (#2300). The same take recorded by HLAE is still one.
+#[test]
+fn a_silent_avi_that_obs_recorded_is_not_a_take_with_no_sound() {
+    for (mode, admitted) in [
+        (crate::patch::CaptureMode::Obs, false),
+        (crate::patch::CaptureMode::DirectToVideo, true),
+    ] {
+        let mode = mode.to_str_id();
+        let root = scratch(&format!("silent_avi_recorded_{mode}"));
+        let block = root.join("dodstudio_chain_01_b0");
+        let take = block.join("take0000");
+        write_video(&take, "all", &build_avi(30, Some(30)));
+        let meta = crate::hlcr::take_meta::SessionMeta {
+            settings: Some(crate::hlcr::take_settings::CaptureSettings {
+                mode: mode.to_string(),
+                ..Default::default()
+            }),
+            ..crate::hlcr::take_meta::SessionMeta::new("s", 60)
+        };
+        crate::hlcr::take_meta::write(&block, &meta).unwrap();
+        assert_eq!(is_renderable_take(&take), admitted, "{mode}");
+        assert_eq!(is_renderable_take(&block), admitted, "{mode}: the block");
+        assert_eq!(scan(&root).len(), usize::from(admitted), "{mode}");
+    }
+}
+
+/// An OBS take keeps its own sound: it is never marked as having none.
+#[test]
+fn an_obs_take_is_never_marked_as_having_no_sound() {
+    let root = scratch("obs_not_silent");
+    let take = root.join("b0").join("take0000");
+    write_named_video(&take, "all", "mp4", &mp4_with_audio());
+    let clips = scan(&root);
+    assert_eq!(clips.len(), 1);
+    assert!(!clips[0].has_no_sound);
+    assert!(clip_is_skip_eligible(&clips[0]));
+}
+
+/// A take with a wav is never marked as having no sound.
+#[test]
+fn a_take_with_a_wav_is_never_marked_as_having_no_sound() {
+    let root = scratch("wav_not_silent");
+    let take = root.join("b0").join("take0000");
+    write_frames(&take, "all");
+    std::fs::write(take.join("sound.wav"), b"wav").unwrap();
+    let clips = scan(&root);
+    assert_eq!(clips.len(), 1);
+    assert!(!clips[0].has_no_sound);
+}
+
+/// #2300: an HLAE HUD take with its sound off scans as both clips, each
+/// with no sound, since the render gives each a silent track.
+#[test]
+fn an_hlae_hud_take_with_no_sound_scans_both_clips_as_having_none() {
+    let root = scratch("silent_hud");
+    let take = root.join("b0").join("take0000");
+    for stream in ["all", "hudColor", "hudAlpha"] {
+        write_frames(&take, stream);
+    }
+    let clips = scan(&root);
+    let kinds: Vec<_> = clips
+        .iter()
+        .map(|c| (c.clip_type, c.has_no_sound))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![(ClipType::Single, true), (ClipType::HudOnly, true)],
+        "{clips:?}"
+    );
+    assert_eq!(clips[1].alpha_folder.as_deref(), Some("hudAlpha"));
+}
+
+/// A HUD pair whose halves HLAE didn't write (OBS videos) isn't bundled as
+/// a take with no sound just because `all` is an HLAE stream.
+#[test]
+fn an_hlae_all_with_no_sound_and_non_hlae_hud_halves_admits_only_all() {
+    let root = scratch("silent_all_obs_hud");
+    let take = root.join("b0").join("take0000");
+    write_frames(&take, "all");
+    write_named_video(&take, "hudcolor", "mp4", &mp4_without_audio());
+    write_named_video(&take, "hudalpha", "mp4", &mp4_without_audio());
+    let clips = scan(&root);
+    assert_eq!(clips.len(), 1, "{clips:?}");
+    assert_eq!(clips[0].clip_type, ClipType::Single);
+    assert!(clips[0].has_no_sound);
+}
+
+/// HLAE names its take folders `take` and digits; anything else is not
+/// one, so a folder of pictures elsewhere never counts as a take with no sound.
+#[test]
+fn only_hlaes_numbered_folders_count_as_its_take_folders() {
+    for name in ["take0000", "take0012", "Take0001", "TAKE7"] {
+        assert!(is_hlae_take_folder(Path::new(name)), "{name}");
+    }
+    for name in [
+        "take",
+        "takeover",
+        "take_0000",
+        "take0000a",
+        "all",
+        "dodstudio_chain_01_b0",
+    ] {
+        assert!(!is_hlae_take_folder(Path::new(name)), "{name}");
+    }
+}
+
+/// An HLAE stream is a frame sequence or an AVI; OBS's containers and an
+/// empty folder are not (#2300).
+#[test]
+fn hlae_streams_are_frame_sequences_and_avis() {
+    let root = scratch("hlae_streams");
+    write_frames(&root, "bmp");
+    write_video(&root, "avi", &build_avi(1, None));
+    write_named_video(&root, "mp4", "mp4", &mp4_without_audio());
+    write_named_video(&root, "mkv", "mkv", &mp4_without_audio());
+    std::fs::create_dir_all(root.join("empty")).unwrap();
+    assert!(is_hlae_stream(&root.join("bmp")));
+    assert!(is_hlae_stream(&root.join("avi")));
+    assert!(!is_hlae_stream(&root.join("mp4")));
+    assert!(!is_hlae_stream(&root.join("mkv")));
+    assert!(!is_hlae_stream(&root.join("empty")));
+}
+
+/// An autosave from before #2300 has no `has_no_sound`: it loads as a take with
+/// sound, and a take with sound saves without the field.
+#[test]
+fn a_saved_clip_without_has_no_sound_loads_as_one_with_sound() {
+    let clip: ClipData = serde_json::from_str(&old_clip_json("single")).unwrap();
+    assert!(!clip.has_no_sound);
+    let saved = serde_json::to_string(&clip).unwrap();
+    assert!(!saved.contains("has_no_sound"), "{saved}");
+    let no_sound = ClipData {
+        has_no_sound: true,
+        ..clip
+    };
+    let back: ClipData = serde_json::from_str(&serde_json::to_string(&no_sound).unwrap()).unwrap();
+    assert!(back.has_no_sound);
 }

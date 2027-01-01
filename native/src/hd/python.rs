@@ -48,6 +48,8 @@ pub struct Wheel {
 }
 
 /// cp312 / win_amd64 wheels, the versions the scripts were last checked with.
+/// CI's HD texture tools tests install the same versions, read from these
+/// URLs' file names (`.github/scripts/hd_tools_pins.py`, #1797).
 pub const WHEELS: [Wheel; 3] = [
     Wheel {
         module: "numpy",
@@ -341,7 +343,7 @@ pub(crate) fn no_window(cmd: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
     }
     #[cfg(not(windows))]
     let _ = cmd;

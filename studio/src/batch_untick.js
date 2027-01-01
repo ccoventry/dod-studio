@@ -68,7 +68,7 @@ export function createBatchUntick({ getDemos, onSelectionChange, log = logFronte
     if (done.length === 0) return 0;
     const unticked = untickUids(getDemos(), done);
     if (unticked > 0) onSelectionChange();
-    Promise.resolve(log(STRINGS.BATCH_UNTICK.logLine(unticked, short.length))).catch(() => {});
+    Promise.resolve(log(STRINGS.BATCH_UNTICK.logLine(unticked, short.length))).catch(() => {}); // best-effort: a lost log line is not worth a message
     return unticked;
   }
 

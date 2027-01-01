@@ -7,9 +7,12 @@ vi.mock('./capture_pane.js', () => ({ markClipCaptured: vi.fn(), showCaptureRoom
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const {
-  settingHint, alreadyRendering, scanBusy, createClipRenderQueue, roomStatusLine, holdsForRoom,
-  rendersAtOnceFrom, cpuSharePercent, rendersAtOnceLabel,
+  settingHint, createClipRenderQueue, roomStatusLine, holdsForRoom,
+  rendersAtOnceFrom, cpuSharePercent, rendersAtOnceLabel, showClipRenderFailure,
+  initRenderWhileCapturing,
 } = await import('./render_while_capturing.js');
+const { listen } = await import('@tauri-apps/api/event');
+const { showToast } = await import('./toast.js');
 const { STRINGS } = await import('./strings.js');
 
 describe('settingHint', () => {
@@ -55,15 +58,6 @@ describe('the CPU share each choice takes', () => {
   });
 });
 
-describe('the backend errors it tells apart', () => {
-  it('reads "already rendering" and "a scan holds the queue"', () => {
-    expect(alreadyRendering('Render batch already in progress')).toBe(true);
-    expect(alreadyRendering(new Error('Nothing queued to render'))).toBe(false);
-    expect(scanBusy('A scan for takes is already running — wait for it to finish.')).toBe(true);
-    expect(scanBusy('disk full')).toBe(false);
-  });
-});
-
 function setup(overrides = {}) {
   const calls = [];
   const deps = {
@@ -86,10 +80,40 @@ describe('createClipRenderQueue', () => {
     expect(calls).toEqual([['queue', 'a'], ['start'], ['queue', 'b'], ['start']]);
   });
 
-  it('a running render batch picks the take up on its own', async () => {
-    const { deps, q } = setup({ start: vi.fn(async () => { throw 'Render batch already in progress'; }) });
+  it("hands the queue's summary to the Start, so it can tell a Clear Queue since (#2011)", async () => {
+    const summary = { added: 1, clears: 4 };
+    const { deps, q } = setup({ queue: vi.fn(async () => summary) });
     await q.clipReady({ take_folder: 'a' });
-    expect(deps.onError).not.toHaveBeenCalled();
+    expect(deps.start).toHaveBeenCalledWith(summary);
+  });
+
+  const CLEARING = 'Clear Queue is stopping the render batch, so nothing new joins the list until it has stopped.';
+
+  it('a Start that Clear Queue refuses is reported, since the take is not rendered (#1881)', async () => {
+    const { deps, q } = setup({ start: vi.fn(async () => { throw CLEARING; }) });
+    await q.clipReady({ take_folder: 'a' });
+    expect(deps.onError).toHaveBeenCalledWith(CLEARING);
+  });
+
+  it('a queue that Clear Queue refuses is reported, not tried again, and starts nothing (#1881)', async () => {
+    const queue = vi.fn(async () => { throw CLEARING; });
+    const { deps, q } = setup({ queue });
+    await q.clipReady({ take_folder: 'a' });
+    expect(queue).toHaveBeenCalledTimes(1);
+    expect(deps.onError).toHaveBeenCalledWith(CLEARING);
+    expect(deps.start).not.toHaveBeenCalled();
+  });
+
+  it('any refused Start is reported and the next take still goes', async () => {
+    let first = true;
+    const start = vi.fn(async () => {
+      if (first) { first = false; throw 'Render batch already in progress'; }
+    });
+    const { deps, q } = setup({ start });
+    q.clipReady({ take_folder: 'a' });
+    await q.clipReady({ take_folder: 'b' });
+    expect(deps.onError).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledTimes(2);
   });
 
   it('tries again while a scan the user started holds the queue', async () => {
@@ -155,5 +179,48 @@ describe('holdsForRoom', () => {
     expect(holdsForRoom({ ...on, takeChoice: 'recycle' })).toBe(false);
     expect(holdsForRoom({ ...on, takeChoice: 'keep' })).toBe(false);
     expect(holdsForRoom({ ...on, captureMode: 'agr' })).toBe(false);
+  });
+});
+
+describe('showClipRenderFailure', () => {
+  const clearing = 'Clear Queue is stopping the render batch, so nothing new joins the list until it has stopped.';
+  const emptied = 'Clear Queue emptied the list before the batch started. Scan for Takes to queue the takes again.';
+
+  it('Clear Queue taking the clip is one warning whichever side of Start it landed on (#1881, #2011)', () => {
+    const show = vi.fn();
+    showClipRenderFailure(clearing, show);
+    showClipRenderFailure(new Error(emptied), show);
+    const notice = STRINGS.RENDER_WHILE_CAPTURING.CLIP_RENDER_CLEARED;
+    expect(show.mock.calls).toEqual([[notice, 'warning', 8000], [notice, 'warning', 8000]]);
+    expect(notice).toMatch(/take is kept/i);
+    expect(notice).not.toMatch(/scan for takes first/i);
+  });
+
+  it('any other error is an error saying the render did not start', () => {
+    const show = vi.fn();
+    showClipRenderFailure('disk gone', show);
+    expect(show.mock.calls).toEqual([["A recorded clip's render didn't start: disk gone", 'error', 8000]]);
+  });
+});
+
+describe('a clip whose take never settled', () => {
+  const warningFor = (payload) => {
+    listen.mockClear();
+    showToast.mockClear();
+    vi.stubGlobal('document', { querySelector: () => null });
+    initRenderWhileCapturing();
+    vi.unstubAllGlobals();
+    const unsettled = listen.mock.calls.find(([name]) => name === 'capture_clip_unsettled')?.[1];
+    unsettled?.({ payload });
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'warning', 12000);
+    return showToast.mock.calls[0][0];
+  };
+
+  it('is named in a warning, since nothing after the batch renders it', () => {
+    expect(warningFor({ clip: 6, batch_ended: false })).toMatch(/^Clip 6 wasn't rendered/);
+  });
+
+  it('is told from the next batch\'s clip of that number once its own batch ended', () => {
+    expect(warningFor({ clip: 6, batch_ended: true })).toMatch(/^Clip 6 of the batch that just ended wasn't rendered/);
   });
 });

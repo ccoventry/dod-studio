@@ -3,9 +3,9 @@
 //! never lands, and the playback clock summed from `HUD_Frame`'s deltas.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use windows_sys::Win32::System::Threading::{CreateThread, Sleep};
+use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentThreadId, Sleep};
 
 use super::client_exports::{HudFrameFn, REAL_HUD_FRAME};
 use super::engfuncs;
@@ -26,16 +26,52 @@ use super::engfuncs;
 /// `client.dll` code, about 1 launch in 10).
 static PER_FRAME_CALLBACK: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 static TIMER_THREAD_STARTED: AtomicBool = AtomicBool::new(false);
-/// Set by the `HUD_Frame` trampoline the first time the engine actually
-/// renders a frame through us; retires the fallback timer thread.
-static HUD_FRAME_DRIVING: AtomicBool = AtomicBool::new(false);
+static HUD_FRAME: FrameDriver = FrameDriver::new();
 
-/// Whether the per-frame callbacks run on the engine's own thread (from
-/// `HUD_Frame`), so they may call into VGUI, rather than on the fallback timer
-/// thread.
-pub(crate) fn hud_frame_driving() -> bool {
-    HUD_FRAME_DRIVING.load(Ordering::Acquire)
+/// Whether the engine renders frames through us, and on which thread.
+struct FrameDriver {
+    /// Set by the `HUD_Frame` trampoline the first time the engine actually
+    /// renders a frame through us; retires the fallback timer thread.
+    driving: AtomicBool,
+    /// The thread `HUD_Frame` runs on; 0 before the first real frame.
+    thread: AtomicU32,
 }
+
+impl FrameDriver {
+    const fn new() -> Self {
+        Self {
+            driving: AtomicBool::new(false),
+            thread: AtomicU32::new(0),
+        }
+    }
+
+    /// Notes a real frame, on the thread that runs it. True for the first.
+    fn note_frame(&self) -> bool {
+        if self.driving.load(Ordering::Acquire) {
+            return false;
+        }
+        // Safety: no arguments, cannot fail.
+        self.thread
+            .store(unsafe { GetCurrentThreadId() }, Ordering::Release);
+        !self.driving.swap(true, Ordering::AcqRel)
+    }
+
+    /// Whether the caller is on the thread the frames run on. Told by the
+    /// thread, not by `driving`: that flag is already up while the timer
+    /// thread finishes the run a late hook's first frame overtook (#478).
+    fn is_this_thread(&self) -> bool {
+        // Safety: no arguments, cannot fail; never 0.
+        self.thread.load(Ordering::Acquire) == unsafe { GetCurrentThreadId() }
+    }
+}
+
+/// Whether the caller, a per-frame callback, runs on the engine's own thread
+/// (from `HUD_Frame`), so it may call into VGUI, rather than on the fallback
+/// timer thread.
+pub(crate) fn on_engine_thread() -> bool {
+    HUD_FRAME.is_this_thread()
+}
+
 /// Held while the per-frame callbacks run, so the timer thread and
 /// `HUD_Frame` can never run them at the same time, even in the moment a late
 /// hook takes over. A try-lock: whoever finds it taken skips that frame
@@ -83,7 +119,7 @@ fn timer_step(hud_frame_driving: bool, hud_frame_hooked: bool) -> TimerStep {
 
 fn current_timer_step() -> TimerStep {
     timer_step(
-        HUD_FRAME_DRIVING.load(Ordering::Acquire),
+        HUD_FRAME.driving.load(Ordering::Acquire),
         !REAL_HUD_FRAME.load(Ordering::Acquire).is_null(),
     )
 }
@@ -207,7 +243,7 @@ pub(super) unsafe extern "C" fn tramp_hud_frame(time: f64) {
         unsafe { real(time) };
     }
 
-    if !HUD_FRAME_DRIVING.swap(true, Ordering::AcqRel) {
+    if HUD_FRAME.note_frame() {
         unsafe { crate::debug::report("HUD_Frame: first real per-frame callback received") };
     }
     // Taken only if the timer thread is mid-run, which can happen once, on the
@@ -229,6 +265,29 @@ mod per_frame_tests {
         assert_eq!(timer_step(false, true), TimerStep::StandBy);
         assert_eq!(timer_step(true, true), TimerStep::Retire);
         assert_eq!(timer_step(true, false), TimerStep::Retire);
+    }
+
+    /// Only the thread `HUD_Frame` ran on counts as the engine's: not the
+    /// timer thread still in its last run, nor any before the first frame.
+    #[test]
+    fn only_the_thread_that_ran_a_frame_is_the_engines() {
+        let driver = FrameDriver::new();
+        assert!(!driver.is_this_thread());
+        assert!(driver.note_frame(), "the first frame");
+        assert!(driver.driving.load(Ordering::Acquire));
+        assert!(driver.is_this_thread());
+        assert!(!driver.note_frame(), "a later frame");
+        std::thread::scope(|s| {
+            s.spawn(|| assert!(!driver.is_this_thread()));
+        });
+    }
+
+    /// The flag alone makes no thread the engine's.
+    #[test]
+    fn a_driving_hook_with_no_thread_noted_is_nobodys() {
+        let driver = FrameDriver::new();
+        driver.driving.store(true, Ordering::Release);
+        assert!(!driver.is_this_thread());
     }
 
     /// One turn at a time, and the turn comes back when it drops.

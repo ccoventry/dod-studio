@@ -5,6 +5,7 @@ use crate::{AnalyzerEvent, AnalyzerState, Round};
 use dem::types::{EngineMessage, FrameData};
 use std::time::Duration;
 
+/// Records the first and last time-left values the server sends.
 pub fn use_time_left_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
     if let AnalyzerEvent::UserMessage(dod::UserMessage::TimeLeft(time_left)) = event {
         let duration = time_left.0;

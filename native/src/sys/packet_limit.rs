@@ -74,7 +74,7 @@ mod tests {
 
     /// The real files, where this PC has them.
     #[test]
-    #[ignore]
+    #[ignore = "reads this PC's real game files"]
     fn the_installs_on_this_pc() {
         let common = Path::new("C:/Program Files (x86)/Steam/steamapps/common");
         for (install, want) in [

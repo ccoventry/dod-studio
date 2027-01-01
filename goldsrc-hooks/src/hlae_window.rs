@@ -53,8 +53,6 @@
 //! the DLL loads keeps the window at the bottom of the stack and puts the
 //! pointer back, until the setting takes over.
 
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
@@ -70,12 +68,11 @@ pub const NAME: &str = console_name!("capture_stay_behind");
 
 pub static CVAR: Cvar = Cvar::new();
 
-/// Whether the setting is on now. Off once the client has shut down: the
-/// engine has freed the cvar by the time SDL's window teardown calls
-/// `behind_imports`' detours with it (#1080).
+/// Whether the setting is on now. Off once the client has shut down, when
+/// SDL's window teardown still calls `behind_imports`' detours: [`Cvar`] reads
+/// nothing from then on (#1080).
 pub fn wanted() -> bool {
-    // The shut-down check comes first, so a freed cvar is never read.
-    !crate::engine::client_shut_down() && CVAR.on()
+    CVAR.on()
 }
 
 /// The start of HLAE's "make the window a popup" function. The exit function
@@ -102,7 +99,8 @@ const FOREGROUND_WAIT_CHECKS: u32 = 4;
 /// Consecutive checks that found the game minimised and still in the
 /// foreground.
 static WAITED: AtomicU32 = AtomicU32::new(0);
-/// The setting's value at the last frame, to notice it going off.
+/// The setting's value at the last frame, to notice it going off, and for the
+/// start-up watch, whose thread must not read a cvar (#2358).
 static WAS_ON: AtomicBool = AtomicBool::new(false);
 
 /// How a minimise was turned into something that still records (#723).
@@ -611,7 +609,19 @@ pub fn start_behind_if_asked() {
     ));
     crate::behind_imports::STARTING_BEHIND.store(true, Ordering::Release);
     crate::behind_imports::install_loaded();
-    std::thread::spawn(watch_start);
+    start_watch(watch_start);
+}
+
+/// Runs `watch` (the start-up watch) on its own thread. If the thread can't
+/// start, the start-up hold is lifted: nothing else ends it, and it would
+/// keep the window behind for good (#2168).
+fn start_watch(watch: fn()) {
+    if let Err(e) = crate::threads::spawn("ds_start_behind", watch) {
+        crate::behind_imports::STARTING_BEHIND.store(false, Ordering::Release);
+        report(&format!(
+            "the start-up watch did not start ({e}); the window is not kept behind"
+        ));
+    }
 }
 
 fn cursor() -> Option<Point> {
@@ -660,7 +670,7 @@ fn watch_start() {
     let mut seen = false;
     let mut last = cursor();
     let mut put_backs = 0;
-    while started.elapsed() < START_WATCH && !wanted() {
+    while started.elapsed() < START_WATCH && !WAS_ON.load(Ordering::Acquire) {
         std::thread::sleep(START_WATCH_EVERY);
         // The game's modules load as it starts: hook each as it appears.
         if !crate::behind_imports::all_installed() {
@@ -890,5 +900,16 @@ mod tests {
             Point { x: 2000, y: 900 },
             &small
         ));
+    }
+
+    /// A start-up watch whose thread didn't start lifts the start-up hold,
+    /// which nothing else would end (#2168).
+    #[test]
+    fn a_start_up_watch_that_did_not_start_lifts_the_hold() {
+        let _turn = crate::other_desktop::testing::my_turn();
+        crate::behind_imports::STARTING_BEHIND.store(true, Ordering::Release);
+        let ((), refused) = crate::threads::failing(|| start_watch(|| {}));
+        assert_eq!(refused, 1);
+        assert!(!crate::behind_imports::STARTING_BEHIND.load(Ordering::Acquire));
     }
 }

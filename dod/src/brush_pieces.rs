@@ -51,7 +51,9 @@ pub const TOLERANCE: f32 = 0.5;
 /// `mins`/`maxs`, relative to the entity's origin.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Bounds {
+    /// The box's smallest corner.
     pub mins: [f32; 3],
+    /// The box's largest corner.
     pub maxs: [f32; 3],
 }
 
@@ -156,10 +158,15 @@ pub enum Action {
 /// How many entities fell in each [`Fit`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
+    /// Entities that fit the piece they name.
     pub named: usize,
+    /// Entities that fit exactly one other piece.
     pub other: usize,
+    /// Entities that fit several other pieces.
     pub several: usize,
+    /// Entities that fit no piece.
     pub nothing: usize,
+    /// Entities whose baseline carries no bounds.
     pub no_bounds: usize,
 }
 
@@ -241,6 +248,7 @@ fn parse_origin(text: &str) -> Option<[f32; 3]> {
 pub struct Plan {
     /// One per entity, in the order given.
     pub actions: Vec<Action>,
+    /// Entity counts per [`Fit`].
     pub counts: Counts,
 }
 

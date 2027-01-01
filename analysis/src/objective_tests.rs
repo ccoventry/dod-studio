@@ -257,6 +257,8 @@ fn kill(state: &mut AnalyzerState, killer: Option<&str>, victim: &str) {
         distance: None,
         headshot: Default::default(),
         capture_area: Default::default(),
+        shot: None,
+        wallshot: None,
     };
     state.kill_positions.push(kill);
 }
@@ -465,7 +467,7 @@ fn one_of_two_cappers_killed_is_no_cancel_and_no_break() {
 /// a person to read. Ignored because CI has no demos:
 /// `cargo test -p analysis --release -- --ignored cap_breaks_on_real_demos --nocapture`.
 #[test]
-#[ignore]
+#[ignore = "prints cap breaks over real demos: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
 fn cap_breaks_on_real_demos() {
     let paths = crate::tests::comparison_demos();
     assert!(

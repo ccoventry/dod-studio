@@ -23,6 +23,7 @@ export const SETUP_STRINGS = {
     },
     // Short labels for the window's progress strip.
     STEP_TABS: {
+      use: 'What for',
       hl: 'Half-Life',
       hlae: 'HLAE',
       ffmpeg: 'FFmpeg',
@@ -56,6 +57,8 @@ export const SETUP_STRINGS = {
 
     // Step 1: Half-Life.
     HL_TITLE: 'Set up Day of Defeat for movies',
+    // First on the first step, whatever is picked: docs/vac_safety.md.
+    HL_ONLINE_PLAY: "Don't join a game server from a game DoD Studio started: play from Steam as usual.",
     HL_INTRO: "Pick your Half-Life's hl.exe, then the game folder DoD Studio starts. Highly recommended: make movies in a copy of your dod folder, so your movie configs, models and sprites stay out of the game you play online. Make a movie copy… below makes one for you. To make one by hand, open your Half-Life folder, copy the dod folder, rename the copy to something you'll recognise, like dod_movies, then in the copy's resource folder rename dod_english.txt to dod_movies_english.txt (your folder's name, and your language if Steam isn't in English), and pick the copy as the game folder below.",
     HL_RECOMMEND: "DoD Studio supports both the 25th Anniversary and the pre-Anniversary build, but the 25th Anniversary build gives the best results: the game can use up to 4 GB of memory instead of 2 GB (room for HD textures), it has higher engine limits (some demos only play on it), and DoD Studio fixes the problems it brought in (ESC closing the demo bar, textures glitching as you walk past them).",
     HL_FIELD: 'Half-Life: hl.exe',
@@ -108,6 +111,12 @@ export const SETUP_STRINGS = {
     HLAE_FOUND: 'Found HLAE.',
     HLAE_GET: 'Get HLAE (advancedfx.org)',
     HLAE_URL: 'https://www.advancedfx.org/download/',
+    // A newer HLAE is out (hlae_update.js, #1492).
+    hlaeNewer: (latest, installed) => `HLAE ${latest} is out. You have ${installed}.`,
+    hlaeTested: (tested) => `DoD Studio was last tested with ${tested}.`,
+    hlaeUntested: (tested) => `DoD Studio was last tested with ${tested}, so if you try the new one, unzip it to a folder of its own and keep the one you have.`,
+    hlaeNewerOpen: (latest) => `See HLAE ${latest} on GitHub`,
+    hlaeNewerShort: (latest, path) => `${latest} is out · ${path}`,
 
     // Step 3: FFmpeg.
     FFMPEG_TITLE: 'FFmpeg (optional)',

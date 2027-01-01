@@ -169,3 +169,45 @@ Not measured: a demo whose recorder changes mid-file, other mods' servers
 (these are all DoD 1.3 servers: KTP and community), and the Anniversary client
 (the PRE install's demos only; the delta table comes from the demo, not the
 client).
+
+## Distance walked (#448, built)
+
+`Player::travel` (`travel::Travel`: `distance` in world units, `seconds`
+followed) is a running sum kept while the entity snapshots are replayed, no
+track stored: at each snapshot that was stored (a packet the replay threw away
+shows nobody new) every player entity (and the recorder, from
+`svc_clientdata`) is compared with its previous sighting. A step counts when it
+is at most 100 units and the sightings are at most 250 ms apart. A dead player
+does not walk (a body keeps its entity), a death or a spawn starts a new walk, a
+pause replay's repeated stretch is skipped, and a recorder on the Spectators
+team or with no team yet is not followed (a spectator's camera flies; on five
+WSOD25 demos recorded from the spectator team the card was "0 m, followed 20
+min"). A recorder the demo showed on Spectators and then joining a team waits for the spawn too (`PStatus 0`), since the camera flies until the reinforcement wave; a first team with no spectating before it is a recording that starts mid-life, so it walks at once (`ci_fixture.dem`: 137 s). On `draft-rd1-anzio-allies_split2_orange` that took the recorder from 27.9 s / 93 m to 25.5 s / 92.7 m; the other join demo, `wsod25-grp_r1-dyelife_gskill_armory_h2`, joins from no team and did not move. The sum restarts when the match goes live, like kills and lifespans, so
+a clan match's warm-up is not in it. Distance is the 3-D step length, so a fall,
+a ladder or a jump adds to it.
+
+Surveyed with `analysis/examples/travel_probe.rs`, after those rules:
+
+- POV: 11 `solifotw-*` demos from 11 recorders plus the CI fixture (12 demos,
+  138 players followed for 30 s or more): average speed over the time followed
+  was 76 to 200 units/s, median per demo 96 to 161 (running is about 250
+  units/s, and standing counts as followed time, so these are walk-and-stand
+  averages, not run speeds). Every player was followed for 30 s or more, but on a
+  POV demo an enemy is followed only while the recorder could see them, so
+  compare the time followed before comparing distances.
+- HLTV: 8 KTP and WSOD25 demos (different teams and maps; 96 players followed
+  30 s or more): the 90 match players walked 3,255 to 4,513 m over 872 to 1,049 s,
+  34 to 77% of the demo's length (the rest is dead time, half-time and, in a
+  match that was warmed up, the warm-up), median speed per demo 152 to 172
+  units/s, none above 192; six substitutes and idle players show 355 to 894 m over
+  84 to 274 s. Respawn teleports and spectator jumps add nothing: totals would be
+  thousands of metres higher otherwise.
+- Protocol 47: six HLTV and one POV demo from 2004-5 servers (`proto47-ingame`
+  test folder): followed time 31 to 79% of the demo, speeds 49 to 194 units/s
+  (the 49 is one idle player).
+
+Cost: the full analysis took the same time with and without the tracking, within
+the machine's noise (best of seven runs per demo, 12 POV and 8 HLTV demos: for
+example `solifotw-dbo2.dem` 582 vs 589 ms, `monday-wsod25_r07_m3_h2_hltv.dem` 192
+vs 187 ms, the fixture 56 vs 52 ms). The cache schema went to 21 with no migration
+step: movement cannot be worked out from an older entry.

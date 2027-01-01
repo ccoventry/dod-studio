@@ -37,6 +37,7 @@ import {
   playersBarView,
   missingSprites,
   canPreviewSprites,
+  isListedSprite,
   OWN_SPRAY,
   SPRAY_SIZES,
   GRID,
@@ -90,10 +91,11 @@ function edit(next) {
 /** A sprite decoded once, as a canvas the previews draw from. Null, asked
  *  for and kept nowhere, until both paths are known: settings_sync.js renders
  *  the tab before createPlayersUi wires them, and its refresh draws again
- *  once they are (#852). */
+ *  once they are (#852). Null the same way for a file the last listing of
+ *  the sprites folders lacks: the backend would only fail to open it. */
 function spriteCanvas(file) {
   const paths = getPaths();
-  if (!canPreviewSprites(paths)) return Promise.resolve(null);
+  if (!canPreviewSprites(paths) || !isListedSprite(file, sprites)) return Promise.resolve(null);
   const { hlPath, gameFolder } = paths;
   const key = `${hlPath}|${gameFolder}`;
   if (key !== imagesFor) {

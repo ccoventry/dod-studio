@@ -1,9 +1,15 @@
 pub mod agr_take;
 pub mod autosave;
+pub mod capture_drive;
 pub mod capture_room;
 pub mod clip_id;
 pub mod combine;
 pub mod config;
+pub mod ffmpeg_stall;
+#[cfg(test)]
+mod ffmpeg_stand_in;
+pub mod kill_list;
+pub mod kill_times;
 pub mod render_locate;
 pub mod renderer;
 pub mod scanner;
@@ -14,6 +20,12 @@ pub mod take_frames;
 pub mod take_length;
 pub mod take_meta;
 pub mod take_plan;
+pub mod take_record;
+pub mod take_recorded;
 pub mod take_settings;
+pub mod take_tidy;
+pub mod take_verdict;
+pub mod take_writing;
+pub mod test_capture;
 
-pub use autosave::{RenderJob, RenderJobStatus, RenderSessionData};
+pub use autosave::{EndedRow, RenderJob, RenderJobStatus, RenderSessionData};

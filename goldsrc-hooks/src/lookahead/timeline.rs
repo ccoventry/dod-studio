@@ -4,31 +4,32 @@
 //! One pass over the file, a frame at a time through `dem-patch`'s own
 //! frame parser ([`Frames`]), keeping only what the look-ahead uses and
 //! dropping each frame as soon as it is read: the memory it needs is about
-//! 1 MB of the file and the result (about 155 KB for a 33-minute HLTV half),
-//! not the file or the whole parsed demo.
+//! 1 MB of the file and the result, not the file or the whole parsed demo.
+//! The result is 111-192 KB for an HLTV demo (35 measured; 155 KB for a
+//! 33-minute half) and about 4-6 MB for a POV demo, nearly all of it the
+//! recorder's frames (38 measured; capped at 38 MB by
+//! `crate::stair_smoothing`).
 //!
 //! Times are `svc_time`, the server clock every network frame opens with,
 //! which is the demo player's world clock (`crate::demo_seek::clock`). The
 //! game's own clock is not: `crate::lookahead` maps between the two.
+//!
+//! A POV demo's frames also carry the recorder's own view, and with it the
+//! body his client smoothed stair steps on: [`Timeline::recorder`] keeps each
+//! frame's smoothing for `ds_view_hide_screen_shake` (`crate::stair_smoothing`,
+//! #1745), on the client clock that view carries.
 
 use std::io::{Read, Seek};
 
 use dem::types::{Aux, Delta, EngineMessage, FrameData, MessageData, NetMessage};
 
 use super::frames::Frames;
-use crate::demo_file::TURNED_BACK_SECONDS;
+use crate::demo_file::{Section, TURNED_BACK_SECONDS};
+use crate::spectator_eye::crouch::{Snapshot, is_ground_flip};
+use crate::stair_smoothing::{RecordedFrames, Sample};
 
 /// The players' entity slots.
 const PLAYERS: usize = 32;
-/// The hull's origin step: the small hull's origin is this much lower.
-const HULL_STEP: f32 = 18.0;
-/// An origin step within this of 18 units at a flip, against the motion
-/// before it, is the hull changing on the ground (`spectator_eye::crouch`
-/// uses the same test on the snapshots it sees).
-const STEP_TOLERANCE: f32 = 3.5;
-/// Two snapshots further apart than this don't say what the motion between
-/// them was.
-const SNAPSHOT_GAP_SECONDS: f32 = 0.1;
 
 /// What the look-ahead knows about the whole demo.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -41,11 +42,54 @@ pub struct Timeline {
     /// (`svc_time`, new sequence index), in order. Indices, not labels: the
     /// hook names them from the model it draws him with.
     pub body_changes: Vec<Vec<(f32, u16)>>,
+    /// For each player slot, every snapshot that ends a run of small-hull
+    /// snapshots sent at pitch 0 while his origin moves across the ground,
+    /// which is how the server sends a prone player who is moving (#1892):
+    /// (`svc_time`, the body pitch that snapshot sends, 0..360 as decoded),
+    /// in order. The end is a snapshot with a real pitch, or one at 0 with
+    /// him standing still (lying still at 0 is a level look). The file has
+    /// no labels to tell prone from crouched: a crouched player moving with
+    /// his pitch exactly level ends a run the same way, so many of these are
+    /// a crouched player's, and only the run the hook asks about matters.
+    pub pitch_resumes: Vec<Vec<(f32, f32)>>,
+    /// The recorder's stair smoothing on every network frame from his first
+    /// living one, as his client drew it: a POV demo's; empty for an HLTV
+    /// demo.
+    pub(crate) recorder: RecordedFrames,
+    /// Who made the recording, from its own messages; `None` when the read
+    /// never reached its `svc_serverinfo`.
+    pub recording: Option<Recording>,
     /// Network frames read.
     pub frames: usize,
     /// The `svc_time` span read, first to last.
     pub span: (f32, f32),
 }
+
+/// Who made a recording, as its own messages say. `anim_fix` needs it to
+/// tell a POV demo forced to HLTV (`dem_forcehltv 1`), where the engine
+/// reports a spectator as for a real HLTV demo, from a spectator's own
+/// recording, and to know whose animations the POV demo holds (#1755).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recording {
+    /// An HLTV proxy's, or a spectator client's on one: it carries
+    /// `svc_hltv` or a director command that moves a camera (the rule
+    /// `analysis`'s `is_hltv_message` applies). Every proxy and spectator
+    /// recording surveyed has `svc_hltv` (#1755's round 3).
+    Spectator,
+    /// A player's own: neither. `recorder` is his entity, the
+    /// `svc_serverinfo` player slot + 1: the fixture's slot is 2, and its
+    /// recorded views hold `view_entity` 3 and `player_num` 2 (the slot)
+    /// once playback starts; the LOADING frames hold 0. The first server
+    /// info is kept: a slot does not change inside one recording.
+    Pov { recorder: i32 },
+}
+
+/// The director commands DoD Studio writes into its own copies of POV demos
+/// (a batch's console command, and the bookmark of a Launch Preview copy
+/// made before #2269): neither moves a camera, so neither makes a recording
+/// a spectator's (#351).
+const DRC_CMD_MESSAGE: u8 = 0x06;
+const DRC_CMD_STUFFTEXT: u8 = 0x0A;
 
 impl Timeline {
     /// The first ground crouch of entity `entity` whose flip comes after
@@ -72,6 +116,16 @@ impl Timeline {
         &changes[from..to.max(from)]
     }
 
+    /// The first snapshot after `after` and no later than `until`, both
+    /// `svc_time`, that ends one of entity `entity`'s runs of zeroed body
+    /// pitch: when, and the pitch it sends.
+    pub fn next_pitch_resume(&self, entity: i32, after: f32, until: f32) -> Option<(f32, f32)> {
+        let slot = usize::try_from(entity).ok()?.checked_sub(1)?;
+        let resumes = self.pitch_resumes.get(slot)?;
+        let i = resumes.partition_point(|r| r.0 <= after);
+        resumes.get(i).copied().filter(|r| r.0 <= until)
+    }
+
     /// The bytes the timeline holds.
     pub fn bytes(&self) -> usize {
         let downs: usize = self
@@ -84,15 +138,22 @@ impl Timeline {
             .iter()
             .map(|v| v.capacity() * std::mem::size_of::<(f32, u16)>())
             .sum();
-        downs + bodies
+        let resumes: usize = self
+            .pitch_resumes
+            .iter()
+            .map(|v| v.capacity() * std::mem::size_of::<(f32, f32)>())
+            .sum();
+        downs + bodies + resumes + self.recorder.bytes()
     }
 
     /// One line on what it holds, for the hook log and `ds_debug_status`.
     pub fn summary(&self) -> String {
         format!(
-            "{} ground crouches and {} body changes over {:.0} s of demo ({} network frames), {} KB",
+            "{} ground crouches, {} body changes, {} small-hull pitch-0 run ends and {} recorded views over {:.0} s of demo ({} network frames), {} KB",
             self.crouch_downs.iter().map(Vec::len).sum::<usize>(),
             self.body_changes.iter().map(Vec::len).sum::<usize>(),
+            self.pitch_resumes.iter().map(Vec::len).sum::<usize>(),
+            self.recorder.len(),
             self.span.1 - self.span.0,
             self.frames,
             self.bytes() >> 10
@@ -103,7 +164,7 @@ impl Timeline {
 /// Why a read gave no timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadError {
-    /// The file isn't a demo, or has no directory to find its frames by.
+    /// The file isn't a demo.
     NotADemo,
     /// `superseded` said another demo is wanted now.
     Superseded,
@@ -112,25 +173,26 @@ pub enum ReadError {
 /// Reads the demo in `file` into a [`Timeline`], a frame at a time
 /// ([`Frames`]: about 1 MB of the file held at once). Stops at the first
 /// frame it can't read, or where `svc_time` turns back (a map change:
-/// viewdemo plays only the first map), keeping what it had. Asks
-/// `superseded` every network frame and gives up once it says yes.
+/// viewdemo plays only the first map), keeping what it had, so a demo cut off
+/// before its end reads up to the cut. Asks `superseded` every network frame
+/// and gives up once it says yes.
 pub fn read<R: Read + Seek>(
     mut file: R,
     superseded: &dyn Fn() -> bool,
 ) -> Result<Timeline, ReadError> {
-    let directory = crate::demo_file::read_directory(&mut file).ok_or(ReadError::NotADemo)?;
-    read_frames(&directory, Frames::new(file), superseded)
+    let sections = crate::demo_file::sections(&mut file).ok_or(ReadError::NotADemo)?;
+    read_frames(&sections, Frames::new(file), superseded)
 }
 
-/// [`read`] once the directory is in, through `frames`.
+/// [`read`] once it is known where the frames are, through `frames`.
 fn read_frames<R: Read + Seek>(
-    directory: &[u8],
+    sections: &[Section],
     mut frames: Frames<R>,
     superseded: &dyn Fn() -> bool,
 ) -> Result<Timeline, ReadError> {
     let mut reader = Reader::new();
-    for (offset, _) in crate::demo_file::segments(directory) {
-        if frames.seek(offset).is_err() {
+    for section in sections {
+        if frames.start(*section).is_err() {
             break;
         }
         match reader.segment(&mut frames, superseded) {
@@ -152,14 +214,6 @@ enum Segment {
     Superseded,
 }
 
-/// One player's state as of a snapshot.
-#[derive(Clone, Copy, Debug, Default)]
-struct Snap {
-    time: f32,
-    z: f32,
-    small_hull: bool,
-}
-
 /// One player slot as the frames go by.
 #[derive(Clone, Copy, Debug, Default)]
 struct Slot {
@@ -167,11 +221,21 @@ struct Slot {
     z: f32,
     small_hull: bool,
     sequence: u16,
+    /// `angles[0]`, the body's pitch.
+    pitch: f32,
+    /// `origin[0]`, `origin[1]`: where he is across the ground.
+    across: [f32; 2],
+    /// Where he was across the ground at his last snapshot.
+    noted_across: Option<[f32; 2]>,
+    /// Whether his last snapshot was in the small hull with a pitch of
+    /// exactly 0.
+    pitch_zeroed: bool,
     /// The sequence last recorded in the timeline.
     recorded_sequence: Option<u16>,
-    /// The two snapshots before the current one, newest last.
-    older: Option<Snap>,
-    newest: Option<Snap>,
+    /// The two snapshots before the current one, newest last, timed by
+    /// `svc_time`.
+    older: Option<Snapshot>,
+    newest: Option<Snapshot>,
 }
 
 struct Reader {
@@ -179,6 +243,12 @@ struct Reader {
     slots: [Slot; PLAYERS],
     downs: Vec<Vec<f32>>,
     bodies: Vec<Vec<(f32, u16)>>,
+    resumes: Vec<Vec<(f32, f32)>>,
+    recorder: RecordedFrames,
+    /// The first `svc_serverinfo`'s (player slot, maxclients).
+    server_slot: Option<(u8, u8)>,
+    /// A message only a spectator's recording carries was read.
+    spectator_message: bool,
     svc: Option<f32>,
     first: Option<f32>,
     frames: usize,
@@ -191,18 +261,25 @@ impl Reader {
             slots: [Slot::default(); PLAYERS],
             downs: vec![Vec::new(); PLAYERS],
             bodies: vec![Vec::new(); PLAYERS],
+            resumes: vec![Vec::new(); PLAYERS],
+            recorder: RecordedFrames::default(),
+            server_slot: None,
+            spectator_message: false,
             svc: None,
             first: None,
             frames: 0,
         }
     }
 
-    /// Reads one directory entry's frames, from where `frames` was put.
+    /// Reads one directory entry's frames, from where `frames` was put. The
+    /// recorder's smoothing starts the entry afresh
+    /// (`RecordedFrames::new_segment`).
     fn segment<R: Read + Seek>(
         &mut self,
         frames: &mut Frames<R>,
         superseded: &dyn Fn() -> bool,
     ) -> Segment {
+        self.recorder.new_segment();
         loop {
             let Some(frame) = frames.next_frame(&self.aux) else {
                 return Segment::Stopped;
@@ -213,6 +290,8 @@ impl Reader {
                     if superseded() {
                         return Segment::Superseded;
                     }
+                    self.recorder
+                        .push(&recorded_view(&message.1.info.refparams));
                     if let MessageData::Parsed(messages) = &message.1.messages {
                         self.frames += 1;
                         for m in messages {
@@ -264,6 +343,16 @@ impl Reader {
                 }
                 self.snapshot();
             }
+            EngineMessage::SvcServerInfo(info) => {
+                self.server_slot
+                    .get_or_insert((info.player_index, info.max_players));
+            }
+            EngineMessage::SvcHltv(_) => self.spectator_message = true,
+            EngineMessage::SvcDirector(d)
+                if d.command != DRC_CMD_MESSAGE && d.command != DRC_CMD_STUFFTEXT =>
+            {
+                self.spectator_message = true;
+            }
             _ => {}
         }
         true
@@ -278,11 +367,19 @@ impl Reader {
         if let Some(z) = field(delta, "origin[2]") {
             slot.z = f32::from_bits(z);
         }
+        for (axis, name) in ["origin[0]", "origin[1]"].into_iter().enumerate() {
+            if let Some(v) = field(delta, name) {
+                slot.across[axis] = f32::from_bits(v);
+            }
+        }
         if let Some(h) = field(delta, "usehull") {
             slot.small_hull = h == 1;
         }
         if let Some(s) = field(delta, "sequence") {
             slot.sequence = u16::try_from(s).unwrap_or(u16::MAX);
+        }
+        if let Some(p) = field(delta, "angles[0]") {
+            slot.pitch = f32::from_bits(p);
         }
     }
 
@@ -294,24 +391,30 @@ impl Reader {
             if !slot.present {
                 slot.older = None;
                 slot.newest = None;
+                slot.pitch_zeroed = false;
+                slot.noted_across = None;
                 continue;
             }
             if slot.recorded_sequence != Some(slot.sequence) {
                 slot.recorded_sequence = Some(slot.sequence);
                 self.bodies[k].push((time, slot.sequence));
             }
-            let snap = Snap {
-                time,
+            let snap = Snapshot {
+                msg_time: time,
                 z: slot.z,
                 small_hull: slot.small_hull,
             };
             if let Some(newest) = slot.newest {
-                if snap.time <= newest.time {
+                if snap.msg_time <= newest.msg_time {
                     continue;
                 }
-                if snap.small_hull && !newest.small_hull && on_ground(slot.older, newest, snap) {
+                if snap.small_hull && !newest.small_hull && is_ground_flip(slot.older, newest, snap)
+                {
                     self.downs[k].push(time);
                 }
+            }
+            if let Some(resume) = slot.note_pitch(time) {
+                self.resumes[k].push(resume);
             }
             slot.older = slot.newest;
             slot.newest = Some(snap);
@@ -327,30 +430,74 @@ impl Reader {
         for v in &mut bodies {
             v.shrink_to_fit();
         }
+        let mut resumes = self.resumes;
+        for v in &mut resumes {
+            v.shrink_to_fit();
+        }
+        let mut recorder = self.recorder;
+        recorder.finish();
         Timeline {
             crouch_downs: downs,
             body_changes: bodies,
+            pitch_resumes: resumes,
+            recorder,
+            recording: recording(self.server_slot, self.spectator_message),
             frames: self.frames,
             span: (self.first.unwrap_or(0.0), self.svc.unwrap_or(0.0)),
         }
     }
 }
 
-/// Whether a flip from `newest` to `snap` came with the hull's 18-unit
-/// origin step (on the ground) rather than none (in the air).
-fn on_ground(older: Option<Snap>, newest: Snap, snap: Snap) -> bool {
-    if snap.time - newest.time > SNAPSHOT_GAP_SECONDS {
-        return false;
+/// Who made the recording: a spectator's when a spectator-only message was
+/// read, else a POV demo's recorder from `server_slot` (player slot,
+/// maxclients). `None` without a server info, or with a slot past
+/// maxclients or the player slots: nothing to say whose demo it is.
+fn recording(server_slot: Option<(u8, u8)>, spectator_message: bool) -> Option<Recording> {
+    let (slot, max_players) = server_slot?;
+    if spectator_message {
+        return Some(Recording::Spectator);
     }
-    let motion = older
-        .filter(|o| newest.time - o.time <= SNAPSHOT_GAP_SECONDS)
-        .map_or(0.0, |o| newest.z - o.z);
-    let expected = if snap.small_hull {
-        -HULL_STEP
-    } else {
-        HULL_STEP
-    };
-    ((snap.z - newest.z - motion) - expected).abs() <= STEP_TOLERANCE
+    (slot < max_players && usize::from(slot) < PLAYERS).then(|| Recording::Pov {
+        recorder: i32::from(slot) + 1,
+    })
+}
+
+/// What the stair smoothing reads off a network frame's recorded view.
+fn recorded_view(view: &dem::types::RefParams) -> Sample {
+    // The parser's vectors are three long; a short one gives a NaN, which
+    // the smoothing and its lookup skip, rather than a panic.
+    let axis = |v: &[f32], i: usize| v.get(i).copied().unwrap_or(f32::NAN);
+    let body = [0, 1, 2].map(|i| axis(&view.sim_org, i));
+    Sample {
+        time: view.time,
+        body,
+        eye: [0, 1, 2].map(|i| axis(&view.view_origin, i)),
+        eye_below: axis(&view.view_origin, 2)
+            - body[2]
+            - axis(&view.view_height, 2)
+            - crate::pov_live_bob::NUDGE,
+        onground: view.on_ground != 0,
+        own_eye: view.health > 0 && view.spectator == 0 && view.intermission == 0,
+        smoothing: view.smoothing != 0,
+    }
+}
+
+impl Slot {
+    /// Notes this snapshot's pitch: the end of a run sent at pitch 0 in the
+    /// small hull while he moves (`spectator_eye::prone_pitch::sent_as_zero`,
+    /// the hook's own rule with the small hull for prone and his origin for
+    /// moving, #1892), when it is one: when, and the pitch it sends.
+    fn note_pitch(&mut self, time: f32) -> Option<(f32, f32)> {
+        let moved = self
+            .noted_across
+            .is_some_and(|was| crate::spectator_eye::prone_pitch::moved_across(was, self.across));
+        self.noted_across = Some(self.across);
+        let zeroed =
+            crate::spectator_eye::prone_pitch::sent_as_zero(self.small_hull, moved, self.pitch);
+        let ended = (self.pitch_zeroed && !zeroed).then_some((time, self.pitch));
+        self.pitch_zeroed = zeroed;
+        ended
+    }
 }
 
 fn slot_of(slots: &mut [Slot; PLAYERS], entity: u16) -> Option<&mut Slot> {
@@ -373,225 +520,5 @@ fn field(delta: &Delta, name: &str) -> Option<u32> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn snap(time: f32, z: f32, small_hull: bool) -> Snap {
-        Snap {
-            time,
-            z,
-            small_hull,
-        }
-    }
-
-    fn fixture() -> std::fs::File {
-        std::fs::File::open(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../test-fixtures/ci_fixture.dem"
-        ))
-        .unwrap()
-    }
-
-    #[test]
-    fn a_flip_with_the_hull_step_is_on_the_ground() {
-        let older = Some(snap(1.0, 100.0, false));
-        assert!(on_ground(
-            older,
-            snap(1.033, 100.0, false),
-            snap(1.066, 82.0, true)
-        ));
-    }
-
-    #[test]
-    fn a_flip_without_the_step_is_in_the_air() {
-        let older = Some(snap(1.0, 100.0, false));
-        assert!(!on_ground(
-            older,
-            snap(1.033, 110.0, false),
-            snap(1.066, 119.0, true)
-        ));
-    }
-
-    #[test]
-    fn a_slope_is_taken_out_of_the_step() {
-        // Walking down a slope 3 units a snapshot, then crouching.
-        let older = Some(snap(1.0, 106.0, false));
-        assert!(on_ground(
-            older,
-            snap(1.033, 103.0, false),
-            snap(1.066, 82.0, true)
-        ));
-    }
-
-    #[test]
-    fn a_gap_says_nothing() {
-        assert!(!on_ground(
-            None,
-            snap(1.0, 100.0, false),
-            snap(1.3, 82.0, true)
-        ));
-    }
-
-    #[test]
-    fn the_next_crouch_is_looked_up_inside_the_window() {
-        let mut t = Timeline {
-            crouch_downs: vec![Vec::new(); PLAYERS],
-            ..Default::default()
-        };
-        t.crouch_downs[2] = vec![10.0, 20.0, 30.0];
-        assert_eq!(t.next_crouch_down(3, 9.0, 10.5), Some(10.0));
-        assert_eq!(t.next_crouch_down(3, 10.0, 10.5), None);
-        assert_eq!(t.next_crouch_down(3, 15.0, 25.0), Some(20.0));
-        assert_eq!(t.next_crouch_down(4, 9.0, 10.5), None);
-        assert_eq!(t.next_crouch_down(0, 9.0, 10.5), None);
-        assert_eq!(t.next_crouch_down(99, 9.0, 10.5), None);
-    }
-
-    #[test]
-    fn body_changes_are_looked_up_inside_the_window() {
-        let mut t = Timeline {
-            body_changes: vec![Vec::new(); PLAYERS],
-            ..Default::default()
-        };
-        t.body_changes[0] = vec![(1.0, 5), (1.05, 6), (1.2, 7)];
-        assert_eq!(t.body_changes(1, 0.99, 1.1), &[(1.0, 5), (1.05, 6)]);
-        assert_eq!(t.body_changes(1, 1.0, 1.1), &[(1.05, 6)]);
-        assert!(t.body_changes(1, 1.2, 9.0).is_empty());
-        assert!(t.body_changes(2, 0.0, 9.0).is_empty());
-        assert!(t.body_changes(0, 0.0, 9.0).is_empty());
-    }
-
-    #[test]
-    fn a_real_demo_gives_a_timeline() {
-        let t = read(fixture(), &|| false).unwrap();
-        assert!(t.frames > 1000, "{}", t.summary());
-        assert!(t.span.1 - t.span.0 > 200.0, "{}", t.summary());
-        for v in &t.crouch_downs {
-            assert!(v.windows(2).all(|w| w[0] < w[1]));
-        }
-        assert!(
-            t.body_changes.iter().any(|v| v.len() > 50),
-            "{}",
-            t.summary()
-        );
-        for v in &t.body_changes {
-            assert!(v.windows(2).all(|w| w[0].0 < w[1].0));
-        }
-    }
-
-    #[test]
-    fn a_small_window_reads_the_same_timeline() {
-        // The fixture is 10 MB: a 160 KB window refills it ~130 times, with
-        // frames split across every refill.
-        let whole = read(fixture(), &|| false).unwrap();
-        let mut file = fixture();
-        let directory = crate::demo_file::read_directory(&mut file).unwrap();
-        let frames = Frames::with_window(file, 160 << 10, 80 << 10);
-        let small = read_frames(&directory, frames, &|| false).unwrap();
-        assert_eq!(small, whole);
-    }
-
-    #[test]
-    fn a_read_stops_once_superseded() {
-        let asked = std::cell::Cell::new(0);
-        let superseded = || {
-            asked.set(asked.get() + 1);
-            asked.get() > 100
-        };
-        assert_eq!(read(fixture(), &superseded), Err(ReadError::Superseded));
-        assert_eq!(asked.get(), 101);
-    }
-
-    #[test]
-    fn a_file_that_isnt_a_demo_says_so() {
-        let not_a_demo = std::io::Cursor::new(vec![0u8; 4096]);
-        assert_eq!(read(not_a_demo, &|| false), Err(ReadError::NotADemo));
-    }
-
-    /// The fixture with its frames from `cut` on replaced by `tail`, and its
-    /// directory kept (moved to the new end), so the read gets past the
-    /// directory and into the damaged frames.
-    fn with_frames_cut(cut: usize, tail: &[u8]) -> Vec<u8> {
-        const DIRECTORY_AT: usize = 540;
-        let bytes = std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../test-fixtures/ci_fixture.dem"
-        ))
-        .unwrap();
-        let directory =
-            u32::from_le_bytes(bytes[DIRECTORY_AT..DIRECTORY_AT + 4].try_into().unwrap()) as usize;
-        let mut out = bytes[..cut.min(directory)].to_vec();
-        out.extend_from_slice(tail);
-        let moved = out.len() as u32;
-        out.extend_from_slice(&bytes[directory..]);
-        out[DIRECTORY_AT..DIRECTORY_AT + 4].copy_from_slice(&moved.to_le_bytes());
-        out
-    }
-
-    /// xorshift64*, so a failing case reproduces.
-    fn rng(seed: u64) -> impl FnMut() -> u64 {
-        let mut x = seed;
-        move || {
-            x ^= x >> 12;
-            x ^= x << 25;
-            x ^= x >> 27;
-            x.wrapping_mul(0x2545_f491_4f6c_dd1d)
-        }
-    }
-
-    /// A damaged or cut-off demo must end the read, never panic: the hook's
-    /// release build aborts on a panic, and this runs inside hl.exe.
-    #[test]
-    fn a_truncated_or_damaged_demo_ends_the_read_without_panicking() {
-        let mut next = rng(0x1154);
-        let len = std::fs::metadata(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../test-fixtures/ci_fixture.dem"
-        ))
-        .unwrap()
-        .len() as usize;
-        // Small counts so CI stays quick; 240 cases of the same kinds (seed
-        // 0x1154_7777) passed when this was written.
-        // Cut off at points through the file, the directory kept.
-        for k in 1..=4 {
-            let file = with_frames_cut(544 + len * k / 5, &[]);
-            let _ = read(std::io::Cursor::new(file), &|| false);
-        }
-        // Garbage in place of the frames from a point on.
-        for _ in 0..4 {
-            let cut = 544 + (next() as usize % len);
-            let garbage: Vec<u8> = (0..64 << 10).map(|_| next() as u8).collect();
-            let file = with_frames_cut(cut, &garbage);
-            let _ = read(std::io::Cursor::new(file), &|| false);
-        }
-        // A few bytes flipped in the frames, the rest as recorded.
-        for _ in 0..6 {
-            let mut file = with_frames_cut(usize::MAX, &[]);
-            let frames_end = file.len() - 4 - 92 * 2;
-            for _ in 0..8 {
-                let at = 544 + next() as usize % (frames_end - 544);
-                file[at] ^= (next() as u8) | 1;
-            }
-            let _ = read(std::io::Cursor::new(file), &|| false);
-        }
-        // An HLDEMO header over nothing but garbage.
-        let mut garbage: Vec<u8> = (0..1 << 20).map(|_| next() as u8).collect();
-        garbage[..8].copy_from_slice(b"HLDEMO\0\0");
-        let _ = read(std::io::Cursor::new(garbage), &|| false);
-    }
-
-    /// The survey demo, when it's there: `DOD_LOOKAHEAD_DEMO` or the PRE
-    /// install's `wsod25_grp2_h1_hltv.dem`.
-    #[test]
-    #[ignore]
-    fn the_survey_hltv_demo_gives_its_crouches() {
-        let path = std::env::var("DOD_LOOKAHEAD_DEMO").unwrap_or_else(|_| {
-            r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - PRE-Anniversary for Movies\dod\wsod25_grp2_h1_hltv.dem".to_string()
-        });
-        let file = std::fs::File::open(&path).expect("no survey demo: set DOD_LOOKAHEAD_DEMO");
-        let start = std::time::Instant::now();
-        let t = read(file, &|| false).unwrap();
-        eprintln!("{} in {:?}", t.summary(), start.elapsed());
-        assert!(t.crouch_downs.iter().map(Vec::len).sum::<usize>() > 100);
-    }
-}
+#[path = "timeline_tests.rs"]
+mod tests;

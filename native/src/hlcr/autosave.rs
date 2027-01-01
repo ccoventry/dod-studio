@@ -9,6 +9,16 @@ pub enum RenderJobStatus {
     Completed,
 }
 
+/// How a row that is not waiting to render had ended: a recovery brings it
+/// back like that instead of queuing it (#1730).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum EndedRow {
+    /// The user cancelled it.
+    Cancelled,
+    /// It had failed before the batch started; `log` is its FFmpeg log.
+    Error { log: Option<String> },
+}
+
 /// A single clip record inside a render autosave snapshot.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RenderJob {
@@ -18,6 +28,12 @@ pub struct RenderJob {
     pub output_path: String,
     /// Current status — `Pending` or `Completed`.
     pub status: RenderJobStatus,
+    /// Set on a `Pending` job that was not waiting to render. Kept beside
+    /// `status`, not as more of its values: a build from before this field
+    /// ignores it and queues the row, where an unknown status would make it
+    /// refuse the whole file (#1730).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<EndedRow>,
     /// Human-readable clip base name for display in the recovery modal.
     pub name: String,
     /// This job's own codec (a `RenderCodec` id), custom codec args and fps.
@@ -31,11 +47,23 @@ pub struct RenderJob {
     pub custom_codec_args: Option<String>,
     #[serde(default)]
     pub fps: Option<u32>,
+    /// The rate the row's take is logged at when its own file has none (the
+    /// batch's, for a take rendered while capturing, #2010); `None` in an
+    /// older autosave.
+    #[serde(default)]
+    pub take_fps: Option<u32>,
     /// The scanned take, so a recovered job renders as it was queued instead
     /// of as a stub that needs a re-scan (an OBS take's Skip needs its
     /// `video_file`, which the stub lacks). `None` in an older autosave.
     #[serde(default)]
     pub clip: Option<crate::hlcr::scanner::ClipData>,
+}
+
+impl RenderJob {
+    /// Whether a recovery queues this job to render.
+    pub fn is_left_to_render(&self) -> bool {
+        self.status == RenderJobStatus::Pending && self.ended.is_none()
+    }
 }
 
 /// Persisted render-session snapshot written to `.render_autosave.json`.
@@ -105,6 +133,33 @@ mod tests {
                 fps: 60
             }
         );
+    }
+
+    #[test]
+    fn a_job_saved_without_how_it_ended_is_left_to_render() {
+        let session: RenderSessionData = serde_json::from_str(OLD_SNAPSHOT).unwrap();
+        assert_eq!(session.jobs[0].ended, None);
+        assert!(session.jobs[0].is_left_to_render());
+    }
+
+    /// A build from before `ended` knows only Pending and Completed, so a
+    /// row that had ended still carries one of those two words.
+    #[test]
+    fn a_job_that_had_ended_keeps_a_status_older_builds_read() {
+        let mut session: RenderSessionData = serde_json::from_str(OLD_SNAPSHOT).unwrap();
+        for ended in [
+            EndedRow::Cancelled,
+            EndedRow::Error {
+                log: Some("boom".into()),
+            },
+        ] {
+            session.jobs[0].ended = Some(ended.clone());
+            let json = serde_json::to_value(&session).unwrap();
+            assert_eq!(json["jobs"][0]["status"], "Pending");
+            let back: RenderSessionData = serde_json::from_value(json).unwrap();
+            assert_eq!(back.jobs[0].ended, Some(ended));
+            assert!(!back.jobs[0].is_left_to_render());
+        }
     }
 
     #[test]

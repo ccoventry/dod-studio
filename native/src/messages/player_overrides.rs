@@ -4,11 +4,6 @@
 
 use std::fmt::Display;
 
-/// The table file could not be written.
-pub fn could_not_write_players_table(path: impl Display, err: impl Display) -> String {
-    format!("could not write the Players table to {path}: {err}")
-}
-
 /// A sprite file cut off before a field the decoder reads.
 pub const SPRITE_ENDS_EARLY: &str = "the file ends early";
 
@@ -40,10 +35,6 @@ mod tests {
 
     #[test]
     fn player_overrides_text_matches_its_original_inline_text() {
-        assert_eq!(
-            could_not_write_players_table("D:/t.txt", "denied"),
-            "could not write the Players table to D:/t.txt: denied"
-        );
         assert_eq!(SPRITE_ENDS_EARLY, "the file ends early");
         assert_eq!(SPRITE_NO_IDSP_HEADER, "not a sprite (no IDSP header)");
         assert_eq!(SPRITE_NOT_VERSION_2, "not a version 2 (Half-Life) sprite");

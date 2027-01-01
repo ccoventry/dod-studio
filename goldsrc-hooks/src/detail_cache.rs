@@ -52,11 +52,11 @@ struct Site {
     /// Offsets of the absolute addresses of the cached texture, horizontal
     /// scale and vertical scale. Only the tests and the verify script read
     /// them; they document what the pattern pins.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "the tests and verify script read it")]
     texture_at: usize,
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "the tests and verify script read it")]
     hscale_at: usize,
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "the tests and verify script read it")]
     vscale_at: usize,
     /// The `je` taken when nothing is cached yet (texture -1): made a `jmp`,
     /// the texture is always bound.

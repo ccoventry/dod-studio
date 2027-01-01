@@ -34,13 +34,15 @@ use std::path::Path;
 
 use analysis::fnv1a::Fnv1a;
 
-use super::ffmpeg_args::{Encode, audio_codec_args, tag_args};
+use super::ffmpeg_args::{Encode, FileTags, audio_codec_args, hud_graph, tag_args};
 use crate::hlcr::config::RenderCodec;
-use crate::hlcr::scanner::ClipData;
+use crate::hlcr::scanner::{ClipData, ClipType};
+use crate::hlcr::take_frames::sequence_pattern;
 
-/// Seconds of take per segment. At the measured ~15x real time for a
-/// 2560x1440 300 fps take to ProRes 422 (a 10 s clip in about 2.5 min), a
-/// segment is about 2.5 min of work: the most a stop can lose. Each segment
+/// Seconds of take per segment. A 10 s segment of a 2560x1440 300 fps take
+/// to ProRes 422 through `prores_aw` is about 39 s of work with three renders
+/// at once (3.9x the footage, #1816's bench; `prores_ks` took 10.7x, about
+/// 1.8 min), less for a render alone: the most a stop can lose. Each segment
 /// costs one more FFmpeg start and one read of the wav, well under a second,
 /// and the join is a stream copy.
 pub(super) const SEGMENT_SECONDS: u32 = 10;
@@ -102,7 +104,8 @@ pub(super) struct TakeFacts {
     /// segment can't start at a frame of (an OBS MP4, an AVI with no rate).
     pub(super) pictures: Option<(Pictures, FrameRate)>,
     /// The take's wav length; `None` without a wav (an OBS take, whose sound
-    /// is in its video) or with one whose header can't be read.
+    /// is in its video, or a take with no sound, #2300) or with one whose
+    /// header can't be read.
     pub(super) wav_seconds: Option<f64>,
 }
 
@@ -153,12 +156,14 @@ fn joins_cleanly(codec: RenderCodec, is_hud: bool) -> bool {
                 | RenderCodec::DnxHr
                 | RenderCodec::HuffYuv
                 | RenderCodec::Uncompressed
+                | RenderCodec::UncompressedRgb
         )
 }
 
 /// The segments this render is cut into, or `None` to render it in one
 /// piece: a codec that doesn't join cleanly, a picture a segment can't
-/// start at a frame of, no wav (an OBS take), a take of up to
+/// start at a frame of, no wav (an OBS take, or a take with no sound,
+/// #2300, whose silent track renders in one piece), a take of up to
 /// [`ONE_PIECE_UP_TO_SEGMENTS`] segments, or a wav shorter than the
 /// picture by more than a frame (one piece trims the picture to the sound
 /// with `-shortest`; segments would keep it all).
@@ -204,6 +209,8 @@ pub(super) struct SegmentArgs<'a> {
     pub(super) clip: &'a ClipData,
     pub(super) plan: &'a SegmentPlan,
     pub(super) segment: Segment,
+    /// As `FfmpegArgs::picture_filter`.
+    pub(super) picture_filter: Option<&'a str>,
     pub(super) encode: &'a Encode<'a>,
     pub(super) threads: usize,
     pub(super) out_file: &'a Path,
@@ -221,7 +228,7 @@ impl SegmentArgs<'_> {
         }
         // `plan` refuses a take without a wav, so there is one here.
         let wav = self.clip.wav_file.as_deref().unwrap_or("sound.wav");
-        args.extend(["-thread_queue_size", "512", "-i", wav].map(str::to_string));
+        args.extend(["-i", wav].map(str::to_string));
         args.extend([
             "-filter_complex".to_string(),
             self.graph(pictures.len()),
@@ -257,7 +264,7 @@ impl SegmentArgs<'_> {
     fn picture_inputs(&self) -> Vec<String> {
         let clip = self.clip;
         let mut folders = vec![clip.img_folder.as_str()];
-        if clip.clip_type == "hud_only" {
+        if clip.clip_type == ClipType::HudOnly {
             // Older autosaves predate the field; see `input_args`.
             folders.push(clip.alpha_folder.as_deref().unwrap_or("hudalpha"));
         }
@@ -266,7 +273,7 @@ impl SegmentArgs<'_> {
             .map(
                 |folder| match (self.plan.pictures, clip.video_file.as_deref()) {
                     (Pictures::Video, Some(video)) => format!("{folder}/{video}"),
-                    _ => format!("{folder}/%05d.bmp"),
+                    _ => sequence_pattern(folder, 5, "bmp"),
                 },
             )
             .collect()
@@ -278,17 +285,9 @@ impl SegmentArgs<'_> {
         let mut args: Vec<String> = Vec::new();
         match self.plan.pictures {
             Pictures::Sequence => {
-                args.extend(
-                    [
-                        "-probesize",
-                        "32",
-                        "-analyzeduration",
-                        "0",
-                        "-thread_queue_size",
-                        "512",
-                    ]
-                    .map(str::to_string),
-                );
+                // No input `-thread_queue_size`: FFmpeg 9 refuses it on an
+                // input.
+                args.extend(["-probesize", "32", "-analyzeduration", "0"].map(str::to_string));
                 args.extend([
                     "-start_number".to_string(),
                     start.to_string(),
@@ -312,9 +311,9 @@ impl SegmentArgs<'_> {
     fn graph(&self, pictures: usize) -> String {
         let segment = self.segment;
         let picture = if pictures == 2 {
-            "[1:v]extractplanes=r[alpha];[0:v][alpha]alphamerge"
+            hud_graph(self.picture_filter)
         } else {
-            "[0:v]null"
+            format!("[0:v]{}", self.picture_filter.unwrap_or("null"))
         };
         let start = self.plan.rate.seconds_at(segment.start_frame as f64);
         let end = self
@@ -342,7 +341,7 @@ pub(super) fn concat_list(segment_names: &[String]) -> String {
 
 /// The join's command line: the segments listed in `list_file` (a bare name,
 /// read in the segment folder FFmpeg runs in) copied into `out_file` as they
-/// are, with the render's DoD Studio tag (#1442).
+/// are, with the render's `tags` (#1442).
 /// `-xerror` ends it with an error at a segment it can't read: without it the
 /// concat demuxer stops at a missing or damaged segment and FFmpeg still
 /// exits 0 with a short clip. The caller checks the joined frame count too.
@@ -350,7 +349,7 @@ pub(super) fn join_args(
     list_file: &Path,
     out_file: &Path,
     file_ext: &str,
-    clip_tag: Option<&str>,
+    tags: FileTags,
 ) -> Vec<String> {
     let mut args: Vec<String> = ["-y", "-hide_banner", "-xerror", "-f", "concat", "-i"]
         .map(str::to_string)
@@ -369,9 +368,7 @@ pub(super) fn join_args(
         ]
         .map(str::to_string),
     );
-    if let Some(tag) = clip_tag {
-        args.extend(tag_args(tag, file_ext));
-    }
+    args.extend(tag_args(tags, file_ext));
     args.push(out_file.to_string_lossy().into_owned());
     args
 }
@@ -403,6 +400,8 @@ impl SegmentKey {
 
 /// What a segment's content depends on, beyond the take and stream.
 pub(super) struct KeySettings<'a> {
+    /// As `FfmpegArgs::picture_filter`.
+    pub(super) picture_filter: Option<&'a str>,
     pub(super) encode: &'a Encode<'a>,
     pub(super) plan: &'a SegmentPlan,
     pub(super) ffmpeg_path: &'a str,
@@ -413,7 +412,7 @@ pub(super) struct KeySettings<'a> {
 
 /// Bumped when a segment's command line changes in a way the key's parts
 /// don't show, so segments of an older build are thrown away.
-const KEY_FORMAT: &str = "1";
+const KEY_FORMAT: &str = "2";
 
 /// The key of `clip`'s segments under `settings`. FFmpeg's thread count is
 /// left out: it doesn't change what an intra-frame encoder writes, and it
@@ -421,20 +420,28 @@ const KEY_FORMAT: &str = "1";
 /// the resume.
 pub(super) fn segment_key(clip: &ClipData, settings: &KeySettings) -> SegmentKey {
     let plan = settings.plan;
-    let settings = hex(&[
+    let frame_count = clip.frame_count.to_string();
+    let video_args = settings.encode.video_args.join(" ");
+    let pictures = format!("{:?}", plan.pictures);
+    let rate = plan.rate.to_arg();
+    let segment_frames = plan.segment_frames.to_string();
+    let mut parts = vec![
         KEY_FORMAT,
-        &clip.frame_count.to_string(),
+        &frame_count,
         settings.source_stamp,
-        &settings.encode.video_args.join(" "),
+        &video_args,
         settings.encode.file_ext,
-        &format!("{:?}", plan.pictures),
-        &plan.rate.to_arg(),
-        &plan.segment_frames.to_string(),
+        &pictures,
+        &rate,
+        &segment_frames,
         settings.ffmpeg_path,
-    ]);
+    ];
+    // Only when there is one: a render without it keeps the key it had, so
+    // what an older Studio left of it is still resumed.
+    parts.extend(settings.picture_filter);
     SegmentKey {
         take: take_key(clip),
-        settings,
+        settings: hex(&parts),
     }
 }
 
@@ -443,7 +450,7 @@ pub(super) fn segment_key(clip: &ClipData, settings: &KeySettings) -> SegmentKey
 pub(super) fn take_key(clip: &ClipData) -> String {
     hex(&[
         &clip.take_folder,
-        &clip.clip_type,
+        clip.clip_type.as_str(),
         &clip.img_folder,
         clip.alpha_folder.as_deref().unwrap_or(""),
         clip.wav_file.as_deref().unwrap_or(""),
@@ -495,7 +502,7 @@ pub(super) fn peak_bytes(clip_bytes: u64, plan: &SegmentPlan, frames_on_disk: us
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hlcr::config::RenderConfig;
+    use crate::hlcr::config::{RenderColours, RenderConfig};
     use crate::hlcr::renderer::ffmpeg_args::encode_settings;
     use std::path::PathBuf;
 
@@ -529,17 +536,19 @@ mod tests {
             RenderCodec::DnxHr,
             RenderCodec::HuffYuv,
             RenderCodec::Uncompressed,
+            RenderCodec::UncompressedRgb,
         ] {
             assert!(plan(&facts(codec, 9000)).is_some(), "{codec:?}");
         }
     }
 
-    /// H.264 renders carry AAC sound, which drifts at every join; Custom
-    /// can be anything.
+    /// H.264 and HEVC renders carry AAC sound, which drifts at every join;
+    /// Custom can be anything.
     #[test]
-    fn h264_custom_and_skip_render_in_one_piece() {
+    fn h264_hevc_custom_and_skip_render_in_one_piece() {
         for codec in [
             RenderCodec::NvencH264,
+            RenderCodec::NvencHevc,
             RenderCodec::H264Software,
             RenderCodec::Custom,
             RenderCodec::SourceCopy,
@@ -610,11 +619,34 @@ mod tests {
         assert_eq!(FrameRate { num: 1, den: 100 }.frames_in(10), 1);
     }
 
+    /// Segment folders a half-done render left behind are found again after
+    /// the enum change: the take key is the hash of the same text as before
+    /// (#1811), `hud_only` and `single` as spelled on disk.
+    #[test]
+    fn the_take_key_hashes_the_old_text_spelling_of_the_clip_type() {
+        for (hud, text) in [(true, "hud_only"), (false, "single")] {
+            let c = clip(Some("video.avi"), hud);
+            let by_text = hex(&[
+                &c.take_folder,
+                text,
+                &c.img_folder,
+                c.alpha_folder.as_deref().unwrap_or(""),
+                c.wav_file.as_deref().unwrap_or(""),
+                c.video_file.as_deref().unwrap_or(""),
+            ]);
+            assert_eq!(take_key(&c), by_text, "{text}");
+        }
+    }
+
     fn clip(video: Option<&str>, hud: bool) -> ClipData {
         ClipData {
             clip_name: None,
             take_folder: "D:/takes/s/take0000".to_string(),
-            clip_type: if hud { "hud_only" } else { "single" }.to_string(),
+            clip_type: if hud {
+                ClipType::HudOnly
+            } else {
+                ClipType::Single
+            },
             img_folder: if hud { "hudcolor" } else { "all" }.to_string(),
             wav_file: Some("sound.wav".to_string()),
             base_name: "t".to_string(),
@@ -624,6 +656,8 @@ mod tests {
             date: "-".to_string(),
             video_file: video.map(str::to_string),
             alpha_folder: hud.then(|| "hudalpha".to_string()),
+            partial: None,
+            has_no_sound: false,
         }
     }
 
@@ -635,10 +669,13 @@ mod tests {
             fps: 300,
             target_codec: codec,
             custom_codec_args: String::new(),
+            colours: RenderColours::Untagged,
             max_concurrent_renders: 1,
             clip_tag: None,
             resumable_renders: true,
             live_thread_share: Default::default(),
+            segment_runners: Default::default(),
+            stall_limit: Default::default(),
         }
     }
 
@@ -652,14 +689,24 @@ mod tests {
     }
 
     fn args_line(clip: &ClipData, pictures: Pictures, index: usize) -> String {
+        filtered_args_line(clip, pictures, index, None)
+    }
+
+    fn filtered_args_line(
+        clip: &ClipData,
+        pictures: Pictures,
+        index: usize,
+        picture_filter: Option<&str>,
+    ) -> String {
         let config = config(RenderCodec::ProRes422);
-        let encode = encode_settings(clip.clip_type == "hud_only", &config).unwrap();
+        let encode = encode_settings(clip.clip_type == ClipType::HudOnly, &config).unwrap();
         let plan = plan_of(pictures);
         let out = PathBuf::from("seg").join("0001.partial.seg");
         SegmentArgs {
             clip,
             plan: &plan,
             segment: plan.segments()[index],
+            picture_filter,
             encode: &encode,
             threads: 4,
             out_file: &out,
@@ -675,10 +722,10 @@ mod tests {
         assert_eq!(
             line,
             format!(
-                "-y -hide_banner -probesize 32 -analyzeduration 0 -thread_queue_size 512 -start_number 300 -framerate 300 -i all/%05d.bmp \
-                 -thread_queue_size 512 -i sound.wav \
+                "-y -hide_banner -probesize 32 -analyzeduration 0 -start_number 300 -framerate 300 -i all/%05d.bmp \
+                 -i sound.wav \
                  -filter_complex [0:v]null,trim=end_frame=300[v];[1:a]atrim=start=1.000000:end=2.000000,asetpts=PTS-STARTPTS[a] -map [v] -map [a] \
-                 -c:v prores_ks -profile:v standard -pix_fmt yuv422p10le -threads 4 -c:a pcm_s16le -progress pipe:1 -loglevel error -f mov {}",
+                 -c:v prores_aw -profile:v 2 -pix_fmt yuv422p10le -threads 4 -c:a pcm_s16le -progress pipe:1 -loglevel error -f mov {}",
                 out.display()
             )
         );
@@ -688,9 +735,7 @@ mod tests {
     fn a_video_segment_seeks_a_quarter_frame_before_its_first_frame() {
         let line = args_line(&clip(Some("video.avi"), false), Pictures::Video, 2);
         assert!(
-            line.starts_with(
-                "-y -hide_banner -ss 1.999167 -i all/video.avi -thread_queue_size 512 -i sound.wav"
-            ),
+            line.starts_with("-y -hide_banner -ss 1.999167 -i all/video.avi -i sound.wav"),
             "{line}"
         );
         assert!(line.contains("atrim=start=2.000000:end=3.000000"), "{line}");
@@ -702,19 +747,43 @@ mod tests {
         );
     }
 
+    /// The filter a one-piece render has as its `-vf` heads the segment's
+    /// graph (#1680).
+    #[test]
+    fn a_segment_filters_the_picture_before_the_cut() {
+        let take = clip(Some("video.avi"), false);
+        let line = filtered_args_line(&take, Pictures::Video, 1, Some("hflip"));
+        assert!(
+            line.contains("-filter_complex [0:v]hflip,trim=end_frame=300[v];"),
+            "{line}"
+        );
+    }
+
     #[test]
     fn a_hud_segment_starts_both_streams_and_merges_the_alpha_before_the_cut() {
         let line = args_line(&clip(Some("video.avi"), true), Pictures::Video, 1);
         assert!(
-            line.contains("-ss 0.999167 -i hudcolor/video.avi -ss 0.999167 -i hudalpha/video.avi -thread_queue_size 512 -i sound.wav"),
+            line.contains(
+                "-ss 0.999167 -i hudcolor/video.avi -ss 0.999167 -i hudalpha/video.avi -i sound.wav"
+            ),
             "{line}"
         );
         assert!(
-            line.contains("[1:v]extractplanes=r[alpha];[0:v][alpha]alphamerge,trim=end_frame=300[v];[2:a]atrim="),
+            line.contains("[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge=shortest=1,trim=end_frame=300[v];[2:a]atrim="),
             "{line}"
         );
         assert!(
             line.contains("-profile:v 4444 -pix_fmt yuva444p10le"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_hud_segments_filter_goes_between_the_merge_and_the_cut() {
+        let take = clip(Some("video.avi"), true);
+        let line = filtered_args_line(&take, Pictures::Video, 1, Some("hflip"));
+        assert!(
+            line.contains(";[0:v][alpha]alphamerge=shortest=1,hflip,trim=end_frame=300[v];"),
             "{line}"
         );
     }
@@ -752,6 +821,7 @@ mod tests {
             clip: &clip,
             plan: &plan,
             segment: plan.segments()[0],
+            picture_filter: None,
             encode: &encode,
             threads: 1,
             out_file: &out,
@@ -764,11 +834,16 @@ mod tests {
     fn the_join_copies_the_listed_segments_and_writes_the_tag() {
         let list = PathBuf::from("seg").join("join.txt");
         let out = PathBuf::from("out").join("clip.partial.mov");
-        let args = join_args(&list, &out, ".mov", Some("v1/s/t/1/all"));
+        let tags = FileTags {
+            clip: Some("v1/s/t/1/all"),
+            kills: Some("v1/9.000/4.510,,"),
+            colours: None,
+        };
+        let args = join_args(&list, &out, ".mov", tags);
         assert_eq!(
             args.join(" "),
             format!(
-                "-y -hide_banner -xerror -f concat -i {} -map 0 -c copy -progress pipe:1 -loglevel error -metadata dodstudio_clip=v1/s/t/1/all -movflags use_metadata_tags {}",
+                "-y -hide_banner -xerror -f concat -i {} -map 0 -c copy -progress pipe:1 -loglevel error -metadata dodstudio_clip=v1/s/t/1/all -metadata dodstudio_kills=v1/9.000/4.510,, -movflags use_metadata_tags {}",
                 list.display(),
                 out.display()
             )
@@ -780,12 +855,22 @@ mod tests {
     }
 
     fn key_for(clip: &ClipData, codec: RenderCodec, source_stamp: &str) -> SegmentKey {
+        filtered_key_for(clip, codec, source_stamp, None)
+    }
+
+    fn filtered_key_for(
+        clip: &ClipData,
+        codec: RenderCodec,
+        source_stamp: &str,
+        picture_filter: Option<&str>,
+    ) -> SegmentKey {
         let config = config(codec);
         let encode = encode_settings(false, &config).unwrap();
         let plan = plan_of(Pictures::Sequence);
         segment_key(
             clip,
             &KeySettings {
+                picture_filter,
                 encode: &encode,
                 plan: &plan,
                 ffmpeg_path: "ffmpeg",
@@ -806,6 +891,9 @@ mod tests {
         assert!(!base.is_other_settings(&base.folder_name()));
         let rewritten = key_for(&clip, RenderCodec::ProRes422, "11");
         assert_ne!(rewritten.settings, base.settings);
+        // #1680: segments rendered with a filter and ones without never join.
+        let filtered = filtered_key_for(&clip, RenderCodec::ProRes422, "10", Some("hflip"));
+        assert_ne!(filtered.settings, base.settings);
     }
 
     #[test]

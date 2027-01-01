@@ -25,7 +25,7 @@ export function stepBarLayout(done, total, { fraction = null, share = 1 } = {}) 
 }
 
 /// Draws `stepBarLayout`'s result on a `.progress-bar-container`.
-export function showStepBar(bar, done, total, options = {}) {
+function showStepBar(bar, done, total, options = {}) {
   const { fill, slideFrom, slideWidth } = stepBarLayout(done, total, options);
   showFillAndSlide(bar, fill, slideFrom, slideWidth);
 }

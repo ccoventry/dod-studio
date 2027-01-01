@@ -25,6 +25,16 @@ describe('clipVerdictToasts (#1401)', () => {
     expect(toasts).toEqual([{ type: 'warning', text: expect.stringContaining('demo1 · warchyld · 2 kills') }]);
   });
 
+  it("names the highlight of a direct-to-video clip whose FFmpeg never started, and says why (#2082)", () => {
+    const toasts = clipVerdictToasts({ blocks: [block(0, { captured: false, no_video: true }), block(1, { captured: true })] }, dispatch);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0].type).toBe('error');
+    expect(toasts[0].text).toContain('demo0 · m00cat · 4 kills');
+    expect(toasts[0].text).toContain("FFmpeg never started");
+    expect(toasts[0].text).toContain("ffmpeg.ini");
+    expect(toasts[0].text).toContain('Not marked Captured');
+  });
+
   it('names a few and counts the rest', () => {
     const blocks = Array.from({ length: NAMED_IN_A_TOAST + 2 }, (_, i) => failed(i));
     const [toast] = clipVerdictToasts({ blocks }, dispatch);

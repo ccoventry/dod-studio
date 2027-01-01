@@ -2,7 +2,8 @@
 //! capture test (#646). While it is `1`, every frame's time since the one
 //! before is kept; when it goes back to `0`, the summary is printed to the
 //! console and the times are written to
-//! `%APPDATA%\dod-studio\frame_times.txt` (one microsecond count per line),
+//! `frame_times.txt` in the data folder (`data_folder`; `%APPDATA%\dod-studio`
+//! by default; one microsecond count per line),
 //! where Studio reads them after the test clip. No admin rights needed,
 //! unlike PresentMon.
 //!
@@ -28,7 +29,7 @@ pub const NAME: &str = console_name!("debug_record_frame_times");
 /// start only.
 const CAPACITY: usize = 1 << 18;
 
-/// The file Studio reads, under `%APPDATA%\dod-studio`.
+/// The file Studio reads, in the data folder (`data_folder`).
 pub const FILE_NAME: &str = "frame_times.txt";
 
 pub static CVAR: Cvar = Cvar::new();
@@ -127,8 +128,7 @@ fn stop() {
 }
 
 fn write_file(frames: &[u32], summary: &Summary) -> Result<std::path::PathBuf, String> {
-    let appdata = std::env::var_os("APPDATA").ok_or("APPDATA is not set")?;
-    let dir = std::path::PathBuf::from(appdata).join("dod-studio");
+    let dir = crate::data_folder::data_dir().ok_or("no data folder: APPDATA is not set")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(FILE_NAME);
     let mut text = String::with_capacity(frames.len() * 6 + 200);

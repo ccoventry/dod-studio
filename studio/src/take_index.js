@@ -12,6 +12,9 @@
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { recordCapture, carryCaptures } from './take_record.js';
 import { carryRenders } from './take_renders.js';
+import { allHighlights, highlightsSetAside } from './set_aside.js';
+import { killsSentFor } from './batch_highlights.js';
+import { updateStreakVisuals } from './streak_visuals.js';
 
 /**
  * Content-addressed id for one highlight, stable across re-scans, project
@@ -142,7 +145,8 @@ export function markBlockCaptured(block, dispatch, takeIndex, captureFps) {
     const streak = dispatch?.streaks?.[i];
     if (!streak) return;
     const demoPath = dispatch?.demoPaths?.[i];
-    uids.push(streakUid(demoPath, streak));
+    const uid = streakUid(demoPath, streak);
+    uids.push(uid);
     // Merged blocks (2+ source highlights recorded into one take) get a
     // visible affordance in Highlight Details (detail_pane.js) so it's
     // obvious why the rows flipped together. Non-enumerable, same as
@@ -158,7 +162,19 @@ export function markBlockCaptured(block, dispatch, takeIndex, captureFps) {
     // claim (#105).
     if (streak.status === HIGHLIGHT_STATUS.RENDERED && !streak.statusByHand) return;
     if (streak.statusByHand) markCleared = true;
-    if (setVerifiedStatus(streak, HIGHLIGHT_STATUS.CAPTURED)) advanced += 1;
+    // It took the place of the highlight sent, with more kills than the clip
+    // has. A range that is set stands: the swap's, or the user's since.
+    const isMarked = streak.status === HIGHLIGHT_STATUS.CAPTURED && !streak.statusByHand;
+    const kills = isMarked || isRangeModified(streak) ? null : killsSentFor(streak);
+    if (kills) {
+      Object.assign(streak, kills);
+      updateStreakVisuals(streak);
+    }
+    if (setVerifiedStatus(streak, HIGHLIGHT_STATUS.CAPTURED)) {
+      advanced += 1;
+      // Which highlights this batch marked, for its end toast, counted once each (#1667).
+      if (dispatch) (dispatch.markedUids ||= new Set()).add(uid);
+    }
   });
   // Recorded even when the take isn't renderable yet — a future render
   // still needs to resolve this take_key back to these highlights once
@@ -194,13 +210,17 @@ export function renameDemoInTakeIndex(takeIndex, oldPath, newPath) {
 /**
  * Points each recorded uid in `renames` (old uid -> new uid) at its new one:
  * a split demo's highlights live on in its pieces under new uids (#217), and
- * their captured takes must still resolve to them.
+ * their captured takes must still resolve to them. Returns whether any was
+ * recorded.
  */
 export function renameUidsInTakeIndex(takeIndex, renames) {
-  if (!takeIndex || !renames || renames.size === 0) return;
+  if (!takeIndex || !renames || renames.size === 0) return false;
+  let renamed = false;
   Object.keys(takeIndex).forEach((key) => {
+    renamed ||= takeIndex[key].some((uid) => renames.has(uid));
     takeIndex[key] = Array.from(new Set(takeIndex[key].map((uid) => renames.get(uid) ?? uid)));
   });
+  return renamed;
 }
 
 /**
@@ -223,7 +243,7 @@ export function markTakesRendered(takeIndex, takeKeys, demos) {
   const uids = new Set((takeKeys || []).flatMap((key) => resolveTake(takeIndex, key)));
   if (uids.size === 0) return 0;
   let changed = 0;
-  (demos || []).forEach((demo) => (demo.streaks || []).forEach((streak) => {
+  (demos || []).forEach((demo) => allHighlights(demo).forEach((streak) => {
     if (uids.has(streakUid(demo.path, streak)) && setVerifiedStatus(streak, HIGHLIGHT_STATUS.RENDERED)) changed += 1;
   }));
   return changed;
@@ -268,7 +288,7 @@ export function isRangeModified(streak) {
  * capture pass without selecting it yet — so it is exactly the kind of
  * on-purpose signal this predicate exists to protect.
  */
-function isHighlightTracked(streak) {
+export function isHighlightTracked(streak) {
   if (!streak) return false;
   if (streak.status === HIGHLIGHT_STATUS.PENDING || streak.status === HIGHLIGHT_STATUS.CAPTURED || streak.status === HIGHLIGHT_STATUS.RENDERED) return true;
   if (streak.notes && streak.notes.trim()) return true;
@@ -287,7 +307,15 @@ export function isClipInProject(demoPath, streak, takenUids) {
   return isHighlightTracked(streak) || takenUids.has(streakUid(demoPath, streak));
 }
 
-/** True if any of a demo's highlights are tracked (see isHighlightTracked). */
+/** How many highlights of `demos` are clips of the project. */
+export function countClips(demos, takeIndex) {
+  const taken = new Set(Object.values(takeIndex || {}).flat());
+  return (demos || []).reduce((sum, demo) =>
+    sum + (demo.streaks || []).filter((s) => isClipInProject(demo.path, s, taken)).length, 0);
+}
+
+/** True if any of a demo's highlights are tracked (see isHighlightTracked), or
+ *  it holds work its last scan had no highlight for (set_aside.js). */
 export function isDemoTracked(demo) {
-  return (demo?.streaks || []).some(isHighlightTracked);
+  return (demo?.streaks || []).some(isHighlightTracked) || highlightsSetAside(demo).length > 0;
 }

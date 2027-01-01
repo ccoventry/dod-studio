@@ -6,8 +6,12 @@ pub fn calculate_raw_sequence_bytes(w: i32, h: i32, fps: i32, duration_secs: f32
 /// lossless) is billed at: two thirds of the raw frame's 3 (#1096). Measured
 /// 2026-10-28 on three real Ut Video captures (two clips, 2560x1440 at
 /// 300 fps): 1.18 and 1.66 bytes a pixel, so this is ~20% over the larger.
-/// FFV1 and x264 lossless are smaller than Ut Video on the same frames
-/// (`CaptureCodec`'s transcode figures), so the same bound covers them.
+/// FFV1 is smaller than Ut Video on the same frames and x264 lossless is
+/// about the size of FFV1: 681 MB against 705 (1.29 and 1.34 bytes a pixel)
+/// on the 600-frame 1280x720 capture in `docs/direct_to_video_capture.md`, and
+/// larger than both on noisy test frames (#1681). Real captures stay under
+/// this bound; synthetic noise goes past it with every codec (2.1 to 2.6
+/// bytes a pixel), so the bound is for real footage only.
 pub const LOSSLESS_VIDEO_BYTES_PER_PIXEL: u64 = 2;
 
 /// What a lossless direct-to-video take of `duration_secs` is expected to
@@ -75,28 +79,41 @@ pub const MIN_DRIVE_HEADROOM_BYTES: u64 = 15 * 1024 * 1024 * 1024;
 /// Windows can tell, so a disk mounted as a folder inside another drive
 /// (`D:\Captures`) keys apart from `D:` itself (#1041); else the drive
 /// (`c:`) or share (`\\server\share`). `None` for a path with no prefix.
+/// A `subst` drive has the key of the folder it stands for (#2274).
 /// Folders with the same key share one drive's free space, so planners budget
 /// per key, not per folder (#774).
 pub fn volume_key(path: &std::path::Path) -> Option<String> {
+    let behind = super::subst_drive::path_behind(path);
+    let path = behind.as_deref().unwrap_or(path);
     let std::path::Component::Prefix(prefix) = path.components().next()? else {
         return None;
     };
-    // Only a drive letter is asked about: asking about a share that's offline
-    // waits on the network.
     #[cfg(windows)]
-    if matches!(
-        prefix.kind(),
-        std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
-    ) && let Some(name) = win_volume::volume_name(path)
+    if on_a_drive_letter(path)
+        && let Some(name) = win_volume::volume_name(path)
     {
         return Some(name.to_lowercase());
     }
     Some(prefix.as_os_str().to_string_lossy().to_lowercase())
 }
 
+/// Whether `path` starts with a drive letter (`C:`, `\\?\C:`), the only
+/// paths Windows is asked which volume they are on: asking about a share
+/// that's offline waits on the network.
+#[cfg(windows)]
+fn on_a_drive_letter(path: &std::path::Path) -> bool {
+    matches!(
+        path.components().next(),
+        Some(std::path::Component::Prefix(prefix)) if matches!(
+            prefix.kind(),
+            std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
+        )
+    )
+}
+
 /// `GetVolumePathNameW` (the mount point a path is under, its nearest
 /// existing folder deciding) then `GetVolumeNameForVolumeMountPointW`.
-/// `None` for a `subst` drive or a drive that isn't there.
+/// `None` for a drive that isn't there.
 #[cfg(windows)]
 mod win_volume {
     use std::os::windows::ffi::OsStrExt;
@@ -111,13 +128,31 @@ mod win_volume {
         ) -> i32;
     }
 
-    pub fn volume_name(path: &std::path::Path) -> Option<String> {
+    /// The mount point `path` is under (`GetVolumePathNameW`, a drive's
+    /// root or the folder a disk is mounted at), nul-terminated. Windows
+    /// follows a junction on the way, so a folder behind one is under the
+    /// mount of the drive the junction points at (#2056).
+    fn volume_path(path: &std::path::Path) -> Option<Vec<u16>> {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let mut mount = vec![0u16; wide.len().max(4) + 1];
         if unsafe { GetVolumePathNameW(wide.as_ptr(), mount.as_mut_ptr(), mount.len() as u32) } == 0
         {
             return None;
         }
+        Some(mount)
+    }
+
+    /// The folder `path`'s volume is mounted at: `C:\`, or `D:\Captures\`
+    /// for a disk mounted in a folder. `None` when Windows can't tell.
+    pub fn mount_folder(path: &std::path::Path) -> Option<std::path::PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        let mount = volume_path(path)?;
+        let len = mount.iter().position(|&c| c == 0).unwrap_or(mount.len());
+        Some(std::ffi::OsString::from_wide(&mount[..len]).into())
+    }
+
+    pub fn volume_name(path: &std::path::Path) -> Option<String> {
+        let mount = volume_path(path)?;
         // A volume name is `\\?\Volume{GUID}\`: 49 characters and the nul.
         let mut name = [0u16; 64];
         if unsafe {
@@ -217,13 +252,15 @@ fn pool_free_bytes_with(
     let mut seen = std::collections::HashSet::new();
     let mut total: u64 = 0;
     for p in paths {
-        if let Some(key) = volume_key(p)
-            && !seen.insert(key)
-        {
+        let key = volume_key(p);
+        if key.as_ref().is_some_and(|key| seen.contains(key)) {
             continue;
         }
+        // Only an answer counts the volume: a folder on a subst drive whose
+        // own folder is gone has none, though the disk behind it does.
         if let Some(free) = free_of(p) {
             total += free;
+            seen.extend(key);
         }
     }
     total
@@ -247,6 +284,9 @@ pub fn forget_free_space() {
 
 /// Free bytes on the volume `path` is on, or `None` when that can't be told:
 /// a malformed, relative or non-directory path, or one under no known mount.
+/// A path on a `subst` drive is on the volume of the folder behind it (#2274),
+/// and on none once that folder is gone. A folder behind a junction is on the
+/// volume the junction points at (#2056).
 pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
@@ -262,24 +302,15 @@ pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
 
     let epoch = FREE_SPACE_EPOCH.load(std::sync::atomic::Ordering::SeqCst);
 
-    // Normalise path to a lowercase forward-slash key in a single pass.
-    let path_key: String = path
-        .to_string_lossy()
-        .chars()
-        .map(|c| {
-            if c == '\\' {
-                '/'
-            } else {
-                c.to_ascii_lowercase()
-            }
-        })
-        .collect();
+    // The path as given, not the one behind a `subst` drive: the folder can be
+    // there, or be made, by its own path while a drive over it is dead.
+    let cache_key = match_key(path);
 
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
 
     // Fast path: return cached value if within TTL.
     if let Ok(guard) = cache.lock()
-        && let Some(&(last, bytes, cached_epoch)) = guard.get(&path_key)
+        && let Some(&(last, bytes, cached_epoch)) = guard.get(&cache_key)
         && cached_epoch == epoch
         && last.elapsed().as_millis() < TTL_MS
     {
@@ -297,7 +328,12 @@ pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
     // time — "doesn't exist yet" alone isn't disqualifying.
     let result = match diagnose_path(path) {
         PathStatus::Malformed | PathStatus::NotAbsolute | PathStatus::NotADirectory => None,
+        // Windows lists no disk for a `subst` drive, so the folder behind it is
+        // matched instead. With that folder gone the drive is one that isn't
+        // there, not a folder still to be made on a disk with room.
+        PathStatus::NotFound if super::subst_drive::is_dead(path) => None,
         PathStatus::Ok | PathStatus::NotFound => {
+            let path_key = match_key(&mount_lookup_path(path));
             let disks_mutex = DISKS.get_or_init(|| {
                 Mutex::new((Disks::new_with_refreshed_list(), Instant::now(), epoch))
             });
@@ -317,18 +353,7 @@ pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
                 let mut best_len = 0usize;
 
                 for disk in disks.list() {
-                    // Normalise mount point in-place without an extra owned String.
-                    let mount_cow = disk.mount_point().to_string_lossy();
-                    let mount_key: String = mount_cow
-                        .chars()
-                        .map(|c| {
-                            if c == '\\' {
-                                '/'
-                            } else {
-                                c.to_ascii_lowercase()
-                            }
-                        })
-                        .collect();
+                    let mount_key = match_key(disk.mount_point());
 
                     if path_key.starts_with(&mount_key) && mount_key.len() > best_len {
                         best_len = mount_key.len();
@@ -344,10 +369,57 @@ pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
 
     // Store result in cache.
     if let Ok(mut guard) = cache.lock() {
-        guard.insert(path_key, (Instant::now(), result, epoch));
+        guard.insert(cache_key, (Instant::now(), result, epoch));
     }
 
     result
+}
+
+/// The path whose text is matched against the disk list's mount points for
+/// `path`'s free space. On a drive letter it is the folder Windows says the
+/// volume is mounted at, as [`volume_key`] asks: matched on its own text, a
+/// folder behind a junction on `G:` to a folder on `C:` read `G:`'s free space
+/// while the files landed on `C:` (#2056). A share, or a path Windows can't
+/// place, is matched on its own text. A `subst` drive is first swapped for
+/// the folder behind it (#2274).
+fn mount_lookup_path(path: &std::path::Path) -> std::path::PathBuf {
+    let path = super::subst_drive::path_behind(path).unwrap_or_else(|| path.to_path_buf());
+    mount_of(&path).unwrap_or(path)
+}
+
+/// The folder the volume `path`'s files land on is mounted at (`F:\`, or
+/// `D:\Captures\` for a disk mounted in a folder), past a `subst` drive
+/// (#2274) and a junction (#2056): the drive [`get_available_bytes`] reads the
+/// free space of, for a line that names it. `None` for a share or a path
+/// Windows can't place, which are named by their own text.
+pub fn landing_mount(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let behind = super::subst_drive::path_behind(path);
+    mount_of(behind.as_deref().unwrap_or(path))
+}
+
+/// The mount Windows gives a drive-letter `path`; `None` for any other.
+fn mount_of(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    if on_a_drive_letter(path) {
+        return win_volume::mount_folder(path);
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+    None
+}
+
+/// `path` lowercased with forward slashes, so two spellings of one path match.
+fn match_key(path: &std::path::Path) -> String {
+    path.to_string_lossy()
+        .chars()
+        .map(|c| {
+            if c == '\\' {
+                '/'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect()
 }
 
 /// Whether a disk list re-listed at `refreshed_at` is still young enough at
@@ -408,8 +480,6 @@ mod tests {
         let dir = std::env::temp_dir();
         let bytes = get_available_bytes(&dir);
         assert!(bytes.is_some_and(|b| b > 0), "{}: {bytes:?}", dir.display());
-        // Cached for TTL_MS, so a second call agrees.
-        assert_eq!(get_available_bytes(&dir), bytes);
         assert_eq!(
             get_available_bytes(std::path::Path::new("relative/folder")),
             None
@@ -419,6 +489,75 @@ mod tests {
             get_available_bytes(std::path::Path::new("relative/folder")),
             None
         );
+    }
+
+    /// An answer is kept for TTL_MS, so a second call within it gives the first
+    /// one's. A file is put where the folder would be between the two: a fresh
+    /// look would answer `None`. Another test may drop every kept answer
+    /// meanwhile ([`forget_free_space`]), and a busy PC may take longer than
+    /// TTL_MS, so only a try with neither is judged. Each try asks about a
+    /// folder of its own, whose answer is no older than the try.
+    #[test]
+    fn a_second_call_within_the_ttl_gives_the_first_ones_answer() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let scratch = crate::test_support::Scratch::new("disk_free_space_kept");
+        let judged = (0..20).any(|n| {
+            let folder = scratch.join(format!("try {n}"));
+            let epoch = FREE_SPACE_EPOCH.load(SeqCst);
+            let started = std::time::Instant::now();
+            let first = get_available_bytes(&folder);
+            std::fs::write(&folder, b"").unwrap();
+            let second = get_available_bytes(&folder);
+            let kept = started.elapsed().as_millis() < TTL_MS;
+            let judged = kept && FREE_SPACE_EPOCH.load(SeqCst) == epoch;
+            if judged {
+                assert!(first.is_some_and(|b| b > 0), "{}", folder.display());
+                assert_eq!(second, first, "{}", folder.display());
+            }
+            judged
+        });
+        assert!(judged, "the kept answer was dropped in every try");
+    }
+
+    /// #2274: a folder on a `subst` drive read as on no known drive, so Studio
+    /// refused it. One not made yet counts too, as on any drive.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_on_a_subst_drive_has_the_free_space_of_the_disk_behind_it() {
+        let folder = crate::test_support::Scratch::new("subst_free_space");
+        let drive = crate::sys::subst_drive::test_drive::TestDrive::over(&folder);
+        for path in [drive.root(), drive.root().join("not made yet").join("b1")] {
+            let bytes = get_available_bytes(&path);
+            assert!(bytes.is_some_and(|b| b > 0), "{}", path.display());
+        }
+    }
+
+    /// #2274: a drive over a deleted folder is no place to capture to, though
+    /// the disk that folder was on has room.
+    #[cfg(windows)]
+    #[test]
+    fn a_subst_drive_whose_folder_was_deleted_has_no_free_space() {
+        let folder = crate::test_support::Scratch::new("subst_dead");
+        let behind = folder.join("captures");
+        std::fs::create_dir(&behind).unwrap();
+        let drive = crate::sys::subst_drive::test_drive::TestDrive::over(&behind);
+        std::fs::remove_dir(&behind).unwrap();
+        for path in [drive.root(), drive.root().join("takes").join("b1")] {
+            assert_eq!(get_available_bytes(&path), None, "{}", path.display());
+        }
+        // By its own path the folder is only not made yet.
+        assert!(get_available_bytes(&behind.join("takes").join("b1")).is_some_and(|b| b > 0));
+    }
+
+    /// #2274: counted apart, the disk's free space was planned with twice.
+    #[cfg(windows)]
+    #[test]
+    fn a_subst_drive_shares_the_budget_of_the_disk_behind_it() {
+        let folder = crate::test_support::Scratch::new("subst_budget");
+        let drive = crate::sys::subst_drive::test_drive::TestDrive::over(&folder);
+        assert_eq!(volume_key(&drive.root()), volume_key(&folder));
+        let (budget_of_dir, _) = group_by_volume(&[folder.to_path_buf(), drive.root()], |_| None);
+        assert_eq!(budget_of_dir, vec![0, 0]);
     }
 
     /// An unknown volume gets an unbounded budget, a known one the smallest
@@ -459,6 +598,22 @@ mod tests {
         let reversed: Vec<PathBuf> = paths.iter().rev().cloned().collect();
         assert_eq!(pool_free_bytes_with(&reversed, free), 140);
         assert_eq!(pool_free_bytes_with(&[], free), 0);
+    }
+
+    /// Two folders on one volume, the first with no answer (a subst drive
+    /// whose folder was deleted): the volume still counts, once.
+    #[cfg(windows)]
+    #[test]
+    fn a_volume_counts_though_one_of_its_folders_has_no_answer() {
+        use std::path::PathBuf;
+        let free = |p: &std::path::Path| (!p.ends_with("gone")).then_some(40);
+        let mut paths: Vec<PathBuf> = [r"D:\gone", r"D:\caps", r"D:\more"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        assert_eq!(pool_free_bytes_with(&paths, free), 40);
+        paths.reverse();
+        assert_eq!(pool_free_bytes_with(&paths, free), 40);
     }
 
     /// #1430's live test: C: below the setting read "Drive not found" in the
@@ -541,8 +696,15 @@ mod tests {
             .map(|c| format!("{}:", c as char))
             .find(|d| !Path::new(&format!("{d}\\")).exists());
         if let Some(d) = missing {
-            assert_eq!(volume_key(&Path::new(&d).join("x")), Some(d.to_lowercase()));
+            let path = Path::new(&d).join("x");
+            assert_eq!(volume_key(&path), Some(d.to_lowercase()));
+            // Its free space is unknown, never another drive's (#2056).
+            let lookup = match_key(&mount_lookup_path(&path));
+            assert!(lookup.starts_with(&d.to_lowercase()), "{lookup}");
+            assert_eq!(get_available_bytes(&path), None);
         }
+        // A share is named by its own text: Windows is never asked about it.
+        assert_eq!(landing_mount(Path::new(r"\\server\share\caps")), None);
     }
 
     /// #774: two folders on C: get one budget, D: its own, and folders with
@@ -560,6 +722,72 @@ mod tests {
         });
         assert_eq!(budget_of_dir, vec![0, 1, 0, 2, 3]);
         assert_eq!(budgets, vec![100, 50, 100, 100]);
+    }
+
+    /// #2056: a capture folder behind a junction to another drive has the
+    /// free space of the drive the files land on, not of the drive holding
+    /// the junction. Needs two volumes: the test binary's folder and the temp
+    /// folder, on D: and C: on the Windows CI runner.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_behind_a_junction_to_another_drive_has_that_drives_free_space() {
+        let target = crate::test_support::Scratch::new("junction_free_space");
+        let exe = std::env::current_exe().unwrap();
+        let build_dir = exe.parent().unwrap();
+        if volume_key(build_dir) == volume_key(&target) {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "{} and {} are on one volume: CI must run this test across two",
+                build_dir.display(),
+                target.display()
+            );
+            eprintln!("skipped: the build folder and the temp folder are on one volume");
+            return;
+        }
+        let holder = crate::test_support::Scratch::at(
+            build_dir.join(format!("dod_junction_holder_{}", std::process::id())),
+        );
+        let link = holder.join("captures");
+        crate::sys::junction::create(&link, &target).unwrap();
+
+        let target_mount = match_key(&mount_lookup_path(&target));
+        for path in [link.clone(), link.join("not made yet").join("b1")] {
+            assert_eq!(
+                match_key(&mount_lookup_path(&path)),
+                target_mount,
+                "{}",
+                path.display()
+            );
+            // The drive a line names for it is the target's too, not the
+            // drive holding the link (the Setup window's "free on").
+            assert_eq!(
+                landing_mount(&path).map(|m| match_key(&m)),
+                Some(target_mount.clone()),
+                "{}",
+                path.display()
+            );
+        }
+        assert_ne!(
+            landing_mount(&link).map(|m| match_key(&m)),
+            landing_mount(&holder).map(|m| match_key(&m))
+        );
+        // Read from one disk list, the link and its target agree. Another
+        // test may drop the list between the reads, so a few tries.
+        let agreed = (0..5).find_map(|_| {
+            forget_free_space();
+            let through_link = get_available_bytes(&link.join("not made yet"));
+            let at_target = get_available_bytes(&target);
+            (through_link == at_target).then_some(through_link)
+        });
+        let Some(through_link) = agreed else {
+            panic!(
+                "{} never read {}'s free space",
+                link.display(),
+                target.display()
+            );
+        };
+        assert!(through_link.is_some_and(|b| b > 0));
+        crate::sys::junction::remove(&link).unwrap();
     }
 
     /// A list re-listed within TTL_MS serves the next caller; an older one

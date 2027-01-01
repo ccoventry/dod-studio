@@ -1,6 +1,21 @@
 use super::*;
 use crate::test_support::Scratch;
+use native::capture_engine::clip_verdict::recording_order;
 use native::patch::PatchStage;
+
+/// A freeze and its end reach the Capture page's warning as `frozen` and the
+/// seconds to one decimal (#2388).
+#[test]
+fn freeze_payload_says_frozen_or_back_and_for_how_long() {
+    use native::capture_engine::GameFreeze;
+    use std::time::Duration;
+    let p = freeze_payload(GameFreeze::Frozen(Duration::from_millis(20_340)));
+    assert_eq!(p["frozen"], true);
+    assert_eq!(p["seconds"], 20.3);
+    let p = freeze_payload(GameFreeze::Resumed(Duration::from_secs(41)));
+    assert_eq!(p["frozen"], false);
+    assert_eq!(p["seconds"], 41.0);
+}
 
 /// The drop-rate event carries percentages to one decimal and the take
 /// folder as the batch planned it (#172).
@@ -28,6 +43,86 @@ fn obs_drop_rate_payload_rounds_and_names_the_take() {
     assert_eq!(p["lagging"], true);
     assert_eq!(p["recent_skipped_pct"], 0.0);
 }
+
+/// Render While Capturing (#861) renders a batch's takes only when the
+/// setting is on, the batch is not AGR, and it is not a Test Capture (#2113).
+#[test]
+fn render_while_capturing_needs_the_setting_a_non_agr_batch_and_no_test_capture() {
+    use native::patch::CaptureMode;
+    let real = "session_20261217_100000";
+    assert!(renders_while_capturing(
+        true,
+        CaptureMode::DirectToVideo,
+        real
+    ));
+    assert!(!renders_while_capturing(
+        false,
+        CaptureMode::DirectToVideo,
+        real
+    ));
+    assert!(!renders_while_capturing(true, CaptureMode::Agr, real));
+    assert!(!renders_while_capturing(
+        true,
+        CaptureMode::DirectToVideo,
+        "test_capture_20261217_100000"
+    ));
+}
+
+/// An OBS clip OBS never recorded (#2027) leaves the `take0000\all`
+/// folder OBS mode made before the start, and its take state file: not
+/// captured, so its highlight stays ticked. The recorded one beside it is.
+#[test]
+fn an_obs_take_with_only_its_empty_folders_is_not_captured() {
+    let scratch = Scratch::new("obs_take_never_recorded");
+    let session = scratch.path().join("session_1");
+    let recorded = session.join("dodstudio_chain_01_b0");
+    let lost = session.join("dodstudio_chain_01_b1");
+    for block in [&recorded, &lost] {
+        std::fs::create_dir_all(block.join("take0000").join("all")).unwrap();
+        std::fs::write(block.join(native::obs::take_state::FILE), b"{}").unwrap();
+    }
+    std::fs::write(
+        recorded.join("take0000").join("all").join("video.mp4"),
+        b"x",
+    )
+    .unwrap();
+
+    let manifest = CaptureManifest {
+        session_id: "session_1".into(),
+        blocks: [&recorded, &lost]
+            .iter()
+            .enumerate()
+            .map(|(block_index, folder)| native::patch::types::CaptureBlock {
+                demo_name: "d".into(),
+                block_index,
+                drive_index: 0,
+                take_folder: folder.to_path_buf(),
+                take_key: String::new(),
+                source_streak_indices: vec![],
+                start_tick: 0,
+                end_tick: 1,
+                record_start_tick: 0,
+                record_stop_tick: 1,
+                ramped_gaps: 0,
+                plan: None,
+                planned_bytes: None,
+                route_link: None,
+            })
+            .collect(),
+        capture_fps: 120,
+        capture_mode: "obs".into(),
+        agr_fps: 0,
+        streak_uids: vec![],
+        one_alone: false,
+        streak_sources: vec![],
+        project_path: None,
+        settings: None,
+    };
+    let verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    assert!(verified[0].captured, "the recorded clip");
+    assert!(!verified[1].captured, "the clip OBS never recorded");
+}
+
 /// Render While Capturing (#861) deletes a take once its clip renders,
 /// before the batch ends: the block still counts as captured, isn't one
 /// Render Studio missed, and writing the capture settings keeps its
@@ -50,7 +145,10 @@ fn a_take_rendered_and_deleted_while_capturing_verifies_as_captured() {
         outcome: RenderOutcome::Finished,
         output_path: "D:/clips/a.mov".into(),
         output_size_bytes: Some(10),
+        stops_short: None,
         error: None,
+        take: None,
+        take_recorded_unix_ms: None,
     };
     let meta = SessionMeta {
         renders: vec![attempt.clone()],
@@ -80,12 +178,15 @@ fn a_take_rendered_and_deleted_while_capturing_verifies_as_captured() {
                 record_stop_tick: 1,
                 ramped_gaps: 0,
                 plan: None,
+                planned_bytes: None,
+                route_link: None,
             })
             .collect(),
         capture_fps: 120,
         capture_mode: String::new(),
         agr_fps: 0,
         streak_uids: vec![],
+        one_alone: false,
         streak_sources: vec![],
         project_path: None,
         settings: None,
@@ -127,6 +228,8 @@ fn a_blocks_plan_is_recorded_beside_its_take() {
         length_secs: 12.5,
         kill_offsets_secs: vec![4.0, 9.0],
         sped_up: Vec::new(),
+        lead_secs: None,
+        kills: Vec::new(),
     };
     let manifest = CaptureManifest {
         session_id: "session_1".into(),
@@ -147,6 +250,8 @@ fn a_blocks_plan_is_recorded_beside_its_take() {
                     record_stop_tick: 1,
                     ramped_gaps: 0,
                     plan,
+                    planned_bytes: None,
+                    route_link: None,
                 },
             )
             .collect(),
@@ -154,6 +259,7 @@ fn a_blocks_plan_is_recorded_beside_its_take() {
         capture_mode: String::new(),
         agr_fps: 0,
         streak_uids: vec![],
+        one_alone: false,
         streak_sources: vec![],
         project_path: None,
         settings: None,
@@ -162,6 +268,60 @@ fn a_blocks_plan_is_recorded_beside_its_take() {
     record_capture_settings(&manifest, &verified);
     assert_eq!(take_meta::read_for_take(&planned).unwrap().plan, Some(plan));
     assert_eq!(take_meta::read_for_take(&unplanned).unwrap().plan, None);
+}
+
+/// #2067: an OBS video goes on a timeline straight from its take folder, so
+/// the batch's end lists its kills in app data; not one that came up short,
+/// whose kills may sit elsewhere, and not another mode's take, whose render
+/// carries them.
+#[test]
+fn the_batchs_end_lists_the_kills_of_a_whole_obs_take_only() {
+    use native::capture_engine::clip_verdict::{ClipVerdict, ShortClip};
+    use native::hlcr::take_plan::{PlannedKill, TakePlan};
+    use native::hlcr::{clip_id, kill_list, take_meta};
+    let short = ClipVerdict::Short(ShortClip {
+        recorded_secs: 8.0,
+        planned_secs: 10.0,
+        kills_outside: 0,
+    });
+    for (mode, verdict, listed, kept) in [
+        ("obs", None, true, 1),
+        ("obs", Some(short), false, 0),
+        ("direct_to_video", None, false, 1),
+    ] {
+        let scratch = Scratch::new(format!("obs_kill_list_{mode}_{listed}_{kept}"));
+        let block = scratch.path().join("dodstudio_chain_01_b0");
+        let video = block.join("take0000").join("all").join("video.mp4");
+        std::fs::create_dir_all(video.parent().unwrap()).unwrap();
+        // Its own bytes, so its list has a name no other test's has.
+        std::fs::write(&video, scratch.path().display().to_string()).unwrap();
+        let mut manifest = cut_short_manifest(&[("chain_01", 0)]);
+        manifest.capture_fps = 120;
+        manifest.capture_mode = mode.to_string();
+        manifest.blocks[0].take_folder = block.clone();
+        manifest.blocks[0].plan = Some(TakePlan {
+            length_secs: 10.0,
+            kill_offsets_secs: vec![4.0],
+            sped_up: vec![],
+            lead_secs: Some(1.0),
+            kills: vec![PlannedKill {
+                at_secs: 4.0,
+                headshot: true,
+                weapon: "K98".to_string(),
+            }],
+        });
+        let mut verified = verify_capture_takes(&manifest, &mut |_| {});
+        verified[0].captured = true;
+        verified[0].clip_verdict = verdict;
+        record_capture_settings(&manifest, &verified);
+
+        let plan = take_meta::read_for_take(&block).unwrap().plan.unwrap();
+        assert_eq!(plan.kills.len(), kept, "{mode} {verdict:?}");
+        let hash = clip_id::fingerprint::content_hash(&video).unwrap();
+        let list = kill_list::list_dir().join(format!("{hash}.txt"));
+        assert_eq!(list.is_file(), listed, "{mode} {verdict:?}");
+        let _ = std::fs::remove_file(list);
+    }
 }
 
 fn names(n: usize) -> Vec<String> {
@@ -268,6 +428,7 @@ fn sample_payload() -> CapturePayload {
         keep_game_behind: true,
         streaks: Vec::new(),
         streak_uids: Vec::new(),
+        one_alone: false,
         project_path: None,
         pre_roll_seconds: 2.0,
         post_roll_seconds: 0.6,
@@ -281,7 +442,6 @@ fn sample_payload() -> CapturePayload {
         initial_delay: 3.0,
         fast_forward_speed: 0.05,
         auto_clear_logs: false,
-        auto_clear_previews: false,
         auto_clear_temp_demos: false,
         session_id: "session_test".to_string(),
         init_commands: vec!["exec autoexec".to_string()],
@@ -456,6 +616,29 @@ fn test_read_cfg_commands_on_an_all_comment_file_is_empty() {
 }
 
 #[test]
+fn read_cfg_commands_keeps_a_command_after_a_commented_out_one() {
+    // The game splits a line at `;` before it looks for `//`, so it runs
+    // `fps_max 60` here; a line that is only a comment is still dropped
+    // (#1960, #2232).
+    let (_dir, path) = write_temp_cfg("after_comment", "// old; fps_max 60\n// note\n");
+    let commands = read_cfg_commands_blocking(path).unwrap();
+    assert_eq!(commands, vec!["fps_max 60"]);
+}
+
+#[test]
+fn read_cfg_commands_gives_each_command_of_a_line_its_own_entry() {
+    let (_dir, path) = write_temp_cfg(
+        "split_line",
+        "mirv_fov 90; sensitivity 3 // aim\nbind k \"echo a; echo b\"\n",
+    );
+    let commands = read_cfg_commands_blocking(path).unwrap();
+    assert_eq!(
+        commands,
+        vec!["mirv_fov 90", "sensitivity 3", "bind k \"echo a; echo b\""]
+    );
+}
+
+#[test]
 fn test_read_cfg_commands_missing_file_errs() {
     let dir = Scratch::absent("cfgimport_missing");
     let path = dir.join("nothing.cfg").to_string_lossy().to_string();
@@ -487,108 +670,6 @@ fn test_read_cfg_commands_preserves_whitespace_inside_quotes() {
         commands,
         vec!["mirv_movie_filename \"F:\\DICE  WSOD25\\02 Audio Video\\clip\""]
     );
-}
-
-#[test]
-fn a_command_too_long_for_a_demo_frame_is_refused_in_either_list() {
-    let long = format!("echo {}", "x".repeat(59)); // 64 bytes
-    let err = first_banned_command_error(std::slice::from_ref(&long), &[]);
-    assert!(err.is_some_and(|e| e.contains("64 bytes")));
-
-    let scheduled = vec![CustomCommandPayload {
-        command: long,
-        relation: "Before".to_string(),
-        offset_seconds: 1.0,
-    }];
-    assert!(first_banned_command_error(&[], &scheduled).is_some());
-
-    let fits = format!("echo {}", "x".repeat(58)); // 63 bytes
-    assert!(first_banned_command_error(&[fits], &[]).is_none());
-}
-
-#[test]
-fn a_banned_command_in_init_commands_is_refused() {
-    let err = first_banned_command_error(&["mirv_recordmovie_start".to_string()], &[]);
-    assert!(err.is_some(), "must be refused");
-    assert!(err.unwrap().contains("mirv_recordmovie_start"));
-}
-
-#[test]
-fn mirv_movie_filename_is_no_longer_refused_in_init_commands() {
-    // Inert in Initial Commands (see
-    // cfg_scan::NOOP_IN_INIT_COMMANDS), only dangerous once scheduled.
-    let err = first_banned_command_error(&["mirv_movie_filename foo".to_string()], &[]);
-    assert!(err.is_none(), "{:?}", err);
-}
-
-#[test]
-fn mirv_movie_filename_is_still_refused_when_scheduled() {
-    let scheduled = vec![CustomCommandPayload {
-        command: "mirv_movie_filename foo".to_string(),
-        relation: "Before".to_string(),
-        offset_seconds: 1.0,
-    }];
-    let err = first_banned_command_error(&[], &scheduled);
-    assert!(err.is_some(), "must be refused");
-    assert!(err.unwrap().contains("mirv_movie_filename"));
-}
-
-#[test]
-fn a_banned_command_in_scheduled_commands_is_refused() {
-    let scheduled = vec![CustomCommandPayload {
-        command: "host_framerate 0.05".to_string(),
-        relation: "Before".to_string(),
-        offset_seconds: 1.0,
-    }];
-    let err = first_banned_command_error(&[], &scheduled);
-    assert!(err.is_some(), "must be refused");
-    assert!(err.unwrap().contains("host_framerate"));
-}
-
-#[test]
-fn tier_2_and_tier_3_commands_are_not_refused() {
-    let err = first_banned_command_error(
-        &[
-            "mirv_movie_fps 500".to_string(),
-            "r_decals \"256\"".to_string(),
-            "mirv_fov 90".to_string(),
-        ],
-        &[],
-    );
-    assert!(err.is_none(), "{:?}", err);
-}
-
-#[test]
-fn a_scheduled_only_banned_command_is_fine_in_init_commands() {
-    // r_decals/mirv_fov/gl_widescreenfov are exactly how the decal flush
-    // is meant to be configured when set once at demo load.
-    let err = first_banned_command_error(
-        &[
-            "r_decals 512".to_string(),
-            "mirv_fov 105".to_string(),
-            "gl_widescreenfov 1".to_string(),
-        ],
-        &[],
-    );
-    assert!(err.is_none(), "{:?}", err);
-}
-
-#[test]
-fn a_scheduled_only_banned_command_is_refused_when_scheduled() {
-    let scheduled = vec![CustomCommandPayload {
-        command: "mirv_fov 105".to_string(),
-        relation: "Before".to_string(),
-        offset_seconds: 1.0,
-    }];
-    let err = first_banned_command_error(&[], &scheduled);
-    assert!(err.is_some(), "must be refused");
-    assert!(err.unwrap().contains("mirv_fov"));
-}
-
-#[test]
-fn clean_commands_are_not_refused() {
-    let err = first_banned_command_error(&["sensitivity 3".to_string()], &[]);
-    assert!(err.is_none());
 }
 
 #[test]
@@ -630,12 +711,15 @@ fn cut_short_manifest(order: &[(&str, usize)]) -> CaptureManifest {
                 record_stop_tick: 0,
                 ramped_gaps: 0,
                 plan: None,
+                planned_bytes: None,
+                route_link: None,
             })
             .collect(),
         capture_fps: 300,
         capture_mode: "frames".into(),
         agr_fps: 0,
         streak_uids: vec![],
+        one_alone: false,
         streak_sources: vec![],
         project_path: None,
         settings: None,
@@ -663,6 +747,11 @@ fn on_disk(manifest: &CaptureManifest) -> Vec<VerifiedBlock> {
             clip_verdict: None,
             ramped_gaps: 0,
             not_reached: false,
+            skipped_by_game: None,
+            no_video: false,
+            obs_salvaged: false,
+            obs_not_recorded: false,
+            freeze_secs: Vec::new(),
         })
         .collect()
 }
@@ -721,6 +810,42 @@ fn the_clip_a_cancel_cut_short_is_not_captured() {
     mark_cut_short(&manifest, &mut blocks, counts(5, 4), CutBy::Cancel);
     assert!(!blocks[3].captured && !blocks[3].cut_short);
     assert_eq!(blocks[3].cut_by, None);
+}
+
+/// #2115: the OBS clip the batch's end cut is written to its take's state,
+/// so the Render tab's Scan marks it partial and take cleanup keeps it
+/// however its render went; the whole clip before it, and a cut take of
+/// another capture mode, get no state file.
+#[test]
+fn an_obs_clip_the_batch_end_cut_says_so_on_disk() {
+    use native::obs::take_state::{FILE, PartialTake, partial_take};
+    let scratch = Scratch::new("obs_cut_by_batch_end");
+    for mode in ["obs", "frames"] {
+        let mut manifest = cut_short_manifest(&[("a", 0), ("a", 1)]);
+        manifest.capture_mode = mode.into();
+        for block in &mut manifest.blocks {
+            block.take_folder = scratch.path().join(mode).join(&block.take_folder);
+            let all = block.take_folder.join("take0000").join("all");
+            std::fs::create_dir_all(&all).unwrap();
+            std::fs::write(all.join("video.mp4"), b"x").unwrap();
+        }
+        let mut blocks = on_disk(&manifest);
+        mark_cut_short(&manifest, &mut blocks, counts(2, 1), CutBy::Cancel);
+        assert!(blocks[1].cut_short && !blocks[0].cut_short);
+        let take = |i: usize| manifest.blocks[i].take_folder.join("take0000");
+        assert_eq!(partial_take(&take(0)), None, "{mode}");
+        if mode == "obs" {
+            assert_eq!(partial_take(&take(1)), Some(PartialTake::CutByBatchEnd));
+            assert_eq!(
+                native::hlcr::take_cleanup::kept_after_finish(&take(1), |_| true),
+                Some(native::hlcr::take_cleanup::KeptAfterFinish::Partial(
+                    PartialTake::CutByBatchEnd
+                ))
+            );
+        } else {
+            assert!(!manifest.blocks[1].take_folder.join(FILE).exists());
+        }
+    }
 }
 
 /// The game closing mid-clip cuts it short like a Cancel, and the row
@@ -866,11 +991,100 @@ fn a_take_that_stopped_writing_early_is_not_captured() {
         verified[1].short_take,
         Some(native::hlcr::take_length::ShortTake {
             video_secs: 0.5,
-            audio_secs: 3.0
+            expected_secs: 3.0,
+            against: native::hlcr::take_length::MeasuredAgainst::Sound,
         })
     );
     // An OBS take's length isn't read: it isn't judged.
     assert!(verified[2].captured && !verified[2].cut_short);
+}
+
+/// A clip Render While Capturing finished, whose take delete stopped partway
+/// at a file another program opened: the frames left are fewer than its sound
+/// needs, but the clip was captured whole.
+#[test]
+fn a_finished_take_whose_delete_stopped_still_counts_as_captured() {
+    use native::hlcr::take_meta::{self, RenderOutcome, SessionMeta};
+    let scratch = Scratch::new("stopped_delete_captured");
+    let finished = scratch.path().join("chain_01_b0");
+    let failed = scratch.path().join("chain_01_b1");
+    for (folder, outcome) in [
+        (&finished, RenderOutcome::Finished),
+        (&failed, RenderOutcome::Failed),
+    ] {
+        bmp_take(folder, 5, 3);
+        // Read, not built, so a field added to an attempt needs no change here.
+        let attempt = serde_json::from_value(serde_json::json!({
+            "started_unix_ms": 1,
+            "stream": "all",
+            "codec": "prores",
+            "fps": 10,
+            "outcome": outcome,
+        }));
+        let meta = SessionMeta {
+            renders: vec![attempt.unwrap()],
+            ..SessionMeta::new(String::new(), 0)
+        };
+        take_meta::write(folder, &meta).unwrap();
+    }
+    let mut manifest = cut_short_manifest(&[("chain_01", 0), ("chain_01", 1)]);
+    manifest.capture_fps = 10;
+    for (block, folder) in manifest.blocks.iter_mut().zip([&finished, &failed]) {
+        block.take_folder = folder.to_path_buf();
+    }
+
+    let verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    assert!(verified[0].captured && !verified[0].cut_short);
+    assert_eq!(verified[0].short_take, None);
+    // A render that failed says nothing about the take: it is still judged.
+    assert!(!verified[1].captured && verified[1].cut_short);
+}
+
+/// #2300: a take HLAE wrote with the game's sound export off has no wav.
+/// It is still captured and renderable (it renders with a silent track),
+/// and with no sound to measure, a short one is held to the block's plan.
+#[test]
+fn a_take_with_no_sound_is_captured_and_held_to_its_plan() {
+    let scratch = Scratch::new("silent_take_2300");
+    let whole = scratch.path().join("chain_01_b0");
+    let short = scratch.path().join("chain_01_b1");
+    let unplanned = scratch.path().join("chain_01_b2");
+    // 10 fps: 3.0 s of video each, against plans of 3 s, 10 s and none.
+    for folder in [&whole, &short, &unplanned] {
+        bmp_take(folder, 30, 0);
+        std::fs::remove_file(folder.join("take0000").join("sound.wav")).unwrap();
+    }
+    let mut manifest = cut_short_manifest(&[("chain_01", 0), ("chain_01", 1), ("chain_01", 2)]);
+    manifest.capture_fps = 10;
+    let plan = |secs| native::hlcr::take_plan::TakePlan {
+        length_secs: secs,
+        kill_offsets_secs: vec![],
+        sped_up: vec![],
+        lead_secs: None,
+        kills: Vec::new(),
+    };
+    for (block, (folder, planned)) in manifest.blocks.iter_mut().zip([
+        (&whole, Some(plan(3.0))),
+        (&short, Some(plan(10.0))),
+        (&unplanned, None),
+    ]) {
+        block.take_folder = folder.to_path_buf();
+        block.plan = planned;
+    }
+
+    let verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    assert!(verified[0].captured && verified[0].renderable && !verified[0].cut_short);
+    assert!(!verified[1].captured && !verified[1].renderable && verified[1].cut_short);
+    assert_eq!(
+        verified[1].short_take,
+        Some(native::hlcr::take_length::ShortTake {
+            video_secs: 3.0,
+            expected_secs: 10.0,
+            against: native::hlcr::take_length::MeasuredAgainst::Plan,
+        })
+    );
+    // No plan to hold it to: not judged.
+    assert!(verified[2].captured && verified[2].renderable && !verified[2].cut_short);
 }
 
 /// A clip Cancel cut short is short too; the reason it gives is Cancel.
@@ -883,7 +1097,8 @@ fn a_short_take_cancel_cut_gives_cancel_as_the_reason() {
     blocks[1].cut_short = true;
     blocks[1].short_take = Some(native::hlcr::take_length::ShortTake {
         video_secs: 1.0,
-        audio_secs: 9.0,
+        expected_secs: 9.0,
+        against: native::hlcr::take_length::MeasuredAgainst::Sound,
     });
     mark_cut_short(&manifest, &mut blocks, counts(2, 1), CutBy::Cancel);
     assert!(blocks[1].cut_short && !blocks[1].captured);
@@ -894,7 +1109,8 @@ fn a_short_take_cancel_cut_gives_cancel_as_the_reason() {
     blocks[0].cut_short = true;
     blocks[0].short_take = Some(native::hlcr::take_length::ShortTake {
         video_secs: 1.0,
-        audio_secs: 9.0,
+        expected_secs: 9.0,
+        against: native::hlcr::take_length::MeasuredAgainst::Sound,
     });
     mark_cut_short(&manifest, &mut blocks, counts(2, 1), CutBy::Cancel);
     assert!(blocks[0].cut_short && blocks[0].short_take.is_some());
@@ -968,4 +1184,199 @@ fn a_skipped_demo_sharing_the_tick_does_not_take_the_cut() {
     mark_cut_short(&manifest, &mut blocks, records, CutBy::Cancel);
     let cut: Vec<_> = blocks.iter().map(|b| b.cut_short).collect();
     assert_eq!(cut, vec![false, false, true, false]);
+}
+
+/// #1685: a stop for room is not a Cancel: its own status, outcome and cut,
+/// with the clip and the reason for the footer and the toast.
+#[test]
+fn a_batch_stopped_for_room_is_not_ended_like_a_cancel() {
+    let end = BatchEnd::stopped_for_room(Records::default(), 13, "no room on G:".into());
+    assert_eq!(
+        (end.status, end.outcome, end.error, end.cut_by),
+        ("Stopped for room", "stopped", false, CutBy::Room)
+    );
+    assert_ne!(end.outcome, "planned");
+    assert_eq!(end.ended_by(), Some(CutBy::Room));
+    assert_eq!(end.stopped_for, Some((13, "no room on G:".to_string())));
+    assert!(
+        BatchEnd::cancelled(Records::default())
+            .stopped_for
+            .is_none()
+    );
+    assert_eq!(
+        CutBy::Room.not_reached_text(),
+        "the batch stopped for lack of room"
+    );
+}
+
+/// "Stop after this clip" is neither a Cancel nor a stop for room: its takes
+/// are whole, and the clips it left out say so.
+#[test]
+fn a_batch_stopped_after_a_clip_says_so() {
+    let end = BatchEnd::stopped_after_clip(Records::default());
+    assert_eq!((end.outcome, end.error), ("stopped", false));
+    assert_eq!(end.ended_by(), Some(CutBy::AfterClip));
+    let status = end.status_event(Some(3), Some(9), Some(0));
+    assert_eq!(status["stopped_for"], "after_clip");
+    assert!(status.get("cancelled").is_none());
+    assert!(status.get("stopped_clip").is_none());
+    assert_eq!(
+        serde_json::to_value(CutBy::AfterClip).unwrap(),
+        "after_clip"
+    );
+}
+
+/// #1685: the keys the frontend reads to tell a stop for room from a Cancel,
+/// and the `ended_by` word its strings are keyed on.
+#[test]
+fn the_last_status_names_a_stop_for_room_and_a_cancel_does_not() {
+    let room = BatchEnd::stopped_for_room(Records::default(), 13, "no room on G:".into());
+    let status = room.status_event(Some(12), Some(31), Some(0));
+    assert_eq!(status["status"], "Stopped for room");
+    assert_eq!(status["stopped_for"], "room");
+    assert_eq!(status["stopped_clip"], 13);
+    assert_eq!(status["stopped_why"], "no room on G:");
+    assert_eq!(status["clips_captured"], 12);
+    assert!(status.get("error").is_none());
+
+    let cancelled = BatchEnd::cancelled(Records::default()).status_event(None, None, None);
+    assert_eq!(cancelled["status"], "Cancelled");
+    assert!(cancelled.get("stopped_for").is_none());
+
+    assert_eq!(serde_json::to_value(CutBy::Room).unwrap(), "room");
+    assert_eq!(
+        serde_json::to_value(
+            BatchEnd::stopped_for_room(Records::default(), 1, String::new()).ended_by()
+        )
+        .unwrap(),
+        "room"
+    );
+}
+
+/// #1888: only a cancel's last status carries `cancelled`, the key the
+/// frontend reads a cancel from.
+#[test]
+fn only_a_cancelled_batch_ends_marked_cancelled() {
+    let cancelled = BatchEnd::cancelled(Records::default()).status_event(None, None, None);
+    assert_eq!(cancelled["cancelled"], true);
+    for other in [
+        BatchEnd::complete(),
+        BatchEnd::stopped_for_room(Records::default(), 13, "no room on G:".into()),
+        BatchEnd::failed("hl.exe ended", Records::default(), true),
+    ] {
+        let status = other.status_event(Some(3), Some(3), Some(0));
+        assert!(status.get("cancelled").is_none(), "{status}");
+    }
+}
+
+/// #1899: a batch that reached the game has its takes checked, so its end
+/// event never says otherwise.
+#[test]
+fn a_batch_that_reached_the_game_does_not_skip_the_take_check() {
+    for end in [
+        BatchEnd::complete(),
+        BatchEnd::cancelled(Records::default()),
+        BatchEnd::failed("crashed", Records::default(), true),
+        BatchEnd::stopped_for_room(Records::default(), 2, "no room".into()),
+    ] {
+        let event = end.status_event(Some(1), Some(2), Some(0));
+        assert!(event.get("no_take_check").is_none());
+        // A take check that found nothing to check sends no takes either.
+        let unchecked = end.status_event(None, None, None);
+        assert_eq!(unchecked["no_take_check"], true);
+    }
+}
+
+/// #1888: a batch that ended before its game started (making room, a
+/// trimmed or protocol-48 copy, patching) shows its line as a cancel or an
+/// error, and names the outcome its manifest file is closed with
+/// (`manifest_file`'s tests close one).
+#[test]
+fn a_batch_ended_before_the_game_is_a_cancel_or_an_error() {
+    for line in [
+        crate::messages::CAPTURE_CANCELLED_BEFORE_THE_GAME,
+        crate::messages::CAPTURE_CANCELLED_WHILE_TRIMMING,
+    ] {
+        let end = PreGameEnd::Cancelled(line.to_string());
+        let event = end.status_event();
+        assert_eq!(event["running"], false);
+        assert_eq!(event["cancelled"], true);
+        assert_eq!(event["status"], line);
+        assert_eq!(event["no_take_check"], true);
+        assert!(event.get("error").is_none());
+        assert_eq!(end.outcome(), "cancelled");
+    }
+    let failed = PreGameEnd::Failed("no room on D:".into());
+    let event = failed.status_event();
+    assert_eq!(event["error"], true);
+    assert_eq!(event["status"], "no room on D:");
+    assert_eq!(event["no_take_check"], true);
+    assert!(event.get("cancelled").is_none());
+    assert_eq!(failed.outcome(), "error");
+    assert_ne!(failed.outcome(), "planned");
+}
+
+/// A manager as the last batch left it: an OBS batch whose start reached
+/// the game, cancelled for a stop reason.
+fn manager_after_an_obs_batch() -> CaptureManager {
+    let manager = CaptureManager::new();
+    manager
+        .batch_start
+        .set(native::game_handoff::StartState::Sent);
+    let mut config = PatcherConfig::default();
+    config.capture_mode = native::patch::CaptureMode::Obs;
+    *lock_or_recover(&manager.last_config) = Some(config);
+    manager
+        .stop_cause
+        .set(native::capture_engine::StopReason::Room {
+            clip: 1,
+            why: "no room".into(),
+        });
+    manager
+        .cancel_token
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    manager
+}
+
+/// #2264: a close just after Start reads the new batch, not the last one:
+/// the claim itself resets the start state and the config, before any await
+/// of the batch start, so the close prompt reads `Preparing` and no OBS mode.
+#[test]
+fn a_claimed_batch_reads_as_preparing_with_no_config_before_any_await() {
+    let manager = manager_after_an_obs_batch();
+    claim_batch(&manager).unwrap();
+    assert!(manager.is_running());
+    assert_eq!(
+        manager.batch_start.get(),
+        native::game_handoff::StartState::Preparing
+    );
+    assert!(lock_or_recover(&manager.last_config).is_none());
+    assert!(
+        !manager
+            .cancel_token
+            .load(std::sync::atomic::Ordering::Relaxed)
+    );
+    assert_eq!(manager.stop_cause.get(), None);
+}
+
+/// A Start refused while a batch runs leaves that batch's state as it is.
+#[test]
+fn a_refused_claim_leaves_the_running_batch_alone() {
+    let manager = manager_after_an_obs_batch();
+    *lock_or_recover(&manager.is_running) = true;
+    assert_eq!(
+        claim_batch(&manager).unwrap_err(),
+        crate::messages::CAPTURE_BATCH_ALREADY_RUNNING
+    );
+    assert_eq!(
+        manager.batch_start.get(),
+        native::game_handoff::StartState::Sent
+    );
+    assert!(lock_or_recover(&manager.last_config).is_some());
+    assert!(
+        manager
+            .cancel_token
+            .load(std::sync::atomic::Ordering::Relaxed)
+    );
+    assert!(manager.stop_cause.get().is_some());
 }

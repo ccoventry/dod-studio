@@ -1,6 +1,9 @@
 //! The one place this DLL's console prefix is spelled.
 //!
-//! Every cvar and command it registers goes through [`console_name`], so
+//! Every cvar and command it registers goes through [`console_name`] (but
+//! the renamed `ds_` names, which come from [`crate::old_names`]'s table and
+//! are deprecated commands that pass their arguments on to the new name,
+//! `old_name_notice.rs`), so
 //! renaming the whole surface is a single edit here rather than a hunt through
 //! five files for string literals that happen to start the same way. The
 //! prefix is `ds_` (#555): short to type, and nothing in the engine, the DoD
@@ -61,8 +64,8 @@ pub(crate) const SPEC_MATCH_POV: &str = console_name!("spec_match_pov");
 /// ([`crate::old_names::OLD_NAMES`]).
 pub(crate) const OLD_PREFIX: &str = "dodstudio_";
 
-/// The name that replaced a pre-#555 one (case does not matter, as it does
-/// not to the console); any other name as it is.
+/// The name that replaced a renamed one (#555's, or a `ds_` one since; case
+/// does not matter, as it does not to the console); any other name as it is.
 pub(crate) fn current_name(name: &str) -> std::borrow::Cow<'_, str> {
     crate::old_names::OLD_NAMES
         .iter()
@@ -71,8 +74,10 @@ pub(crate) fn current_name(name: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// A console line with [`current_name`] applied to its first word.
-// Only the in-game window's buttons use it, and the window is 32-bit only.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit window buttons use it")
+)]
 pub(crate) fn current_command(line: &str) -> std::borrow::Cow<'_, str> {
     let line = line.trim_start();
     let (word, rest) = line.split_at(line.find(char::is_whitespace).unwrap_or(line.len()));
@@ -99,6 +104,11 @@ mod tests {
         assert_eq!(current_name("dodstudio_"), "dodstudio_");
         assert_eq!(current_name("dodstudio_hd"), "dodstudio_hd");
         assert_eq!(current_name("hud_draw"), "hud_draw");
+        // A `ds_` name renamed since #555 (#1847).
+        assert_eq!(
+            current_name("ds_view_use_cl_bob"),
+            console_name!("view_follow_cl_bob")
+        );
         assert_eq!(
             current_command("dodstudio_seek_by -10"),
             "ds_demo_seek_by -10"

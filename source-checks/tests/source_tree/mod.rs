@@ -1,14 +1,16 @@
-#![allow(dead_code)] // each test crate uses a subset of these helpers
+#![allow(dead_code, reason = "each test crate uses a subset of these helpers")]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
     reason = "test helpers outside a #[test], where clippy.toml's test allowance does not reach (#1179)"
 )]
 
-//! Shared by the source-tree standards tests (`test_attribute_scan.rs`,
-//! `file_ceilings.rs`): finds the workspace's `.rs` files and reads them
-//! without comments and string contents, so brace counting and word searches
-//! are not fooled by `"{"` or a `// fn helper` note.
+//! Shared by the source-tree standards tests (every `tests/*.rs` with
+//! `mod source_tree;`): finds the
+//! workspace's `.rs` files and reads them without comments and string
+//! contents, so brace counting and word searches are not fooled by `"{"` or a
+//! `// fn helper` note, and leaves out test modules and test files
+//! ([`non_test_code`]) for the checks that judge only shipped code.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,6 +53,23 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(path);
         }
     }
+}
+
+/// Every file git tracks in the workspace, as absolute paths, lockfiles left
+/// out (their text is generated). `local/` is gitignored, so it never appears.
+pub fn tracked_files() -> Vec<PathBuf> {
+    let out = std::process::Command::new("git")
+        .args(["ls-files", "-z"])
+        .current_dir(workspace_root())
+        .output()
+        .expect("running git ls-files");
+    assert!(out.status.success(), "git ls-files failed");
+    String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .filter(|p| !p.ends_with(".lock") && !p.ends_with("package-lock.json"))
+        .map(|p| workspace_root().join(p))
+        .collect()
 }
 
 /// `path` relative to the workspace root, with forward slashes.
@@ -169,27 +188,145 @@ fn prev_is_ident(b: &[char], i: usize) -> bool {
     }
 }
 
-/// Non-test lines of a file: the lines before the first top-level
-/// `#[cfg(test)]` (inline test modules sit at the end), and none at all for a
-/// file that is itself a test module (`tests.rs`, `*_tests.rs`, anything under
-/// a `tests/` folder). The same counting rule `docs/coding_standards.md` gives
-/// for the 1,000-line prompt.
+/// Non-test lines of a file: every line but those of its top-level test
+/// modules ([`kept_lines`]), and none at all for a file that is itself a test
+/// module (`tests.rs`, `*_tests.rs`, anything under a `tests/` or `examples/`
+/// folder). A test module drops only its own lines, wherever it sits: an
+/// out-of-line `#[cfg(test)] mod x;` its declaration (#2247: `dod/src/lib.rs`
+/// declares one at its top), an inline one through its closing `}`, so code
+/// after a test module in the middle of a file still counts. The same counting
+/// rule `docs/coding_standards.md` gives for the 1,000-line prompt.
 pub fn non_test_lines(path: &Path, src: &str) -> usize {
+    non_test_line_numbers(path, src).len()
+}
+
+/// The 0-based numbers of the lines [`non_test_lines`] counts, so a check can
+/// read the non-test text itself (`engine_builds.rs`): a `mod tests;` near the
+/// top means the counted lines are no longer the file's first N.
+pub fn non_test_line_numbers(path: &Path, src: &str) -> Vec<usize> {
     let rel = relative(path);
-    let file = rel.rsplit('/').next().unwrap_or(&rel);
-    if file == "tests.rs"
-        || file.ends_with("_tests.rs")
-        || rel.contains("/tests/")
-        || rel.contains("/examples/")
-    {
-        return 0;
+    if is_test_file(&rel) || rel.contains("/examples/") {
+        return Vec::new();
     }
-    let mut count = 0;
-    for line in src.lines() {
-        if line.trim_end() == "#[cfg(test)]" {
-            break;
+    kept_lines(&blank_comments_and_strings(src))
+}
+
+/// Where test code may live, as the failure message tells an author.
+pub const TEST_PLACES: &str = "a module under a top-level #[cfg(test)] (any visibility, inline or \
+                           its own file), or a tests.rs / *_tests.rs file";
+
+/// Whether `rel` is a test file as a whole: `tests.rs`, `*_tests.rs`, or
+/// anything under a `tests/` folder.
+pub fn is_test_file(rel: &str) -> bool {
+    let file = rel.rsplit('/').next().unwrap_or(rel);
+    file == "tests.rs" || file.ends_with("_tests.rs") || rel.contains("/tests/")
+}
+
+/// Whether `line` declares a module, with or without a visibility:
+/// `mod x;`, `pub(crate) mod x {`.
+pub fn declares_mod(line: &str) -> bool {
+    let rest = match line.strip_prefix("pub") {
+        Some(after) => match after.strip_prefix('(') {
+            Some(inner) => inner.split_once(')').map_or("", |(_, r)| r),
+            None => after,
+        },
+        None => line,
+    };
+    rest.trim_start().starts_with("mod ")
+}
+
+/// `code` (comments and strings already blanked) without its test modules,
+/// the lines [`kept_lines`] keeps.
+pub fn without_test_modules(code: &str) -> String {
+    let lines: Vec<&str> = code.lines().collect();
+    kept_lines(code)
+        .into_iter()
+        .map(|at| lines[at])
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The 0-based numbers of the lines of `code` (comments and strings already
+/// blanked, so line numbers still match the file as written) that are not in
+/// a test module: one under a top-level test-only cfg ([`is_test_cfg`]), with
+/// any visibility ([`declares_mod`]). An out-of-line `mod x;` drops only its
+/// own lines; an inline `mod x {` (or `mod x` with the `{` below) drops
+/// through the `}` that closes it, found by counting braces, which the
+/// blanking makes safe from a `{` in a string or comment. Everything after a
+/// test module is kept, wherever the module sits. Attributes between the cfg
+/// and the `mod` (`#[path = "x_tests.rs"]`) are dropped with it. Any other
+/// item under a test cfg (#1720's `QUEUE_TEST_LOCK` static) keeps its lines.
+/// A check can read the same lines of the file as written (`console_windows.rs`
+/// reads which program a spawn starts from its unblanked text).
+pub fn kept_lines(code: &str) -> Vec<usize> {
+    let lines: Vec<&str> = code.lines().collect();
+    let mut kept = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        // Only a cfg at column 0 starts a dropped module: the rule is for
+        // top-level test modules, and a nested one stays inside its parent.
+        if !lines[at].starts_with(char::is_whitespace) && is_test_cfg(lines[at]) {
+            let item = (at + 1..lines.len()).find(|&i| !lines[i].starts_with("#["));
+            if let Some(item) = item.filter(|&i| declares_mod(lines[i])) {
+                at = module_end(&lines, item) + 1;
+                continue;
+            }
         }
-        count += 1;
+        kept.push(at);
+        at += 1;
     }
-    count
+    kept
+}
+
+/// The line the `mod` item starting on line `item` ends on: the line of its
+/// `;` when out of line, else the line of the `}` that closes its `{`.
+fn module_end(lines: &[&str], item: usize) -> usize {
+    let mut depth = 0usize;
+    for (n, line) in lines.iter().enumerate().skip(item) {
+        for c in line.chars() {
+            match c {
+                ';' if depth == 0 => return n,
+                '{' => depth += 1,
+                '}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return n;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    lines.len().saturating_sub(1)
+}
+
+/// Whether `line` is a `#[cfg(..)]` that builds the item after it only for
+/// tests: `#[cfg(test)]`, or `#[cfg(all(test, ..))]` with no `not(`
+/// (`all(test, windows)`). `cfg(any(.., test))` builds outside tests too
+/// (`review_keys.rs`' `any(target_arch = "x86", test)` draw module is shipped
+/// code), so it is not one.
+pub fn is_test_cfg(line: &str) -> bool {
+    let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+    let Some(inner) = compact
+        .strip_prefix("#[cfg(")
+        .and_then(|r| r.strip_suffix(")]"))
+    else {
+        return false;
+    };
+    inner == "test"
+        || inner
+            .strip_prefix("all(")
+            .and_then(|r| r.strip_suffix(')'))
+            .is_some_and(|list| {
+                !list.contains("not(") && list.split(',').any(|item| item == "test")
+            })
+}
+
+/// The non-test code of a file: nothing for a test file, else the file
+/// without its test modules, comments and strings.
+pub fn non_test_code(rel: &str, src: &str) -> String {
+    if is_test_file(rel) {
+        return String::new();
+    }
+    without_test_modules(&blank_comments_and_strings(src))
 }

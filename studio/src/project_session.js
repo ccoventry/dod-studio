@@ -4,9 +4,7 @@
 // owns the queue, the take index and the Teams list; they're reassigned
 // there, so they're reached through getters and setters rather than held.
 
-import { save } from '@tauri-apps/plugin-dialog';
-import { pickPath } from './pick_path.js';
-import { whileDialogOpens } from './dialog_wait.js';
+import { pickPath, pickSaveFile } from './pick_path.js';
 import { defaultProjectsDir, readProjectFile, logFrontendEvent } from './ipc_bridge.js';
 import {
   projectSavedLine, projectOpenedLine, projectFailedLine, projectUpdatedLine, projectNewerLine,
@@ -32,6 +30,13 @@ import { STRINGS } from './strings.js';
 import { projectSaveDialogOptions, projectCopyDialogOptions, PROJECT_OPEN_FILTERS } from './project_file_type.js';
 import { createProjectOpenProgress } from './project_open_progress.js';
 import { fileNameOf } from './path_display.js';
+import { allHighlights } from './set_aside.js';
+import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
+import { unsavedTargetLine } from './unsaved_target.js';
+import { fillUnsavedPrompt } from './unsaved_prompt_dom.js';
+import { drawOverQuestion } from './themed_confirm.js';
+import { closeMovedDemosDialog } from './moved_demos_dialog.js';
+import { refuseDuringDemoJobs } from './queue_demo_jobs.js';
 
 /** How long the toasts that say where a backup went, or what a newer file's
  *  save means, stay up: long enough to read a whole path. */
@@ -42,8 +47,9 @@ const UPDATE_TOAST_MS = 12000;
  *   getDemos() the queue, replaceDemos(demos) main.js's replaceScannedDemos,
  *   loadDemos(demos) make a loaded project's demos the queue and show them,
  *   getTakeIndex()/setTakeIndex(index), getProjectTeams()/setProjectTeams(teams),
- *   checkMissingDemos(projectPath, scanPaths, { onSearched }) from
- *   project_demos.js, `onSearched` called once its folder search is done,
+ *   checkMissingDemos(projectPath, scanPaths, { onSearch, onSearched }) from
+ *   project_demos.js, `onSearch(missing)` called when its folder search
+ *   starts and `onSearched` once it is done,
  *   offerRescan() from project_rescan.js, and getReviewSettings()/
  *   setReviewSettings(raw), the Review box's HLTV pick (#828,
  *   review_hltv_picker.js), and onProjectFile(path), told each file opened
@@ -51,8 +57,13 @@ const UPDATE_TOAST_MS = 12000;
  *   loaded `.json` project to `.dodstudio` and resolves its new path or null
  *   (project_convert.js, #528); onProjectRenamed(oldPath, newPath) is told
  *   when it did. refuseDuringBatch() from batch_guard.js says why a project
- *   can't be replaced now and returns true. onStatusChange() redraws the
+ *   can't be replaced now and returns true; a queued demo's Split or Repair
+ *   holds it too (queue_demo_jobs.js, #2262). onStatusChange() redraws the
  *   tables after highlights' status changed without a click (#1345).
+ *   getDemoGroups()/setDemoGroups(raw): the demo groups' decisions
+ *   (demo_groups.js, #1646). offerCopies() from queue_covered_demos.js asks
+ *   about demos that are copies of others, and getKeptCopies()/
+ *   setKeptCopies(raw) are the ones the user kept (#1963).
  */
 export function createProjectSession({
   getDemos,
@@ -71,6 +82,11 @@ export function createProjectSession({
   onProjectRenamed = () => {},
   refuseDuringBatch = () => false,
   onStatusChange = () => {},
+  getDemoGroups = () => undefined,
+  setDemoGroups = () => {},
+  offerCopies = async () => {},
+  getKeptCopies = () => undefined,
+  setKeptCopies = () => {},
 }) {
   // The project session file last loaded or saved in this window, if any —
   // once set, "Save Session" writes straight back to it instead of asking
@@ -91,6 +107,13 @@ export function createProjectSession({
   // changes" prompt on window close. Cleared by saveProjectSession() and
   // Load Session; set by markProjectDirty() at every mutation site.
   let hasUnsavedChanges = false;
+  // Counts noteOwnChange() calls, and how many of them the file has: Save
+  // writes what Studio filled in by itself, and nothing asks about it.
+  let ownChangeCount = 0;
+  let ownChangesInFile = 0;
+  // Counts the saves, loads and new sessions, so noteSaved can tell that the
+  // file it noted is still the one the project was last the same as.
+  let fileCount = 0;
   // "Opening the project…", then the search for its missing demos, on the
   // queue's line (#958).
   const openProgress = createProjectOpenProgress();
@@ -100,7 +123,8 @@ export function createProjectSession({
   function collectAllUids() {
     const uids = [];
     getDemos().forEach(demo => {
-      (demo.streaks || []).forEach(streak => uids.push(streakUid(demo.path, streak)));
+      // Those a rescan set aside too: their takes are theirs again once found.
+      allHighlights(demo).forEach(streak => uids.push(streakUid(demo.path, streak)));
     });
     return uids;
   }
@@ -124,16 +148,21 @@ export function createProjectSession({
     return hasUnsavedChanges && hasSavableProject();
   }
 
+  /** What to know of an open project a newer build saved, or ''. */
+  function newerProjectNote() {
+    if (!currentSessionPath || !isNewerProject(openedFile)) return '';
+    return canSaveOver(openedFile) ? STRINGS.PROJECT_FILE.NEWER_TITLE : STRINGS.PROJECT_FILE.NEEDS_COPY_TITLE;
+  }
+
   function updateSessionFileIndicator() {
     const el = document.querySelector('#session-file-indicator');
     if (!el) return;
     const dirtySuffix = hasUnsavedChanges ? ' • unsaved' : '';
-    const newer = currentSessionPath && isNewerProject(openedFile);
+    const newer = newerProjectNote();
     el.classList.toggle('newer-project', !!newer);
     if (newer) {
-      const S = STRINGS.PROJECT_FILE;
-      el.textContent = `${fileNameOf(currentSessionPath)}${dirtySuffix} • ${S.MADE_WITH_NEWER}`;
-      el.title = `${currentSessionPath}\n${canSaveOver(openedFile) ? S.NEWER_TITLE : S.NEEDS_COPY_TITLE}`;
+      el.textContent = `${fileNameOf(currentSessionPath)}${dirtySuffix} • ${STRINGS.PROJECT_FILE.MADE_WITH_NEWER}`;
+      el.title = `${currentSessionPath}\n${newer}`;
     } else if (currentSessionPath) {
       const filename = fileNameOf(currentSessionPath) || currentSessionPath;
       el.textContent = filename + dirtySuffix;
@@ -151,6 +180,30 @@ export function createProjectSession({
     changeCount += 1;
     hasUnsavedChanges = true;
     updateSessionFileIndicator();
+  }
+
+  /** For what Studio fills in by itself (how a demo from an older project
+   *  ends, #1972): the user changed nothing, so it isn't a change to ask about
+   *  on close, but Save must not answer that there is nothing to write. */
+  function noteOwnChange() {
+    ownChangeCount += 1;
+  }
+
+  /**
+   * For a change that may undo itself (a scan whose demos are all left out,
+   * #1963). Returns `takeBack(marks)`: puts back the saved state noted here
+   * when `marks` markProjectDirty() calls, the caller's own, are the only ones
+   * since. Anything else marked, saved, loaded or started meanwhile leaves
+   * the project as it is.
+   */
+  function noteSaved() {
+    const wasSaved = !hasUnsavedChanges;
+    const [changes, files] = [changeCount, fileCount];
+    return (marks) => {
+      if (!wasSaved || fileCount !== files || changeCount !== changes + marks) return;
+      hasUnsavedChanges = false;
+      updateSessionFileIndicator();
+    };
   }
 
   // The project's record of its rendered videos (#1264): kept current as
@@ -171,10 +224,10 @@ export function createProjectSession({
         logFrontendEvent(projectNeedsCopyLine(currentSessionPath));
         return null;
       }
-      return whileDialogOpens(() => save(projectCopyDialogOptions(currentSessionPath)));
+      return pickSaveFile(projectCopyDialogOptions(currentSessionPath));
     }
-    return currentSessionPath || whileDialogOpens(async () =>
-      save(projectSaveDialogOptions(await defaultProjectsDir())));
+    return currentSessionPath || pickSaveFile(async () =>
+      projectSaveDialogOptions(await defaultProjectsDir()));
   }
 
   // The first save in a newer format: the one-time summary, in the log
@@ -197,7 +250,7 @@ export function createProjectSession({
       if (quiet || !(err instanceof ProjectFileError)) throw err;
       logFrontendEvent(projectFailedLine('save the project', path, err.message));
       showToast(err.message, 'error', UPDATE_TOAST_MS);
-      const copy = await whileDialogOpens(() => save(projectCopyDialogOptions(path)));
+      const copy = await pickSaveFile(projectCopyDialogOptions(path));
       if (!copy) return null;
       return { filePath: copy, raised: await saveProjectFile(copy, projectFile) };
     }
@@ -218,7 +271,7 @@ export function createProjectSession({
     // "saved" toast, but still report success so callers that gate on the
     // return value (Clear All's Save-First, the close-window prompt) treat
     // this the same as an actual save rather than a failure.
-    if (!hasUnsavedChanges) {
+    if (!hasUnsavedChanges && ownChangesInFile === ownChangeCount) {
       if (!quiet) showToast(STRINGS.MAIN.ALREADY_SAVED, 'info');
       return true;
     }
@@ -226,6 +279,7 @@ export function createProjectSession({
       const target = await saveTarget(quiet);
       if (!target) return false;
       const changesInThisSave = changeCount;
+      const ownChangesInThisSave = ownChangeCount;
 
       // No HLAE or hl.exe path: those are this PC's settings, not the
       // project's, and a project carrying them switched them on every open.
@@ -248,6 +302,10 @@ export function createProjectSession({
         teams: getProjectTeams(),
         // Whose highlights an HLTV demo's review plays (#828).
         review: getReviewSettings(),
+        // Which split halves to keep as one (#1646); left out when none.
+        demoGroups: getDemoGroups(),
+        // Copies of other demos the user chose to keep (#1963); left out when none.
+        keptCopies: getKeptCopies(),
         // Kept for older-file/older-version compatibility — nothing on the
         // reading side branches on it any more (Quick-Clip mode is gone).
         mode: 'workspace'
@@ -258,6 +316,8 @@ export function createProjectSession({
       currentSessionPath = filePath;
       // A mark that landed during the write isn't in the file.
       hasUnsavedChanges = changeCount !== changesInThisSave;
+      ownChangesInFile = ownChangesInThisSave;
+      fileCount += 1;
       updateSessionFileIndicator();
       logFrontendEvent(projectSavedLine(filePath, getDemos().length));
       if (!quiet) {
@@ -282,15 +342,26 @@ export function createProjectSession({
 
   document.querySelector('#save-project-btn')?.addEventListener('click', () => saveProjectSession());
 
+  /** Whether something running holds this project open: a capture batch
+   *  (batch_guard.js), or a queued demo's Split or Repair, which would scan
+   *  what it wrote into the next project and carry this one's work onto it
+   *  (#2262, queue_demo_jobs.js). The one that holds it says so with a
+   *  toast; true means stop. */
+  function refuseReplace() {
+    return refuseDuringBatch() || refuseDuringDemoJobs();
+  }
+
   // Loading replaces currentScannedDemos/takeIndex wholesale — same
   // data-loss risk as closing the window, so it gets the same prompt
   // before that happens, reusing the same modal. False on Cancel; 'save'
   // already wrote the file inside the modal's Save button handler, and
   // 'discard' loads over it either way.
   async function confirmReplaceProject() {
-    if (refuseDuringBatch()) return false;
+    if (refuseReplace()) return false;
     if (!needsSavePrompt()) return true;
-    return !!(await requestUnsavedChangesConfirmation());
+    if (!(await requestUnsavedChangesConfirmation())) return false;
+    // Split all or Repair all may have started a job while the prompt was up.
+    return !refuseDuringDemoJobs();
   }
 
   // Set from Load Session's click or Open Recent until the unsaved-changes
@@ -325,7 +396,9 @@ export function createProjectSession({
       choosing = false;
       loadProjectBtn.disabled = false;
     }
-    if (selected) await loadProjectFile(selected);
+    // Asked again: Split all or Repair all may have started a job while the
+    // dialog was up.
+    if (selected && !refuseDuringDemoJobs()) await loadProjectFile(selected);
   });
 
   /** Opens the project at `path` as Load Session would once its file is
@@ -378,7 +451,17 @@ export function createProjectSession({
    * mark counted is someone else's (an edit made while it awaited), so
    * nothing is saved. Resolves `{ result, saved }`.
    */
-  async function saveIfOnlyChange(change, { madeChange = () => true } = {}) {
+  // One at a time: two of these running together each count the other's mark
+  // as someone else's edit, and neither saves (#1984).
+  let autoChangeQueue = Promise.resolve();
+
+  function saveIfOnlyChange(change, options) {
+    const run = autoChangeQueue.then(() => saveIfOnlyChangeNow(change, options));
+    autoChangeQueue = run.catch(() => {}); // the caller gets the rejection; the queue only waits for the end
+    return run;
+  }
+
+  async function saveIfOnlyChangeNow(change, { madeChange = () => true } = {}) {
     const cleanBefore = !hasUnsavedChanges;
     const changesBefore = changeCount;
     const result = await change();
@@ -387,12 +470,27 @@ export function createProjectSession({
     return { result, saved: !!saved };
   }
 
+  // How many opens are under way, every question an open asks included.
+  let opensRunning = 0;
+
+  // openProjectFile, counted for isOpening(). The list of moved demos is about
+  // the project being replaced, so it closes first (#1964).
+  async function loadProjectFile(...args) {
+    opensRunning += 1;
+    closeMovedDemosDialog();
+    try {
+      return await openProjectFile(...args);
+    } finally {
+      opensRunning -= 1;
+    }
+  }
+
   // Reads and applies a project file: the half of Load Session after the
   // picker. Resolves whether it loaded. `quiet`, for Rescan Recent Sessions
   // working through each one (#938): no toasts, no move to the top of Open
   // Recent, no missing-demo search and no rescan offer (it rescans them
   // itself). `rescanOffer: false` leaves out only the offer.
-  async function loadProjectFile(selected, { quiet = false, rescanOffer = !quiet } = {}) {
+  async function openProjectFile(selected, { quiet = false, rescanOffer = !quiet } = {}) {
     openProgress.opening();
     try {
       const opened = openProjectText(await readProjectFile(selected));
@@ -403,6 +501,8 @@ export function createProjectSession({
       if (newerNoticePending) logFrontendEvent(projectNewerLine(selected, opened.schema, Object.keys(opened.unknownKeys).length));
       currentSessionPath = selected;
       hasUnsavedChanges = false;
+      ownChangesInFile = ownChangeCount;
+      fileCount += 1;
       updateSessionFileIndicator();
       if (!quiet) onProjectFile(selected);
       // Load Session is reachable from any tab (#122) — jump to Studio
@@ -420,18 +520,15 @@ export function createProjectSession({
       attachCaptures(takeIndex, data.takeCaptures);
       attachRenders(takeIndex, data.takeRenders);
       setTakeIndex(takeIndex);
-      // Deliberately verbose: this is the only place takeIndex is ever
-      // populated from disk, so logging it here — with exactly what
-      // came out of the file, before anything else touches it — is
-      // what makes it possible to prove a later auto-Rendered flip
-      // came from this loaded data and not a leftover in-memory state.
-      console.log(`[take-index] Loaded from ${selected}: ${Object.keys(takeIndex).length} take(s)`, takeIndex);
       // Tolerant the same way: a project saved before the Teams list
       // (#445) has no `teams`, and loads with none named or merged.
       setProjectTeams(normalizeProjectTeams(data.teams));
       // A project saved before #828 has no `review`: the HLTV box goes
       // back to its default, nobody picked.
       setReviewSettings(data.review);
+      // A project saved before #1646 has no `demoGroups`: nothing decided.
+      setDemoGroups(data.demoGroups);
+      setKeptCopies(data.keptCopies);
       if (data.demos) {
         // timeline_string is a derived field, saved as a convenience
         // snapshot rather than the source of truth — recompute it from
@@ -441,7 +538,7 @@ export function createProjectSession({
         // text got baked in at save time.
         data.demos.forEach(demo => (demo.streaks || []).forEach(updateStreakVisuals));
         // A project saved before #573 holds other players' highlights
-        // the table never showed; a new scan lists the recorder's alone.
+        // the list never showed; a new scan lists the recorder's alone.
         data.demos.forEach(dropOtherPlayersSavedStreaks);
         // Before the demos load: the grouping they start takes the line.
         openProgress.opened(STRINGS.MAIN.projectOpenedLine(data.demos.length));
@@ -449,13 +546,16 @@ export function createProjectSession({
         loadDemos(data.demos);
         if (!quiet) {
           showToast(STRINGS.MAIN.loadedDemosToast(data.demos.length), 'success');
-          openProgress.searching();
-          await checkMissingDemos(selected, data.scanPaths || [], { onSearched: () => openProgress.searched() });
+          const onSearch = openProgress.searching();
+          await checkMissingDemos(selected, data.scanPaths || [], { onSearch, onSearched: () => openProgress.searched() });
           openProgress.searched();
         }
         // After the missing check: a demo it relocates can be rescanned,
         // one still missing can't.
         if (rescanOffer) await offerRescan();
+        // After both: copies are told by a current scan, and one whose file
+        // is missing stands in for nothing.
+        if (!quiet) await offerCopies();
       }
       refreshTeamsPane();
       // In the background: the project is usable while the take folders answer.
@@ -470,7 +570,12 @@ export function createProjectSession({
       openProgress.opened();
       openProgress.searched();
     }
-    await switchToDodstudio(selected);
+    // Not for a quiet open (Rescan Recent Sessions, #1663): the question would
+    // stop the batch, and a switch renames the session it is about to save.
+    // The session reopened at the end still asks.
+    // Nor once another project was opened while this one's questions were up:
+    // the switch would point that one's saves at this file.
+    if (!quiet && currentSessionPath === selected) await switchToDodstudio(selected);
     return true;
   }
 
@@ -496,11 +601,14 @@ export function createProjectSession({
   // queue it started from (#938): it asked before it began, and what's open
   // now is a session it chose not to save.
   async function newSession({ quiet = false } = {}) {
-    if (!quiet && refuseDuringBatch()) return;
+    if (!quiet && refuseReplace()) return;
     if (!quiet && needsSavePrompt()) {
       const outcome = await requestUnsavedChangesConfirmation();
       if (!outcome) return; // Cancel — abort, keep current state
+      // Split all or Repair all may have started a job while the prompt was up.
+      if (refuseDuringDemoJobs()) return;
     }
+    closeMovedDemosDialog();
     replaceDemos([]);
     currentSessionPath = null;
     openedFile = null;
@@ -508,8 +616,12 @@ export function createProjectSession({
     setTakeIndex({});
     setProjectTeams(emptyProjectTeams());
     setReviewSettings(null);
+    setDemoGroups(null);
+    setKeptCopies(null);
     refreshTeamsPane();
     hasUnsavedChanges = false;
+    ownChangesInFile = ownChangeCount;
+    fileCount += 1;
     updateSessionFileIndicator();
     if (quiet) return;
     logFrontendEvent(NEW_SESSION_LINE);
@@ -527,42 +639,64 @@ export function createProjectSession({
   let pendingUnsavedChangesResolve = null;
   const unsavedChangesModal = document.querySelector('#unsaved-changes-modal');
 
-  function requestUnsavedChangesConfirmation() {
-    if (unsavedChangesModal) unsavedChangesModal.style.display = 'flex';
-    return new Promise(resolve => { pendingUnsavedChangesResolve = resolve; });
+  // The line saying what Save would do: the loaded project file, a copy of
+  // it when this build can't save over it, or that there is no project yet.
+  function saveTargetLine() {
+    return unsavedTargetLine(currentSessionPath, { needsCopy: !canSaveOver(openedFile) });
+  }
+
+  // `closing`: the prompt guards closing Studio, so it says "Close"; for every
+  // other caller it says "Save" / "Don't Save". A request made while a prompt
+  // is open answers the first as Cancel, so its caller is not left waiting.
+  function requestUnsavedChangesConfirmation({ closing = false } = {}) {
+    if (pendingUnsavedChangesResolve) logFrontendEvent(STRINGS.UNSAVED_CHANGES_MODAL.DROPPED_LOG);
+    pendingUnsavedChangesResolve?.(false);
+    if (unsavedChangesModal) {
+      fillUnsavedPrompt({ closing, projectPath: currentSessionPath, needsCopy: !canSaveOver(openedFile) });
+      drawOverQuestion(unsavedChangesModal);
+      unsavedChangesModal.style.display = 'flex';
+    }
+    // Before the focus moves, which runs the left field's change handler.
+    const answer = new Promise(resolve => { pendingUnsavedChangesResolve = resolve; });
+    takeDialogFocus(unsavedChangesModal);
+    return answer;
+  }
+
+  function closeUnsavedPrompt(outcome) {
+    unsavedChangesModal.style.display = 'none';
+    const resolve = pendingUnsavedChangesResolve;
+    pendingUnsavedChangesResolve = null;
+    returnDialogFocus(unsavedChangesModal);
+    resolve?.(outcome);
   }
 
   if (unsavedChangesModal) {
-    document.querySelector('#unsaved-changes-cancel-btn')?.addEventListener('click', () => {
-      unsavedChangesModal.style.display = 'none';
-      pendingUnsavedChangesResolve?.(false);
-      pendingUnsavedChangesResolve = null;
-    });
-    document.querySelector('#unsaved-changes-discard-btn')?.addEventListener('click', () => {
-      unsavedChangesModal.style.display = 'none';
-      pendingUnsavedChangesResolve?.('discard');
-      pendingUnsavedChangesResolve = null;
-    });
+    document.querySelector('#unsaved-changes-cancel-btn')?.addEventListener('click', () => closeUnsavedPrompt(false));
+    document.querySelector('#unsaved-changes-discard-btn')?.addEventListener('click', () => closeUnsavedPrompt('discard'));
     document.querySelector('#unsaved-changes-save-btn')?.addEventListener('click', async () => {
       const saved = await saveProjectSession();
       if (!saved) return; // Save-As cancelled/failed — leave the modal open
-      unsavedChangesModal.style.display = 'none';
-      pendingUnsavedChangesResolve?.('save');
-      pendingUnsavedChangesResolve = null;
+      closeUnsavedPrompt('save');
     });
   }
 
   return {
     markProjectDirty,
+    noteSaved,
+    noteOwnChange,
     saveProjectSession,
     needsSavePrompt,
+    newerProjectNote,
     requestUnsavedChangesConfirmation,
+    saveTargetLine,
     openProject,
     confirmReplaceProject,
     loadProjectFile,
     newSession,
     /** The open session's file, or null when none is. */
     currentPath: () => currentSessionPath,
+    /** Whether a project is being opened, up to its last question's answer. */
+    isOpening: () => opensRunning > 0,
     saveIfOnlyChange,
   };
 }

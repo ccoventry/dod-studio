@@ -121,13 +121,18 @@ pub fn seed_entry(
     file_info: &analysis::cache::FileInfo,
     analysis: &analysis::Analysis,
 ) {
-    let _ = analysis::cache::store(root, copy, file_info, analysis);
+    // `copy` is a whole file Studio wrote (`save_copy` renames it into
+    // place), not one being read, so its stamp now is its final one.
+    let Some(read) = analysis::cache::DemoRead::now(copy, file_info) else {
+        return;
+    };
+    let _ = analysis::cache::store(root, copy, &read, analysis);
 }
 
 /// Whether `copy`, about to be played for `original`, needs [`seed_analysis`]
 /// again: it has no current entry, or its entry names another file. The copy
-/// is keyed by the original's size and header, so an original that moved, or
-/// an identical file in another folder, plays the same copy, and the entry
+/// is keyed by the original's size, header and end, so an original that moved,
+/// or an identical file in another folder, plays the same copy, and the entry
 /// must name the one played now for `copy_origin` to find it. An entry that
 /// names what `original`'s own entry names counts as seeded too: a converted
 /// copy of a trimmed copy is played for the trimmed copy, whose entry (and so
@@ -370,7 +375,13 @@ mod tests {
         let mut analysis = analysis::Analysis::default();
         analysis.demo_info.peak_packet_entities = Some(300);
         let info = analysis::cache::FileInfo::of(&original).unwrap();
-        analysis::cache::store(&root, &original, &info, &analysis).unwrap();
+        analysis::cache::store(
+            &root,
+            &original,
+            &analysis::cache::DemoRead::now(&original, &info).unwrap(),
+            &analysis,
+        )
+        .unwrap();
 
         seed_analysis(&root, &original, &copy, Some(246));
 
@@ -388,7 +399,13 @@ mod tests {
             std::fs::create_dir_all(demo.parent().unwrap()).unwrap();
             std::fs::write(demo, b"HLDEMO\0\0 same bytes").unwrap();
             let info = analysis::cache::FileInfo::of(demo).unwrap();
-            analysis::cache::store(&root, demo, &info, &analysis::Analysis::default()).unwrap();
+            analysis::cache::store(
+                &root,
+                demo,
+                &analysis::cache::DemoRead::now(demo, &info).unwrap(),
+                &analysis::Analysis::default(),
+            )
+            .unwrap();
         }
         let copy = dir.join("copies").join("k").join("a_p48.dem");
         save_copy(&copy, b"HLDEMO\0\0 copy").unwrap();
@@ -410,7 +427,13 @@ mod tests {
         let original = dir.join("lennon.dem");
         std::fs::write(&original, b"HLDEMO\0\0 original").unwrap();
         let info = analysis::cache::FileInfo::of(&original).unwrap();
-        analysis::cache::store(&root, &original, &info, &analysis::Analysis::default()).unwrap();
+        analysis::cache::store(
+            &root,
+            &original,
+            &analysis::cache::DemoRead::now(&original, &info).unwrap(),
+            &analysis::Analysis::default(),
+        )
+        .unwrap();
         let trimmed = dir.join("trimmed").join("k").join("lennon_trimmed.dem");
         save_copy(&trimmed, b"HLDEMO\0\0 trimmed").unwrap();
         seed_analysis(&root, &original, &trimmed, None);
@@ -425,7 +448,13 @@ mod tests {
         assert!(!needs_seed(&root, &trimmed, &converted));
         // Once the trimmed copy names something else, it is seeded again.
         let own = analysis::cache::FileInfo::of(&trimmed).unwrap();
-        analysis::cache::store(&root, &trimmed, &own, &analysis::Analysis::default()).unwrap();
+        analysis::cache::store(
+            &root,
+            &trimmed,
+            &analysis::cache::DemoRead::now(&trimmed, &own).unwrap(),
+            &analysis::Analysis::default(),
+        )
+        .unwrap();
         assert!(needs_seed(&root, &trimmed, &converted));
     }
 

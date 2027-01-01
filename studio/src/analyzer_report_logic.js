@@ -1,12 +1,12 @@
 // analyzer_report_logic.js
 // Pure helpers of the Demo Analyzer's report tabs: team colours and labels,
-// durations, clock text, mortality spans. No DOM, no Tauri, so the web
-// analyzer can share them (#238) and Vitest can pin their output.
+// durations, clock text, mortality spans. No DOM, no Tauri: the web
+// analyzer shares them (#238) and Vitest pins their output.
 
-import { STRINGS } from './strings.js';
+import { ANALYZER_STRINGS as STRINGS } from './strings/analyzer.js';
 import { durationText } from './time_format.js';
 
-export const TEAM_COLORS = {
+const TEAM_COLORS = {
   Allies: '#4caf50',
   British: '#daa520',
   Axis: '#e05252',
@@ -33,7 +33,7 @@ export function formatDuration(totalSecs) {
 
 /** Playback shorter than this is a damaged copy's frames (all ~0 s), not a
  *  length: no real demo plays under a second. */
-export const MIN_PLAYBACK_SECS = 1;
+const MIN_PLAYBACK_SECS = 1;
 
 /** How long the demo plays in the game's demo player, in seconds, or null
  *  when its frames carry no time (a damaged copy whose frame times are all
@@ -64,6 +64,15 @@ export function playerClientId(player) {
   return isConnected(player) ? player.connection.Connected.client_id : null;
 }
 
+/**
+ * Each life's length in seconds, from a player's cached `mortality` changes:
+ * each death is paired with the spawn before it. The rules are the analyzer's
+ * (`tally_lives` in analysis/src/mortality.rs), so Studio's report and
+ * dod-studio-cli agree (#2251): a second spawn before a death keeps the first,
+ * a death with no spawn starts no life, and a death stamped before its spawn
+ * is left out. The analyzer's list alternates Alive and Dead today, so these
+ * rules keep the two implementations in step rather than changing any report.
+ */
 export function mortalityLifespans(mortality) {
   if (!mortality || mortality.length === 0) return [];
   const spans = [];
@@ -71,7 +80,7 @@ export function mortalityLifespans(mortality) {
   for (const change of mortality) {
     const [time, state] = change;
     const secs = durSecs(time.viewdemo_offset);
-    if (state === 'Alive') aliveAt = secs;
+    if (state === 'Alive') aliveAt ??= secs;
     else if (state === 'Dead' && aliveAt !== null) {
       if (secs >= aliveAt) spans.push(secs - aliveAt);
       aliveAt = null;

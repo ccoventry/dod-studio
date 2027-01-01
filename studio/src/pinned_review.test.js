@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { pinnedReviewAction, foldersToUnpin, offerPinnedReview, getPinnedReviewed, setPinnedReviewed } from './pinned_review.js';
 
 describe('pinnedReviewAction (#533)', () => {
@@ -48,6 +48,55 @@ describe('offerPinnedReview without pins', () => {
 
   it('reads a missing setting as not run yet', () => {
     setPinnedReviewed(undefined);
+    expect(getPinnedReviewed()).toBe(false);
+  });
+});
+
+describe('offerPinnedReview with another dialog open', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** A page the list can open on; `opened` holds what was put on it. */
+  function page() {
+    const opened = [];
+    const element = () => ({
+      style: {}, dataset: {}, append: () => {}, remove: () => {}, addEventListener: (_, click) => click(),
+    });
+    vi.stubGlobal('document', { createElement: element, body: { append: (el) => opened.push(el.id) } });
+    return opened;
+  }
+
+  /** Runs the offer with a dialog open for `waits` looks; `onWait(n)` runs at
+   *  each. Resolves what was on the page at each wait and at the end. */
+  async function offerBehindDialog({ waits, onWait = () => {}, ...app }) {
+    const opened = page();
+    setPinnedReviewed(false);
+    let waited = 0;
+    const openedWhileWaiting = [];
+    await offerPinnedReview({
+      getPinned: () => ['D:/demos'],
+      unpin: async () => {},
+      persist: async () => {},
+      dialogOpen: () => waited < waits,
+      wait: async () => { openedWhileWaiting.push(...opened); waited += 1; onWait(waited); },
+      ...app,
+    });
+    return { opened, openedWhileWaiting, waited };
+  }
+
+  it('the list waits until that dialog closes', async () => {
+    const { opened, openedWhileWaiting, waited } = await offerBehindDialog({ waits: 3 });
+    expect(waited).toBe(3);
+    expect(openedWhileWaiting).toEqual([]);
+    expect(opened).toEqual(['pinned-review-modal']);
+    expect(getPinnedReviewed()).toBe(true);
+  });
+
+  it('Setup opened meanwhile leaves the list for the next launch', async () => {
+    let setupOpen = false;
+    const { opened } = await offerBehindDialog({
+      waits: 2, onWait: () => { setupOpen = true; }, isSetupOpen: () => setupOpen,
+    });
+    expect(opened).toEqual([]);
     expect(getPinnedReviewed()).toBe(false);
   });
 });

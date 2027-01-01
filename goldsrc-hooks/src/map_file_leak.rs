@@ -50,8 +50,10 @@
 //! or plays, only gives back memory the game never uses again.
 //! `GOLDSRC_HOOKS_MAP_FILE_LEAK_FIX=0` turns it off for a session.
 
-// The hook only installs in the 32-bit game; host builds compile it for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the hook is 32-bit only")
+)]
 
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering};

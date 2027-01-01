@@ -153,9 +153,8 @@ pub fn obs_test_watch_start(
     };
     let port = if port == 0 { 4455 } else { port };
     // The last clip's frame times must not pass for this one's.
-    if let Some(file) = bench::frame_times_file() {
-        let _ = std::fs::remove_file(file);
-    }
+    // Best-effort: a file already gone is the outcome wanted.
+    let _ = std::fs::remove_file(bench::frame_times_file());
     let watch = StatsWatch::start(format!("ws://{host}:{port}"), password);
     *lock_or_recover(&state.watch) = Some(watch);
 }
@@ -173,7 +172,7 @@ pub struct ObsTestResult {
 
 /// The game's frame times for the clip just recorded at `obs_fps`.
 fn read_game_frames(obs_fps: i32) -> Option<GameFrames> {
-    let text = std::fs::read_to_string(bench::frame_times_file()?).ok()?;
+    let text = std::fs::read_to_string(bench::frame_times_file()).ok()?;
     GameFrames::from_file_text(&text, obs_fps)
 }
 
@@ -183,6 +182,24 @@ fn read_game_frames(obs_fps: i32) -> Option<GameFrames> {
 pub async fn obs_test_analyze(
     app: tauri::AppHandle,
     state: tauri::State<'_, ObsTestManager>,
+    take_folder: String,
+    ffmpeg_path: Option<String>,
+    obs_fps: i32,
+) -> Result<ObsTestResult, String> {
+    let started = std::time::Instant::now();
+    let result = analyze_take(app, &state, take_folder, ffmpeg_path, obs_fps).await;
+    let secs = started.elapsed().as_secs_f64();
+    native::log_markdown(&match &result {
+        Ok(r) => crate::messages::obs_test::analyze_ended(r.verdict.level, r.verdict.cause, secs),
+        Err(e) => crate::messages::obs_test::analyze_failed(e),
+    });
+    result
+}
+
+/// The work of [`obs_test_analyze`], which logs its end.
+async fn analyze_take(
+    app: tauri::AppHandle,
+    state: &ObsTestManager,
     take_folder: String,
     ffmpeg_path: Option<String>,
     obs_fps: i32,
@@ -202,7 +219,8 @@ pub async fn obs_test_analyze(
             .map_err(|e| e.to_string())?
     }
     .ok_or_else(|| crate::messages::obs_test_no_video(&folder))?;
-    let ffmpeg = crate::render_manager::resolve_ffmpeg(ffmpeg_path.as_ref());
+    native::log_markdown(&crate::messages::obs_test::analyze_started(video.display()));
+    let ffmpeg = crate::render_live_ffmpeg::resolve_ffmpeg(ffmpeg_path.as_ref());
     let cancel = Arc::clone(&state.cancel);
     let emitter = app.clone();
     let mut progress = move |done: u64, total: u64| {
@@ -252,14 +270,27 @@ fn test_session_folder(take_folder: &Path) -> Option<PathBuf> {
 #[tauri::command]
 pub async fn obs_test_delete_take(take_folder: String) -> Result<(), String> {
     let folder = test_session_folder(Path::new(&take_folder))
-        .ok_or_else(|| crate::messages::obs_test_not_a_test_folder(&take_folder))?;
-    tokio::task::spawn_blocking(move || match std::fs::remove_dir_all(&folder) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(crate::messages::obs_test_delete_failed(&folder, e)),
-    })
-    .await
-    .map_err(|e| e.to_string())?
+        .ok_or_else(|| crate::messages::obs_test_not_a_test_folder(&take_folder));
+    let result = match folder {
+        Ok(folder) => {
+            let shown = folder.display().to_string();
+            let result =
+                tokio::task::spawn_blocking(move || match std::fs::remove_dir_all(&folder) {
+                    Ok(()) => Ok(()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    Err(e) => Err(crate::messages::obs_test_delete_failed(&folder, e)),
+                })
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r);
+            (shown, result)
+        }
+        Err(e) => (take_folder, Err(e)),
+    };
+    native::log_markdown(&crate::messages::obs_test::delete_logged(
+        &result.0, &result.1,
+    ));
+    result.1
 }
 
 #[cfg(test)]

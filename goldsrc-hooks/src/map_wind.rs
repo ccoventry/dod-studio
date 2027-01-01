@@ -238,12 +238,6 @@ fn level_name() -> Option<&'static [u8]> {
     (!name.is_empty()).then_some(name)
 }
 
-fn fnv1a(bytes: &[u8]) -> u32 {
-    bytes.iter().fold(0x811c_9dc5_u32, |h, &b| {
-        (h ^ b as u32).wrapping_mul(0x0100_0193)
-    })
-}
-
 fn now_ms() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
@@ -270,7 +264,7 @@ fn log_map_wind() {
     let (Some(wind), Some(name)) = (map_wind(), level_name()) else {
         return;
     };
-    let (bits, hash) = (pack(wind), fnv1a(name));
+    let (bits, hash) = (pack(wind), analysis::fnv1a::fnv1a32(&[name]));
     if LOGGED_WIND.load(Ordering::Relaxed) == bits && LOGGED_LEVEL.load(Ordering::Relaxed) == hash {
         return;
     }
@@ -295,7 +289,8 @@ fn changed_value() -> Option<(usize, String)> {
     if ptr.is_null() {
         return None;
     }
-    // Safety: a registered cvar lives for the session.
+    // Safety: a registered cvar lives until the client shuts down, when
+    // `ptr` is null.
     let string = unsafe { (*ptr).string };
     if string.is_null() || SEEN_STRING.load(Ordering::Relaxed) == string as usize {
         return None;
@@ -329,7 +324,7 @@ pub fn status_line() -> Option<String> {
 
 fn give_up(why: &str) {
     GAVE_UP.store(true, Ordering::Relaxed);
-    crate::commands::console_print(&format!("{NAME}: not applied -- {why}\n"));
+    crate::commands::console_notice(&format!("{NAME} not applied -- {why}\n"));
     unsafe { crate::debug::report(&format!("map_wind: {why}")) };
 }
 

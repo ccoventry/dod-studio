@@ -9,6 +9,7 @@
 
 import { demOpenWithStatus, setDemOpenWith } from './ipc_bridge.js';
 import { normalizeDemTarget } from './launch_files.js';
+import { setSelectKeeping, selectValueKeeping } from './select_keep.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
@@ -25,9 +26,14 @@ export function getDemOpenTarget() {
   return normalizeDemTarget(document.querySelector('#config-dem-open-target')?.value);
 }
 
+/** What the settings file saves: a target a newer Studio wrote stays until
+ *  the user picks one (#1580); `getDemOpenTarget` is what opening a demo uses. */
+export function savedDemOpenTarget() {
+  return selectValueKeeping(document.querySelector('#config-dem-open-target'), getDemOpenTarget());
+}
+
 export function applyDemOpenTarget(raw) {
-  const el = document.querySelector('#config-dem-open-target');
-  if (el) el.value = normalizeDemTarget(raw);
+  setSelectKeeping(document.querySelector('#config-dem-open-target'), raw, normalizeDemTarget(raw));
 }
 
 /** @param {object} app  onSettingsChange() saves the settings file. */

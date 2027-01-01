@@ -6,7 +6,7 @@
 // what a demo or a highlight is.
 
 /** Gap kept between the menu and the window edge. */
-export const VIEWPORT_MARGIN = 4;
+const VIEWPORT_MARGIN = 4;
 
 /**
  * Where a menu of `size` goes when asked for `at`, so all of it stays inside

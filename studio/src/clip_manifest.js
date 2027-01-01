@@ -13,9 +13,9 @@ import { streakUid } from './take_index.js';
 
 /** What `format` says, so a reader can tell the file is one of these. */
 export const MANIFEST_FORMAT = 'dodstudio-clip-manifest';
-export const MANIFEST_VERSION = 1;
+const MANIFEST_VERSION = 1;
 /** The end of a manifest's file name: `<edl name>.dodstudio.json`. */
-export const MANIFEST_SUFFIX = '.dodstudio.json';
+const MANIFEST_SUFFIX = '.dodstudio.json';
 
 /** The manifest's path for an EDL saved at `edlPath`: beside it, the same
  *  name with `.txt` (or `.edl`, if typed) swapped for MANIFEST_SUFFIX. */

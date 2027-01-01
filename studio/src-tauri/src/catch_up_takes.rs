@@ -16,12 +16,14 @@
 //   (`take_length::is_unfinished_take`), for when the log is gone.
 // - OBS mode's take state (`obs::take_state`): Studio drives OBS, so a
 //   recording Studio never stopped (it closed mid-clip, while the game went
-//   on) and a late start are known only from what it wrote down.
+//   on), a late start and a recording that never started (#2271) are known
+//   only from what it wrote down.
 //
 // Each marks a take not captured, not renderable and left on disk, as a
 // watched batch does.
 
-use crate::capture_manager::{CaptureManifest, CutBy, Records, VerifiedBlock, mark_cut_short};
+use crate::capture_manager::{CaptureManifest, CutBy, Records, VerifiedBlock};
+use crate::clip_verdicts::mark_cut_short;
 use native::capture_engine::clip_verdict::demo_ordinals;
 use native::log_markdown;
 use native::obs::{Marker, MarkerKind};
@@ -117,6 +119,57 @@ fn replay(run: &[Marker], manifest: &CaptureManifest, demos: &[u32]) -> Option<R
     (starts > 0).then_some(records)
 }
 
+/// Rewrites `manifest` so each block whose take isn't where it says points
+/// at the folder of the same name where it is: through the block's own
+/// link, when it is still beside the game and leads into this batch's
+/// session folder (link names repeat in every batch, so a later batch's
+/// link leads to its own takes), or under another session folder of the
+/// batch. A clip sent to another drive (#1489) has its manifest file
+/// rewritten a moment later; Studio closing in between leaves the file
+/// naming the drive it left. Logs how many it followed, and returns it.
+pub(crate) fn follow_moved_takes(manifest: &mut CaptureManifest) -> usize {
+    let sessions: Vec<std::path::PathBuf> = manifest
+        .blocks
+        .iter()
+        .filter_map(|b| b.take_folder.parent().map(Path::to_path_buf))
+        .fold(Vec::new(), |mut seen, p| {
+            if !seen.contains(&p) {
+                seen.push(p);
+            }
+            seen
+        });
+    let mut found = 0;
+    for block in &mut manifest.blocks {
+        let Some(link) = &block.route_link else {
+            continue;
+        };
+        if block.take_folder.is_dir() {
+            continue;
+        }
+        let Some(name) = block.take_folder.file_name().map(ToOwned::to_owned) else {
+            continue;
+        };
+        let through_link = native::sys::junction::target(link)
+            .filter(|t| t.file_name() == Some(std::ffi::OsStr::new(&manifest.session_id)));
+        let here = through_link
+            .iter()
+            .chain(&sessions)
+            .map(|session| session.join(&name))
+            .find(|folder| folder.is_dir());
+        if let Some(here) = here {
+            block.take_folder = here;
+            found += 1;
+        }
+    }
+    if found > 0 {
+        log_markdown(&crate::messages::catch_up::moved_takes_found(
+            &manifest.session_id,
+            found,
+        ));
+    }
+    found
+}
+
 /// Marks the clip the game was recording when it closed, as its console log
 /// tells (`records_in`). Returns how many takes it marked (0 or 1).
 pub(crate) fn apply_console_log(
@@ -174,6 +227,28 @@ pub(crate) fn apply_unfinished_takes(
     marked
 }
 
+/// Marks each clip whose OBS recording did not start (#2271) not captured,
+/// whatever its folder holds, from the state the session kept beside it
+/// (`obs::take_state`). Runs before `apply_console_log`, so a clip the game
+/// was playing unrecorded when it closed is not also called cut short with
+/// a partial take. Returns how many it marked.
+pub(crate) fn apply_obs_not_recorded(
+    manifest: &CaptureManifest,
+    blocks: &mut [VerifiedBlock],
+) -> usize {
+    let mut marked = 0;
+    for (v, block) in blocks.iter_mut().zip(&manifest.blocks) {
+        if !v.captured || v.rendered {
+            continue;
+        }
+        if native::obs::take_state::read(&block.take_folder).is_some_and(|s| s.not_recorded) {
+            crate::clip_verdicts::mark_one_not_recorded(v);
+            marked += 1;
+        }
+    }
+    marked
+}
+
 /// Marks each OBS take Studio never stopped, or that OBS started late, from
 /// the state the session kept beside it (`obs::take_state`). Returns how
 /// many it marked.
@@ -200,12 +275,9 @@ pub(crate) fn apply_obs_take_states(
             v.cut_by = Some(CutBy::StudioClosed);
         }
         let why = match state.started_late_ms {
-            Some(ms) if !state.recording => format!(
-                "OBS started recording {ms} ms after the clip's first frame, so the take is missing its opening"
-            ),
-            _ => format!(
-                "{}, so nobody stopped the recording at the clip's end",
-                CutBy::StudioClosed.log_text()
+            Some(ms) if !state.recording => crate::messages::catch_up::recording_started_late(ms),
+            _ => crate::messages::catch_up::nobody_stopped_the_recording(
+                CutBy::StudioClosed.log_text(),
             ),
         };
         log_markdown(&crate::messages::catch_up::cut_short_because(
@@ -239,6 +311,8 @@ mod tests {
             record_stop_tick: start + 100,
             ramped_gaps: 0,
             plan: None,
+            planned_bytes: None,
+            route_link: None,
         }
     }
 
@@ -252,6 +326,7 @@ mod tests {
                 .iter()
                 .map(|b| format!("u{}", b.block_index))
                 .collect(),
+            one_alone: false,
             streak_sources: blocks.iter().map(|_| "a.dem".to_string()).collect(),
             project_path: None,
             settings: None,
@@ -289,6 +364,11 @@ mod tests {
                 clip_verdict: None,
                 ramped_gaps: 0,
                 not_reached: false,
+                skipped_by_game: None,
+                no_video: false,
+                obs_salvaged: false,
+                obs_not_recorded: false,
+                freeze_secs: Vec::new(),
             })
             .collect()
     }
@@ -429,6 +509,11 @@ mod tests {
             ObsTakeState {
                 recording: false,
                 started_late_ms: Some(605),
+                salvaged: false,
+                not_recorded: false,
+                cut_by_batch_end: false,
+                lead_ms: None,
+                lead_prompt: false,
             },
         );
         take_state::save(
@@ -436,6 +521,11 @@ mod tests {
             ObsTakeState {
                 recording: true,
                 started_late_ms: None,
+                salvaged: false,
+                not_recorded: false,
+                cut_by_batch_end: false,
+                lead_ms: None,
+                lead_prompt: false,
             },
         );
         let mut blocks = verified(&m);
@@ -447,5 +537,158 @@ mod tests {
         assert_eq!(blocks[1].cut_by, Some(CutBy::StudioClosed));
         // No state file: a whole take.
         assert!(blocks[2].captured);
+    }
+
+    /// #2271 after a mid-batch close: a file where clip 2's take folder
+    /// goes, so its OBS recording never started. The disk alone counts it
+    /// captured; the session's state file says nothing was recorded.
+    #[test]
+    fn a_clip_obs_did_not_record_is_not_captured_after_studio_closed() {
+        let takes = Scratch::new("catch_up_obs_not_recorded");
+        let m = manifest(vec![
+            block(&takes.path().join("b0"), "chain_01", 0, 900),
+            block(&takes.path().join("b1"), "chain_01", 1, 2000),
+        ]);
+        for b in &m.blocks {
+            std::fs::create_dir_all(&b.take_folder).unwrap();
+            std::fs::write(b.take_folder.join("take0000"), b"x").unwrap();
+        }
+        take_state::save(
+            &m.blocks[1].take_folder,
+            ObsTakeState {
+                not_recorded: true,
+                ..ObsTakeState::default()
+            },
+        );
+        let mut blocks =
+            crate::capture_manager::verify_capture_takes_settling(&m, None, &mut |_| {});
+        assert!(blocks[1].captured, "the disk alone counts it captured");
+        assert_eq!(apply_obs_not_recorded(&m, &mut blocks), 1);
+        assert_eq!(apply_obs_take_states(&m, &mut blocks), 0);
+        assert!(blocks[0].captured);
+        assert!(!blocks[1].captured && !blocks[1].renderable);
+        assert!(blocks[1].obs_not_recorded && !blocks[1].cut_short);
+    }
+
+    /// The same, with the game closing while clip 2 played unrecorded: in
+    /// `catch_up_one`'s order the console log finds clip 2 already not
+    /// captured, so it is not called cut short with a partial take.
+    #[test]
+    fn a_clip_obs_did_not_record_is_not_cut_short_when_the_game_closed_in_it() {
+        let takes = Scratch::new("catch_up_obs_not_recorded_game_closed");
+        let m = manifest(vec![
+            block(&takes.path().join("b0"), "chain_01", 0, 900),
+            block(&takes.path().join("b1"), "chain_01", 1, 2000),
+        ]);
+        for b in &m.blocks {
+            std::fs::create_dir_all(&b.take_folder).unwrap();
+            std::fs::write(b.take_folder.join("take0000"), b"x").unwrap();
+        }
+        take_state::save(
+            &m.blocks[1].take_folder,
+            ObsTakeState {
+                not_recorded: true,
+                ..ObsTakeState::default()
+            },
+        );
+        let text = log(&[
+            "DEMO_START 1 1 2",
+            "START_RECORD - Tick 900",
+            "STOP_RECORD - Tick 1000",
+            "START_RECORD - Tick 2000",
+        ]);
+        let mut blocks =
+            crate::capture_manager::verify_capture_takes_settling(&m, None, &mut |_| {});
+        assert_eq!(apply_obs_not_recorded(&m, &mut blocks), 1);
+        assert_eq!(
+            apply_console_log(&m, &mut blocks, Some(&text), Path::new("q.log")),
+            0
+        );
+        assert!(blocks[0].captured);
+        assert!(!blocks[1].captured && blocks[1].obs_not_recorded);
+        assert!(!blocks[1].cut_short && blocks[1].cut_by.is_none());
+    }
+
+    /// A clip sent to another drive just before Studio closed: its manifest
+    /// file still names the drive it left, and catch-up finds it through
+    /// its link, or under the batch's other session folder.
+    #[test]
+    fn a_take_sent_to_another_drive_is_found_where_it_is() {
+        let root = Scratch::new("catch_up_moved");
+        let (a, b) = (
+            root.join("a").join("session_a"),
+            root.join("b").join("session_a"),
+        );
+        std::fs::create_dir_all(a.join("chain_01_b0")).unwrap();
+        std::fs::create_dir_all(b.join("chain_01_b1")).unwrap();
+        std::fs::create_dir_all(b.join("chain_01_b2")).unwrap();
+        let link = root.join("_take_chain_01_b2");
+        native::sys::junction::create(&link, &b).unwrap();
+        let mut blocks = vec![
+            block(&a.join("chain_01_b0"), "chain_01", 0, 900),
+            block(&a.join("chain_01_b1"), "chain_01", 1, 2000),
+            block(&a.join("chain_01_b2"), "chain_01", 2, 3000),
+            block(&b.join("chain_01_b9"), "chain_01", 9, 4000),
+        ];
+        for b in &mut blocks {
+            b.route_link = Some(root.join(format!("_take_x_{}", b.block_index)));
+        }
+        blocks[2].route_link = Some(link.clone());
+        let mut m = manifest(blocks);
+
+        assert_eq!(follow_moved_takes(&mut m), 2);
+        assert_eq!(
+            m.blocks[0].take_folder,
+            a.join("chain_01_b0"),
+            "where it was"
+        );
+        assert_eq!(
+            m.blocks[1].take_folder,
+            b.join("chain_01_b1"),
+            "another session folder"
+        );
+        assert_eq!(
+            native::sys::junction::plain_canonical(&m.blocks[2].take_folder).unwrap(),
+            native::sys::junction::plain_canonical(&b.join("chain_01_b2")).unwrap(),
+            "through its link"
+        );
+        assert_eq!(
+            m.blocks[3].take_folder,
+            b.join("chain_01_b9"),
+            "nowhere: left as it was"
+        );
+        let _ = native::sys::junction::remove(&link);
+    }
+
+    /// A link of the same name that a later batch left beside the game
+    /// leads to that batch's takes: never followed.
+    #[test]
+    fn a_later_batchs_link_of_the_same_name_is_not_followed() {
+        let root = Scratch::new("catch_up_other_batch");
+        let mine = root.join("a").join("session_a");
+        let newer = root.join("a").join("session_new");
+        std::fs::create_dir_all(newer.join("chain_01_b2")).unwrap();
+        let link = root.join("_take_chain_01_b2");
+        native::sys::junction::create(&link, &newer).unwrap();
+        let mut blocks = vec![block(&mine.join("chain_01_b2"), "chain_01", 2, 900)];
+        blocks[0].route_link = Some(link.clone());
+        let mut m = manifest(blocks);
+        assert_eq!(follow_moved_takes(&mut m), 0);
+        assert_eq!(m.blocks[0].take_folder, mine.join("chain_01_b2"));
+        let _ = native::sys::junction::remove(&link);
+    }
+
+    /// A block written through its drive's link never moved: left alone.
+    #[test]
+    fn a_block_without_a_link_of_its_own_is_left_alone() {
+        let root = Scratch::new("catch_up_unmoved");
+        let (a, b) = (root.join("a").join("s"), root.join("b").join("s"));
+        std::fs::create_dir_all(b.join("chain_01_b1")).unwrap();
+        let mut m = manifest(vec![
+            block(&a.join("chain_01_b1"), "chain_01", 1, 900),
+            block(&b.join("chain_01_b2"), "chain_01", 2, 2000),
+        ]);
+        assert_eq!(follow_moved_takes(&mut m), 0);
+        assert_eq!(m.blocks[0].take_folder, a.join("chain_01_b1"));
     }
 }

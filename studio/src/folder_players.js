@@ -12,7 +12,7 @@
 
 /**
  * @param {{
- *   lookupDemoPlayers: (paths: string[]) => Promise<{found: {path: string, demoType: string, players: object[]}[], to_read: string[], in_cloud: string[]} | null>,
+ *   lookupDemoPlayers: (paths: string[], options: { logDrives: boolean }) => Promise<{found: {path: string, demoType: string, players: object[]}[], to_read: string[], in_cloud: string[]} | null>,
  *   indexDemoPlayers: (paths: string[], requestId: number, lane: string) => Promise<number>,
  *   isCaching: (path: string) => boolean,
  *   onChange: () => void,
@@ -102,7 +102,7 @@ export function createFolderPlayers({
       onChange();
     }, LOOKING_DELAY_MS);
     onChange();
-    const lookup = await lookupDemoPlayers(folderPaths);
+    const lookup = await lookupDemoPlayers(folderPaths, { logDrives: true });
     if (token !== folder) return;
     stopLooking();
     if (!lookup) {
@@ -131,10 +131,12 @@ export function createFolderPlayers({
     return true;
   }
 
-  /** Looks `list` up again, for demos Cache all may have cached since. */
-  async function relook(list) {
+  /** Looks `list` up again, for demos Cache all may have cached since.
+   *  `logDrives` is off for a single demo of its run: a line each would flood
+   *  the activity log. */
+  async function relook(list, logDrives) {
     const token = folder;
-    const lookup = await lookupDemoPlayers(list);
+    const lookup = await lookupDemoPlayers(list, { logDrives });
     if (token !== folder || !lookup) return null;
     take(lookup.found);
     return lookup;
@@ -163,14 +165,14 @@ export function createFolderPlayers({
     }
     const last = progress.last;
     if (last && paths.includes(last) && !players.has(last)) {
-      if (await relook([last])) onChange();
+      if (await relook([last], false)) onChange();
     }
     if (progress.finished) {
       // Stopped early, or a demo it couldn't cache: what's left is read
       // here, or waits again if it is in the cloud.
       const left = [...leftForCache, ...inCloud].filter((p) => !players.has(p));
       if (left.length === 0) return;
-      const lookup = await relook(left);
+      const lookup = await relook(left, true);
       if (!lookup) return;
       inCloud = new Set(lookup.in_cloud || []);
       leftForCache = new Set();

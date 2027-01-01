@@ -6,15 +6,20 @@
 //! fixed by the type or read from it. The walk stops at the first header that
 //! cannot be a frame, or whose body runs past the end.
 
+use dod::le::u32_at;
+
 /// The demo header in front of the first frame.
 pub(crate) const DEMO_HEADER_SIZE: usize = 544;
 /// Where the header keeps the directory's offset.
 pub(crate) const DIRECTORY_OFFSET_POS: usize = 540;
-const FRAME_HEADER_SIZE: usize = 9;
+pub(super) const FRAME_HEADER_SIZE: usize = 9;
 /// A network frame's fixed part: the 464-byte `demo_info`, the sequence info,
 /// then the message length.
 const NETMSG_INFO_SIZE: usize = 464;
 const NETWORK_HEADER_ALIGNMENT: usize = 468;
+/// Where in a network frame's body its `incoming_sequence` is: the first of
+/// the seven sequence numbers that end the fixed part.
+const INCOMING_SEQUENCE_POS: usize = 436;
 /// No real message is longer than this; a longer length is a damaged header.
 const MAX_PAYLOAD: usize = 2_097_152;
 /// A frame of a fixed-size type (anything but a network message) this long has
@@ -49,9 +54,12 @@ pub(crate) struct Run {
 /// How much clean recording a resume point must produce to be believed. Long
 /// enough that a false alignment will not hold together, short enough that two
 /// holes close to each other still leave a usable segment between them.
+/// Times [`BYTES_PER_FRAME_LOW`], it is the least unread recording a repair
+/// can bring back, which `studio/src/covered_demos.js` mirrors (#1963).
 pub(crate) const MIN_RUN_FRAMES: usize = 5000;
 /// The bytes a frame a plausible run averages. Wide on purpose: a resume
 /// point is confirmed by parsing its run, and the shape only saves parses.
+/// Mirrored with [`MIN_RUN_FRAMES`].
 const BYTES_PER_FRAME_LOW: f64 = 30.0;
 const BYTES_PER_FRAME_HIGH: f64 = 400.0;
 
@@ -72,15 +80,27 @@ impl Run {
     }
 }
 
-fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
-    let b = bytes.get(at..at.checked_add(4)?)?;
-    Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-}
+/// The earliest time a real frame carries. An HLTV proxy stamps the first
+/// frames of its demo, in the signon and at the start of playback, a little
+/// below zero: 4 to 6 frames, down to -0.0213 s, in 29 of the PRE install's
+/// 492 demos (`*_hltv`, `scrim_*`; measured 2026-12-16), and a 30th, saved by
+/// a #1134 test build, stamps every frame -0.000001 s. A walk that took only
+/// 0 and up stopped at the first frame of such a demo, which then read as
+/// damaged at 0:00 and never repaired (#2058). A second below zero is far
+/// below any of them. Floats bunch up near zero, so this time check passes
+/// about half of random 32-bit time fields (from 0 s it passed about a
+/// quarter): damage is turned away by the type and length checks, the parse
+/// checks, and the resume search, which never resumes before the time the
+/// recording had reached ahead of the hole (`bridge::next_resume`). The four
+/// multi-hole Monday demos of #15 repair byte for byte as they did from 0 s.
+const EARLIEST_FRAME_SECS: f32 = -1.0;
+/// The latest: more than a day of recording.
+const LATEST_FRAME_SECS: f32 = 100_000.0;
 
 /// A frame's time from its header at `at`, when it is a plausible one.
 pub(crate) fn frame_time(bytes: &[u8], at: usize) -> Option<f32> {
-    let time = f32::from_bits(read_u32(bytes, at + 1)?);
-    (time.is_finite() && (0.0..=100_000.0).contains(&time)).then_some(time)
+    let time = f32::from_bits(u32_at(bytes, at + 1)?);
+    (time.is_finite() && (EARLIEST_FRAME_SECS..=LATEST_FRAME_SECS).contains(&time)).then_some(time)
 }
 
 /// The type byte at `at` when it is a frame type.
@@ -89,10 +109,20 @@ pub(crate) fn frame_type(bytes: &[u8], at: usize) -> Option<u8> {
     (t <= 9 || t == LAST_IN_SEGMENT).then_some(t)
 }
 
+/// The `incoming_sequence` of the frame at `at`, when it is a network frame.
+pub(crate) fn incoming_sequence(bytes: &[u8], at: usize) -> Option<i32> {
+    matches!(bytes.get(at), Some(0 | 1))
+        .then(|| u32_at(bytes, at + FRAME_HEADER_SIZE + INCOMING_SEQUENCE_POS))
+        .flatten()
+        .map(|sequence| sequence as i32)
+}
+
 /// The end of the frame starting at `at`, or `None` when no frame starts
-/// there or it runs past `end`.
+/// there or it runs past `end`. A header of nine zero bytes is no frame: it
+/// is where a copy stopped after the file was given its full size, and read
+/// as frames the zeros ran to the end of the file (#2059).
 pub(crate) fn frame_end(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
-    if at + FRAME_HEADER_SIZE > end {
+    if at + FRAME_HEADER_SIZE > end || dem::demo_parser::is_zero_frame_header(bytes.get(at..)?) {
         return None;
     }
     let t = frame_type(bytes, at)?;
@@ -101,7 +131,7 @@ pub(crate) fn frame_end(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
     let next = match t {
         2 | NEXT_SECTION | LAST_IN_SEGMENT => body,
         0 | 1 => {
-            let length = read_u32(bytes, body + NETMSG_INFO_SIZE)? as i32;
+            let length = u32_at(bytes, body + NETMSG_INFO_SIZE)? as i32;
             if body + NETWORK_HEADER_ALIGNMENT > end || length < 0 || length as usize > MAX_PAYLOAD
             {
                 return None;
@@ -114,11 +144,43 @@ pub(crate) fn frame_end(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
         7 => body + 8,
         // Checked: a damaged length near `u32::MAX` overflows a 32-bit
         // `usize` (the wasm build).
-        8 => (body + 24).checked_add(read_u32(bytes, body + 4)? as usize)?,
-        9 => (body + 4).checked_add(read_u32(bytes, body)? as usize)?,
+        8 => (body + 24).checked_add(u32_at(bytes, body + 4)? as usize)?,
+        9 => (body + 4).checked_add(u32_at(bytes, body)? as usize)?,
         _ => return None,
     };
     (next <= end).then_some(next)
+}
+
+/// Whether `bytes` holds nothing but zeros from `at` to its end: what a copy
+/// that stopped after the file was given its full size leaves (#2059).
+pub(crate) fn only_zeros_from(bytes: &[u8], at: usize) -> bool {
+    bytes
+        .get(at..)
+        .is_some_and(|rest| rest.iter().all(|&b| b == 0))
+}
+
+/// Whether the frame at `at` is one the file's end at `end` cut short: what
+/// is left is less than a frame header or only zeros, or the header has a frame's type and
+/// time and its body runs past `end`. A gap's rubble is not (#1983): its
+/// header does not read, or its body ends before `end`.
+pub(crate) fn cut_short_at(bytes: &[u8], at: usize, end: usize) -> bool {
+    if end.saturating_sub(at) < FRAME_HEADER_SIZE || only_zeros_from(bytes, at) {
+        return true;
+    }
+    let (Some(t), Some(_)) = (frame_type(bytes, at), frame_time(bytes, at)) else {
+        return false;
+    };
+    let body = at + FRAME_HEADER_SIZE;
+    match frame_end(bytes, at, usize::MAX) {
+        Some(next) => next > end,
+        // The length field itself lies past the end.
+        None => match t {
+            0 | 1 => body + NETWORK_HEADER_ALIGNMENT > end,
+            8 => body + 8 > end,
+            9 => body + 4 > end,
+            _ => false,
+        },
+    }
 }
 
 /// Walks up to `max_frames` frames from `start`, stopping at the first one it
@@ -172,14 +234,33 @@ pub(crate) fn frame_starts(bytes: &[u8], start: usize, end: usize) -> (Vec<usize
     (starts, pos)
 }
 
+/// Where the header says the directory is, 0 in a recording that never
+/// finished.
+fn directory_offset(bytes: &[u8]) -> Option<usize> {
+    u32_at(bytes, DIRECTORY_OFFSET_POS).map(|offset| offset as usize)
+}
+
+/// Where the zeros start in a copy that stopped after the file was given its
+/// full size, its directory (if the recording had finished) among them
+/// (#2059). `None` for any other file.
+fn stopped_copy_end(bytes: &[u8]) -> Option<usize> {
+    dem::demo_parser::zeros_from_a_stopped_copy(bytes, directory_offset(bytes)?)
+        .map(|zeros_from| zeros_from.max(DEMO_HEADER_SIZE))
+}
+
 /// Where the frames end: at the directory when the header names one inside
 /// the file, else at the end of the file (an unfinalised demo, or a directory
-/// lost with the end of the file).
+/// lost with the end of the file). The frames of a copy that stopped at full
+/// size end where its zeros start ([`stopped_copy_end`]), as if the file had
+/// been cut off there, as the analyzer's tolerant parse reads it. Otherwise
+/// the frame the copy stopped in keeps its header and reads with a body of
+/// zeros, which the repair took for a join (#2059).
 pub(crate) fn frames_end(bytes: &[u8]) -> usize {
-    match read_u32(bytes, DIRECTORY_OFFSET_POS) {
-        Some(dir) if dir as usize > DEMO_HEADER_SIZE && dir as usize <= bytes.len() => dir as usize,
-        _ => bytes.len(),
-    }
+    stopped_copy_end(bytes)
+        .or_else(|| {
+            directory_offset(bytes).filter(|&at| at > DEMO_HEADER_SIZE && at <= bytes.len())
+        })
+        .unwrap_or(bytes.len())
 }
 
 /// End of the signon (directory entry 0). It finishes on a `NextSection`
@@ -207,6 +288,22 @@ pub(crate) fn entry0_end(bytes: &[u8], end: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Studio keeps a damaged demo in a project while a repair may bring more
+    /// of it back, so its limit has to be the one the repair resumes at.
+    #[test]
+    fn the_frontend_mirrors_the_least_a_repair_resumes_in() {
+        let js = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../studio/src/covered_demos.js"),
+        )
+        .unwrap();
+        let line =
+            format!("export const REPAIRABLE_BYTES = {MIN_RUN_FRAMES} * {BYTES_PER_FRAME_LOW};");
+        assert!(
+            js.contains(&line),
+            "studio/src/covered_demos.js must say `{line}`"
+        );
+    }
 
     /// A frame of type 4 (client data, 32 bytes) at `time`.
     fn client_data(time: f32) -> Vec<u8> {
@@ -236,6 +333,17 @@ mod tests {
         assert_eq!(frame_end(&bytes, 0, bytes.len()), Some(bytes.len()));
     }
 
+    /// Zeros where a copy stopped read as a network frame at 0 s with an
+    /// empty body (#2059).
+    #[test]
+    fn a_header_of_zeros_is_not_a_frame() {
+        let mut bytes = client_data(1.0);
+        let good = bytes.len();
+        bytes.resize(good + 4096, 0);
+        let run = walk(&bytes, 0, bytes.len(), usize::MAX);
+        assert_eq!((run.frames, run.cut), (1, good));
+    }
+
     #[test]
     fn a_time_that_steps_back_is_counted() {
         let mut bytes = client_data(2.0);
@@ -249,5 +357,19 @@ mod tests {
         assert_eq!(frame_end(&bytes, 0, bytes.len()), None);
         let bytes = client_data(-3.0);
         assert_eq!(frame_end(&bytes, 0, bytes.len()), None);
+        let bytes = client_data(200_000.0);
+        assert_eq!(frame_end(&bytes, 0, bytes.len()), None);
+    }
+
+    /// An HLTV demo's first frames are stamped a little below zero (#2058).
+    #[test]
+    fn a_frame_stamped_a_little_below_zero_is_read() {
+        let mut bytes = client_data(-0.0213);
+        bytes.extend(client_data(-0.000_001));
+        bytes.extend(client_data(0.0));
+        let run = walk(&bytes, 0, bytes.len(), usize::MAX);
+        assert_eq!(run.frames, 3);
+        assert_eq!(run.cut, bytes.len());
+        assert_eq!(run.backwards, 0);
     }
 }

@@ -6,20 +6,24 @@
 // changed. A demo that recorded more than one map also gets Repair & Split
 // (repair_split.js): a split can't read past the damage, so it is repaired
 // first. Find shows a bar while it reads the demos; each repair shows its
-// own bar and step line in its row, then what it came to.
+// own bar and step line in its row, then what it came to, which
+// repair_status.js remembers for the queue and Highlight Details (#1974).
 
 import { listen } from '@tauri-apps/api/event';
 import {
   findDamagedDemos, cancelDamagedScan, repairDemo, cancelDemoRepair, revealInExplorer, logFrontendEvent,
 } from './ipc_bridge.js';
 import { escapeHtml } from './html.js';
+import { mapNames } from './several_maps.js';
 import { STRINGS } from './strings.js';
 import { setAuditorFooter } from './auditor_footer.js';
 import { fileNameOf } from './path_display.js';
-import { clockFloor, durationTextMs } from './time_format.js';
+import { durationTextMs } from './time_format.js';
 import { sizeText } from './analyzer_damage.js';
-import { repairProgressBar, repairResultText, repairGapsTitle } from './repair_view.js';
-import { repairThenSplit } from './repair_split.js';
+import { repairProgressBar, repairFailedText, repairResultText, repairGapsTitle, breaksAtCell } from './repair_view.js';
+import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
+import { noteRepairFailed, noteRepairResult } from './repair_status.js';
+import { demoJobOf } from './queue_demo_jobs.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
 /** Wires the tab. Needs nothing from main.js: it reads the page's Target
@@ -75,11 +79,11 @@ export function createRepairPane() {
     if (!scanning) return;
     const { done, total, demo } = event.payload || {};
     showProgress(total ? (done / total) * 100 : 0, R.scanning(done, total, demo));
-  }).catch(() => {});
+  }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
   listen('repair_progress', (event) => {
     const bar = bars.get(event.payload?.path);
     bar?.update(event.payload.progress);
-  }).catch(() => {});
+  }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
 
   findBtn.addEventListener('click', async () => {
     const folder = folderInput?.value?.trim();
@@ -140,7 +144,7 @@ export function createRepairPane() {
       return;
     }
     const started = Date.now();
-    logFrontendEvent(`[repair] Auditor: repairing ${picked.length} checked demo(s)`);
+    logFrontendEvent(R.auditorRepairStartLog(picked.length));
     let done = 0;
     cancelBtn.disabled = false;
     for (const [i, d] of picked.entries()) {
@@ -149,7 +153,7 @@ export function createRepairPane() {
     }
     cancelBtn.disabled = true;
     status.textContent = R.repairedN(done, picked.length);
-    logFrontendEvent(`[repair] Auditor: ${done} of ${picked.length} checked demo(s) repaired in ${durationTextMs(Date.now() - started)}`);
+    logFrontendEvent(R.auditorRepairDoneLog(done, picked.length, durationTextMs(Date.now() - started)));
   });
 
   /// Adds `d`'s row: tick, name (with a chip when a repair was saved
@@ -158,15 +162,16 @@ export function createRepairPane() {
     const tr = document.createElement('tr');
     const name = fileNameOf(d.path);
     const maps = (d.maps || []).length > 1
-      ? `<span class="split-demo-meta" title="${escapeHtml(d.maps.join(', '))}">${escapeHtml(R.mapsCount(d.maps.length))}</span> `
+      ? `<span class="split-demo-meta" title="${escapeHtml(mapNames(d.maps))}">${escapeHtml(R.mapsCount(d.maps.length))}</span> `
       : '';
     const before = d.repaired
       ? `<span class="split-done-chip" title="${escapeHtml(R.alreadyRepairedTitle(fileNameOf(d.repaired)))}">${escapeHtml(R.ALREADY_REPAIRED_CHIP)}</span>`
       : '';
+    const breaks = breaksAtCell(d.first_hole, sizeText);
     tr.innerHTML = `
       <td><input type="checkbox" class="repair-tick" checked /></td>
       <td><span class="repair-name" title="${escapeHtml(d.path)}">${escapeHtml(name)}</span> ${maps}${before}</td>
-      <td title="${escapeHtml(R.BREAKS_TITLE)}">${escapeHtml(R.breaksAt(clockFloor(d.first_hole.after_secs), sizeText(d.first_hole.bytes_unread)))}</td>
+      <td title="${escapeHtml(breaks.title)}">${escapeHtml(breaks.text)}</td>
       <td>${escapeHtml(sizeText(d.size_bytes))}</td>
       <td class="repair-result-cell"><button type="button" class="repair-row-btn">${escapeHtml(R.REPAIR_BUTTON)}</button>${maps ? ` <button type="button" class="repair-split-btn" title="${escapeHtml(R.REPAIR_SPLIT_TITLE)}">${escapeHtml(R.REPAIR_SPLIT_BUTTON)}</button>` : ''}<span class="repair-result"></span></td>`;
     const row = {
@@ -196,7 +201,7 @@ export function createRepairPane() {
     const row = rows.get(d.path);
     // One job per demo: Repair Checked reaching a row whose own Repair or
     // Repair & Split is still going would write a second repair of it.
-    if (!row || busy(d.path)) return false;
+    if (!row || busy(d.path) || queueBusy(d.path, row)) return false;
     repairing += 1;
     refresh();
     row.button.disabled = true;
@@ -207,6 +212,8 @@ export function createRepairPane() {
     row.cell.appendChild(bar.el);
     try {
       const result = await repairDemo(d.path);
+      // What it came to is Highlight Details' and the queue's too (#1974).
+      noteRepairResult(d.path, result);
       showResult(row, result);
       if (result.verdict === 'repaired') {
         repairedCount += 1;
@@ -215,7 +222,8 @@ export function createRepairPane() {
       }
       return false;
     } catch (err) {
-      row.result.textContent = R.failed(err);
+      noteRepairFailed(d.path, err);
+      row.result.textContent = repairFailedText(err);
       return false;
     } finally {
       bar.el.remove();
@@ -231,7 +239,7 @@ export function createRepairPane() {
   /// what it came to. Resolves whether it saved the repair.
   async function repairSplitRow(d) {
     const row = rows.get(d.path);
-    if (!row || busy(d.path)) return false;
+    if (!row || busy(d.path) || queueBusy(d.path, row)) return false;
     repairing += 1;
     refresh();
     row.button.disabled = true;
@@ -241,16 +249,16 @@ export function createRepairPane() {
     row.cell.appendChild(bar.el);
     splitting.add(d.path);
     try {
-      const { result, written } = await repairThenSplit(d.path, bar.update);
+      const { result, written, already, cutShort, leftOut } = await repairThenSplit(d.path, bar.update);
       showResult(row, result);
       if (written) {
-        row.result.textContent = R.repairSplitDone(result.holes.length, written.map((w) => fileNameOf(w.path)));
+        row.result.textContent = repairSplitDoneText(result, written, leftOut, already, cutShort);
         repairedCount += 1;
         updateFooter();
       }
       return result.verdict === 'repaired';
     } catch (err) {
-      row.result.textContent = R.repairSplitFailed(err);
+      row.result.textContent = repairFailedText(err, R.repairSplitFailed);
       return false;
     } finally {
       bar.el.remove();
@@ -267,6 +275,15 @@ export function createRepairPane() {
     return bars.has(path) || splitting.has(path);
   }
 
+  /** Whether the queue repairs or splits the demo at `path`, the scan of what
+   *  that saved included; its row then says so. Another repair would write a
+   *  second copy of it (#1735). */
+  function queueBusy(path, row) {
+    if (demoJobOf({ path }) === null) return false;
+    row.result.textContent = R.QUEUE_BUSY;
+    return true;
+  }
+
   function showResult(row, result) {
     row.result.textContent = repairResultText(result);
     row.result.title = repairGapsTitle(result);
@@ -275,7 +292,7 @@ export function createRepairPane() {
       show.type = 'button';
       show.className = 'repair-show-btn';
       show.textContent = R.SHOW_IN_FOLDER;
-      show.addEventListener('click', () => revealInExplorer(result.written).catch(() => {}));
+      show.addEventListener('click', () => revealInExplorer(result.written).catch(() => {})); // revealInExplorer already toasts and logs the failure
       row.result.append(' ', show);
     }
   }

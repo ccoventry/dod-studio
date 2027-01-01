@@ -3,14 +3,14 @@
 // every video rendered for the loaded project that is still on disk, taken
 // from the project's own record (take_renders.js), so a take that was deleted
 // still has its videos in the movie. Moved videos are found again by name in
-// the render export folders; missing ones are counted in the toast.
+// the render export folders; missing ones are counted in the toast. A file that
+// is another render's, which took the name since, is not put in for the old one.
 
-import { save } from '@tauri-apps/plugin-dialog';
 import { writeTextFile, logFrontendEvent, locateRenderedVideos } from './ipc_bridge.js';
-import { whileDialogOpens } from './dialog_wait.js';
+import { pickSaveFile } from './pick_path.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
-import { projectRenderedVideos, existingVideos } from './take_renders.js';
+import { projectRenderedVideos, withoutTakenNames, videoToLocate, existingVideos } from './take_renders.js';
 import { videosToExport, clipsOfVideos } from './project_vegas_logic.js';
 import { vegasEdl, edlDefaultPath, EDL_SAVE_FILTER } from './vegas_edl.js';
 import { probeLengths, saveManifest } from './vegas_edl_export.js';
@@ -21,10 +21,10 @@ import { projectEdlStartLine, projectEdlExportedLine, projectEdlNotWrittenLine }
 const defaultIo = {
   locate: locateRenderedVideos,
   probe: probeLengths,
-  pickPath: (clips) => whileDialogOpens(() => save({
+  pickPath: (clips) => pickSaveFile({
     defaultPath: edlDefaultPath(clips),
     filters: [EDL_SAVE_FILTER, { name: 'All files', extensions: ['*'] }],
-  })).catch((err) => {
+  }).catch((err) => {
     console.error('Save dialog failed:', err);
     return null;
   }),
@@ -58,7 +58,7 @@ export function createProjectVegasExport({
   async function exportProject() {
     const takeIndex = getTakeIndex() || {};
     const demos = getAllDemos() || [];
-    const recorded = projectRenderedVideos(takeIndex);
+    const recorded = withoutTakenNames(projectRenderedVideos(takeIndex));
     if (recorded.length === 0) {
       io.toast(STRINGS.RENDER.exportProjectNone(0), 'info');
       return false;
@@ -67,7 +67,7 @@ export function createProjectVegasExport({
     const { videos: chosen, scope } = videosToExport(recorded, demos);
     io.log(projectEdlStartLine(recorded.length, chosen.length, scope));
     io.progress?.show(lookupView(chosen.length));
-    const located = await io.locate(chosen.map((video) => video.output_path));
+    const located = await io.locate(chosen.map((video) => videoToLocate(video)));
     if (!located) {
       io.toast(STRINGS.RENDER.exportProjectLookFailed, 'error');
       io.log('[project] VEGAS export: the lookup for the rendered videos failed');

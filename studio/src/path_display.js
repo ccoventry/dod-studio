@@ -11,6 +11,16 @@ export function shownPath(path) {
   return text;
 }
 
+/** "D:" for a drive path, "\\server\share" for a UNC path, else ''. */
+export function driveLabel(path) {
+  const p = (path || '').trim();
+  const drive = p.match(/^([A-Za-z]):/);
+  if (drive) return `${drive[1].toUpperCase()}:`;
+  const unc = p.match(/^[\\/]{2}([^\\/]+)[\\/]([^\\/]+)/);
+  if (unc) return `\\\\${unc[1]}\\${unc[2]}`;
+  return '';
+}
+
 /** The file name at the end of a path. */
 export function fileNameOf(path) {
   return String(path || '').split(/[\\/]/).pop();
@@ -44,6 +54,14 @@ export function shortFolder(folder, maxLength = 48) {
   }
   if (tail.length === parts.length - 1) return text;
   return [drive, '…', ...tail].join(sep);
+}
+
+/** The file names of `paths` for one message: each with its folder as well
+ *  when two of them have the same name. */
+export function namesApart(paths) {
+  const names = paths.map(fileNameOf);
+  const alike = new Set(names.map((n) => n.toLowerCase())).size < names.length;
+  return alike ? names.map((name, i) => `${name} (${shortFolder(folderOf(paths[i]))})`) : names;
 }
 
 /** A Windows path as it compares: either slash, any case. */

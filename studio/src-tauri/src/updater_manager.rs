@@ -3,14 +3,14 @@ use lock_recover::lock_or_recover;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// Fixed manifest URLs — one GitHub Release per channel. `stable` is
 /// published to the repo's `/releases/latest` alias (release_stable.yml,
 /// cut from `main`); `experimental` is republished in place under a fixed
-/// `experimental-latest` prerelease tag (release_experimental.yml, cut from
-/// `dev` on demand).
+/// `experimental-latest` prerelease tag (release_experimental.yml, cut on
+/// demand from `dev` or a release branch).
 /// See issue #133 / docs/archive is not relevant here — this is new.
 const STABLE_ENDPOINT: &str =
     "https://github.com/ccoventry/dod-studio/releases/latest/download/latest.json";
@@ -49,8 +49,20 @@ pub async fn check_for_update(
     channel: String,
 ) -> Result<Option<UpdateInfo>, String> {
     let endpoint = endpoint_for_channel(&channel)?;
+    let quitting = app.clone();
     let updater = app
         .updater_builder()
+        // On Windows the install unpacks the update, runs this, starts the
+        // installer and quits: from here on a file opened from Explorer
+        // opens in a new window rather than be lost with this copy (#2080).
+        // This replaces the plugin's own hook, so it does that hook's cleanup
+        // too, which hides the window. A failed download or unpack never gets
+        // here; an installer that can't be started leaves Studio running
+        // after it, and `undo_quit_for_install` puts both back.
+        .on_before_exit(move || {
+            crate::open_files::stop_taking_open_files();
+            quitting.cleanup_before_exit();
+        })
         .endpoints(vec![endpoint])
         .map_err(crate::messages::failed_to_set_updater_endpoint)?
         // Default semver comparison only offers upgrades, but a channel is a
@@ -102,6 +114,20 @@ fn pending_update<T: Clone>(slot: &Mutex<Option<T>>) -> Option<T> {
     lock_or_recover(slot).clone()
 }
 
+/// Undoes what the install's `on_before_exit` hook did, for an install that
+/// failed after it: Studio stays open, so its window shows again (the hook's
+/// cleanup hid it) and then takes files from Explorer again (#2080). In that
+/// order, so no file opens in a window nobody sees. Does nothing when the
+/// install failed before the hook ran.
+fn undo_quit_for_install(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main")
+        && let Err(e) = window.show()
+    {
+        native::log_markdown(&crate::messages::update::window_not_shown_again(&e));
+    }
+    crate::open_files::take_open_files_again();
+}
+
 #[tauri::command]
 pub async fn download_and_install_update(
     app: AppHandle,
@@ -145,6 +171,7 @@ pub async fn download_and_install_update(
     native::log_markdown(crate::messages::update::UPDATE_DOWNLOADED_INSTALLING);
     update.install(bytes).map_err(|e| {
         native::log_markdown(&crate::messages::update::update_install_failed(&e));
+        undo_quit_for_install(&app);
         e.to_string()
     })?;
     let _ = app.emit("update_ready", ());
@@ -201,14 +228,19 @@ pub fn local_git_branch() -> Option<String> {
     git_branch_from(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
 }
 
+/// Whether this is a debug build, or one made on this PC (its source tree is
+/// readable, as for [`local_git_branch`]), and not an installed release.
+pub(crate) fn is_local_build() -> bool {
+    cfg!(debug_assertions) || local_git_branch().is_some()
+}
+
 /// Whether this build uses Configuration's GoldSrc Hooks DLL override: a
-/// debug build, or one made on this PC (its source tree is readable, as for
-/// [`local_git_branch`]). An installed release always runs the hook DLL it
+/// local one ([`is_local_build`]). An installed release always runs the hook DLL it
 /// ships with, so an override saved while testing can't apply out of sight
 /// (the row is hidden there, `hook_dll_row.js`).
 #[tauri::command(async)]
 pub fn hook_dll_override_allowed() -> bool {
-    cfg!(debug_assertions) || local_git_branch().is_some()
+    is_local_build()
 }
 
 /// `path` when this build uses the override, else `None` (the bundled DLL).
@@ -322,6 +354,9 @@ mod git_branch_tests {
 
 #[tauri::command]
 pub fn restart_app(app: AppHandle) {
+    // The restart ends this process without the window closing first, so a
+    // file opened from Explorer meanwhile goes to a new window (#2080).
+    crate::open_files::stop_taking_open_files();
     app.restart();
 }
 

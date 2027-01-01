@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn(), save: vi.fn() }));
 vi.mock('./ipc_bridge.js', () => ({ pickPathStates: vi.fn(), pickUserFolders: vi.fn() }));
 
 import {
@@ -229,5 +233,155 @@ describe('createPickPath', () => {
     expect(p.getFolders()).toEqual({ a: 'C:\\A' });
     p.setFolders(null);
     expect(p.getFolders()).toEqual({});
+  });
+});
+
+describe('pickSave (#1986)', () => {
+  const quiet = () => ({ pathStates: async () => [], userFolders: async () => ({}) });
+
+  it('a second Save dialog while the first is open opens nothing and resolves null', async () => {
+    let finish;
+    const save = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    const setBusy = vi.fn();
+    const p = createPickPath({ ...quiet(), save, setBusy });
+    const first = p.pickSave({ defaultPath: 'movie.dodstudio' });
+    await expect(p.pickSave({ defaultPath: 'movie.dodstudio' })).resolves.toBeNull();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(setBusy).toHaveBeenLastCalledWith(true);
+    finish('D:\\projects\\movie.dodstudio');
+    await expect(first).resolves.toBe('D:\\projects\\movie.dodstudio');
+    expect(p.isPicking()).toBe(false);
+    expect(setBusy).toHaveBeenLastCalledWith(false);
+  });
+
+  it('a Save dialog asked for while a Browse dialog is open opens nothing', async () => {
+    let finish;
+    const open = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    const save = vi.fn(async () => 'D:\\out.csv');
+    const p = createPickPath({ ...quiet(), open, save, setBusy: () => {} });
+    const browse = p.pick({ field: 'config.hl' });
+    await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    await expect(p.pickSave({ defaultPath: 'out.csv' })).resolves.toBeNull();
+    expect(save).not.toHaveBeenCalled();
+    finish(null);
+    await browse;
+  });
+
+  it('a Browse dialog asked for while a Save dialog is open opens nothing', async () => {
+    let finish;
+    const save = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    const open = vi.fn(async () => 'C:\\HL\\hl.exe');
+    const p = createPickPath({ ...quiet(), open, save, setBusy: () => {} });
+    const saving = p.pickSave({ defaultPath: 'out.csv' });
+    await expect(p.pick({ field: 'config.hl' })).resolves.toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    finish(null);
+    await saving;
+  });
+
+  it('passes the options to the Save dialog as they were', async () => {
+    const save = vi.fn(async () => null);
+    const p = createPickPath({ ...quiet(), save, setBusy: () => {} });
+    const options = { title: 'Save', defaultPath: 'D:\\a.txt', filters: [{ name: 'Text', extensions: ['txt'] }] };
+    await p.pickSave(options);
+    expect(save).toHaveBeenCalledWith(options);
+  });
+
+  it('options given as a function are asked for inside the one-at-a-time wait', async () => {
+    let giveOptions;
+    const save = vi.fn(async () => 'D:\\projects\\a.dodstudio');
+    const p = createPickPath({ ...quiet(), save, setBusy: () => {} });
+    const first = p.pickSave(() => new Promise((resolve) => { giveOptions = resolve; }));
+    // A second press while the backend is still asked for the default folder.
+    await expect(p.pickSave({ defaultPath: 'x' })).resolves.toBeNull();
+    giveOptions({ defaultPath: 'D:\\projects' });
+    await expect(first).resolves.toBe('D:\\projects\\a.dodstudio');
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith({ defaultPath: 'D:\\projects' });
+  });
+
+  it('Save options that fail to come let the next Save dialog open', async () => {
+    const save = vi.fn(async () => 'D:\\b.csv');
+    const setBusy = vi.fn();
+    const p = createPickPath({ ...quiet(), save, setBusy });
+    await expect(p.pickSave(async () => { throw new Error('no folder'); })).rejects.toThrow('no folder');
+    expect(save).not.toHaveBeenCalled();
+    expect(p.isPicking()).toBe(false);
+    expect(setBusy).toHaveBeenLastCalledWith(false);
+    await expect(p.pickSave({})).resolves.toBe('D:\\b.csv');
+  });
+
+  it('a Save dialog that fails lets the next one open', async () => {
+    const save = vi.fn().mockRejectedValueOnce(new Error('dialog failed')).mockResolvedValueOnce('D:\\b.csv');
+    const setBusy = vi.fn();
+    const p = createPickPath({ ...quiet(), save, setBusy });
+    await expect(p.pickSave({})).rejects.toThrow('dialog failed');
+    expect(setBusy).toHaveBeenLastCalledWith(false);
+    await expect(p.pickSave({})).resolves.toBe('D:\\b.csv');
+  });
+});
+
+// Which modules reach the dialog plugin's file dialogs (#1986 review): any
+// import of the plugin, at any depth under `dir`, except named imports of its
+// message boxes alone. A namespace, default or dynamic import counts, since
+// each can call `save` or `open` past pick_path.js's guard.
+const MESSAGE_BOXES = new Set(['confirm', 'ask', 'message']);
+const PLUGIN = String.raw`['"]@tauri-apps\/plugin-dialog['"]`;
+const STATIC_RE = new RegExp(String.raw`(?:import|export)\s*([^;]*?)\s*from\s*${PLUGIN}`, 'g');
+const DYNAMIC_RE = new RegExp(String.raw`import\s*\(\s*${PLUGIN}\s*\)`);
+
+function reachesFileDialogs(source) {
+  if (DYNAMIC_RE.test(source)) return true;
+  return [...source.matchAll(STATIC_RE)].some(([, clause]) => {
+    const named = /^\{([^}]*)\}$/.exec(clause.trim());
+    if (!named) return true;
+    return named[1].split(',').map((n) => n.trim().split(/\s+as\s+/)[0]).filter(Boolean)
+      .some((name) => !MESSAGE_BOXES.has(name));
+  });
+}
+
+function sourceFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.isDirectory()) {
+      return ['node_modules', 'test_fixtures'].includes(entry.name) ? [] : sourceFiles(new URL(`${entry.name}/`, dir));
+    }
+    return entry.name.endsWith('.js') && !entry.name.endsWith('.test.js') ? [new URL(entry.name, dir)] : [];
+  });
+}
+
+function fileDialogImporters(dir) {
+  return sourceFiles(dir)
+    .filter((url) => reachesFileDialogs(readFileSync(url, 'utf8')))
+    .map((url) => url.pathname.slice(dir.pathname.length));
+}
+
+describe('the dialog plugin', () => {
+  it("only pick_path.js imports its open or save, so every file dialog goes through the one-at-a-time guard (#1986)", () => {
+    expect(fileDialogImporters(new URL('.', import.meta.url))).toEqual(['pick_path.js']);
+  });
+
+  it('counts every way of importing the plugin but its message boxes by name', () => {
+    expect(reachesFileDialogs("import { confirm } from '@tauri-apps/plugin-dialog';")).toBe(false);
+    expect(reachesFileDialogs("import { ask as askUser, message } from \"@tauri-apps/plugin-dialog\";")).toBe(false);
+    expect(reachesFileDialogs("import { save } from '@tauri-apps/plugin-dialog';")).toBe(true);
+    expect(reachesFileDialogs("import { confirm, open as pick } from '@tauri-apps/plugin-dialog';")).toBe(true);
+    expect(reachesFileDialogs("import * as dialog from '@tauri-apps/plugin-dialog';")).toBe(true);
+    expect(reachesFileDialogs("import dialog, { confirm } from '@tauri-apps/plugin-dialog';")).toBe(true);
+    expect(reachesFileDialogs("const { save } = await import('@tauri-apps/plugin-dialog');")).toBe(true);
+    expect(reachesFileDialogs("export { save } from '@tauri-apps/plugin-dialog';")).toBe(true);
+  });
+
+  it('looks in subfolders, skipping tests and fixtures', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dialog-scan-'));
+    try {
+      mkdirSync(join(root, 'area'));
+      mkdirSync(join(root, 'test_fixtures'));
+      writeFileSync(join(root, 'area', 'export_csv.js'), "import * as d from '@tauri-apps/plugin-dialog';\n");
+      writeFileSync(join(root, 'area', 'export_csv.test.js'), "import { save } from '@tauri-apps/plugin-dialog';\n");
+      writeFileSync(join(root, 'test_fixtures', 'f.js'), "import { save } from '@tauri-apps/plugin-dialog';\n");
+      expect(fileDialogImporters(pathToFileURL(`${root}/`))).toEqual(['area/export_csv.js']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

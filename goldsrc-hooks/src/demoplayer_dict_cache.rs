@@ -84,10 +84,6 @@
 //! `tools/verify_demoplayer_dict_cache_offsets.py` checks every fact above
 //! against each DLL.
 
-// The detour and the module lookup are only built for the 32-bit DLL; a host
-// build compiles the pure parts for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
-
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 

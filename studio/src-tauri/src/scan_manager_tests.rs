@@ -1,5 +1,15 @@
 use super::*;
 use crate::test_support::Scratch;
+use native::utils::demo_hasher::DemoEnd;
+
+/// A queued demo as the page sends it, scanned by this version.
+fn queued_row(demo: KnownDemo) -> QueuedDemo {
+    QueuedDemo {
+        demo,
+        modified_unix_secs: None,
+        outdated: false,
+    }
+}
 
 #[test]
 fn a_skipped_demo_gets_a_plain_reason_from_its_contents() {
@@ -116,7 +126,7 @@ fn listing_finds_demos_in_name_order_and_skips_system_folders() {
         std::slice::from_ref(&root),
         true,
         &mut list,
-        &std::sync::atomic::AtomicBool::new(false),
+        &|| false,
         &mut |folders, demos| last = (folders, demos),
     );
     assert!(listing.listed);
@@ -131,13 +141,14 @@ fn cancel_stops_the_listing_and_says_so() {
     let scratch = Scratch::new("list_scan_cancel");
     let root = drive_like(&scratch);
     let cancel = std::sync::atomic::AtomicBool::new(false);
+    let cancelled = || cancel.load(std::sync::atomic::Ordering::SeqCst);
     let mut list = Vec::new();
     let mut calls = 0;
     let listing = list_scan_demos(
         std::slice::from_ref(&root),
         true,
         &mut list,
-        &cancel,
+        &cancelled,
         &mut |_, _| {
             calls += 1;
             // The first call is the start line; cancel on the next.
@@ -157,7 +168,7 @@ fn cancel_stops_the_listing_and_says_so() {
             std::slice::from_ref(&root),
             true,
             &mut list,
-            &cancel,
+            &cancelled,
             &mut |_, _| {}
         )
         .listed
@@ -168,13 +179,7 @@ fn cancel_stops_the_listing_and_says_so() {
 /// Lists `dirs` with nothing cancelled; the demos relative to `root`.
 fn list_rel(root: &Path, dirs: &[PathBuf], subfolders: bool) -> (Vec<String>, Listing) {
     let mut list = Vec::new();
-    let listing = list_scan_demos(
-        dirs,
-        subfolders,
-        &mut list,
-        &std::sync::atomic::AtomicBool::new(false),
-        &mut |_, _| {},
-    );
+    let listing = list_scan_demos(dirs, subfolders, &mut list, &|| false, &mut |_, _| {});
     let mut rel: Vec<String> = list
         .iter()
         .map(|p| {
@@ -210,6 +215,20 @@ fn an_upper_case_dem_is_listed() {
     assert_eq!(demos, ["Final.Dem", "sub/MATCH.DEM"]);
 }
 
+/// A player's demo can have any name, so none is told apart by it (#2135).
+#[test]
+fn no_name_or_folder_keeps_a_demo_out_of_the_list() {
+    let scratch = Scratch::new("list_any_name");
+    let root = scratch.path().to_path_buf();
+    std::fs::create_dir_all(root.join("dstest")).unwrap();
+    let names = ["a_split1_anzio.dem", "dstest/b.dem", "dstest_c.dem"];
+    for name in names {
+        std::fs::write(root.join(name), b"").unwrap();
+    }
+    let (demos, _) = list_rel(&root, std::slice::from_ref(&root), true);
+    assert_eq!(demos, names);
+}
+
 #[test]
 fn the_depth_cap_stops_the_walk_and_says_so() {
     let scratch = Scratch::new("list_depth_cap");
@@ -229,7 +248,7 @@ fn the_depth_cap_stops_the_walk_and_says_so() {
     assert!(!listing.cap.entries);
     assert_eq!(listing.cap.max_depth, 6);
     assert_eq!(
-        scan_cap_log_line(&listing.cap),
+        crate::messages::scan::stopped_short(&listing.cap),
         "Scan: some demos may be missing: folders more than 6 levels down were not read. Pick a folder further down to scan the rest."
     );
 }
@@ -294,29 +313,224 @@ fn a_known_unchanged_demo_is_skipped_and_a_changed_one_is_not() {
 
     let known = vec![
         // Same file, different case and slashes: still a match.
-        KnownDemo {
+        queued_row(KnownDemo {
+            cut_off: false,
             path: a.to_string_lossy().to_uppercase().replace('\\', "/"),
             file_key: demo_file_key(&a).unwrap(),
-        },
+            file_tail: None,
+        }),
         // Changed on disk since it was queued: scanned again.
-        KnownDemo {
+        queued_row(KnownDemo {
+            cut_off: false,
             path: b.to_string_lossy().into_owned(),
             file_key: key_b_before,
-        },
+            file_tail: None,
+        }),
     ];
     let mut reported = Vec::new();
-    let (keep, keys, unchanged, copies) =
-        skip_known(vec![a, b.clone(), c.clone()], &known, &mut |done, total| {
-            reported.push((done, total))
-        });
+    let sorted = skip_known(
+        vec![a, b.clone(), c.clone()],
+        &known,
+        &mut read_whole(&scratch),
+        &|| false,
+        &mut |done, total| reported.push((done, total)),
+    )
+    .unwrap();
 
     // Each key read is reported, so the queue's line moves while a big
     // folder's keys are read.
     assert_eq!(reported, [(1, 3), (2, 3), (3, 3)]);
-    assert_eq!(unchanged, 1);
-    assert_eq!(keep, vec![b.clone(), c.clone()]);
-    assert_eq!(keys, vec![demo_file_key(&b), demo_file_key(&c)]);
-    assert!(copies.is_empty());
+    assert_eq!(sorted.unchanged, 1);
+    assert_eq!(sorted.to_scan, vec![b.clone(), c.clone()]);
+    assert_eq!(sorted.keys, vec![demo_file_key(&b), demo_file_key(&c)]);
+    assert!(sorted.copies.is_empty());
+    // Another size, which the analyzer cache tells by itself.
+    assert!(sorted.replaced.is_empty());
+}
+
+/// The memory of whole demos read, in `scratch`.
+fn read_whole(scratch: &Scratch) -> WholeFiles<'static> {
+    WholeFiles::new(scratch.path().join("audit_keys.json"), &|| false)
+}
+
+/// #1972: a copy damaged after its start put over a queued demo is scanned
+/// again, past the cache; a row with no saved end gets it from its own file.
+#[test]
+fn a_queued_demos_end_is_compared_or_filled_in() {
+    let scratch = Scratch::new("skip_known_end");
+    let a = scratch.path().join("a.dem");
+    let mut bytes = vec![7u8; 100_000];
+    std::fs::write(&a, &bytes).unwrap();
+    let end = DemoEnd::of(&a).map(|end| end.text().to_owned());
+    let queued = queued_row(KnownDemo {
+        cut_off: false,
+        path: a.to_string_lossy().into_owned(),
+        file_key: demo_file_key(&a).unwrap(),
+        file_tail: end.clone(),
+    });
+    let older = QueuedDemo {
+        demo: KnownDemo {
+            file_tail: None,
+            ..queued.demo.clone()
+        },
+        modified_unix_secs: modified_unix_secs(&a),
+        ..queued
+    };
+    let sort = |known: &QueuedDemo| {
+        skip_known(
+            vec![a.clone()],
+            std::slice::from_ref(known),
+            &mut read_whole(&scratch),
+            &|| false,
+            &mut |_, _| {},
+        )
+        .unwrap()
+    };
+    let sorted = sort(&queued);
+    assert_eq!((sorted.unchanged, sorted.file_tails.len()), (1, 0));
+    let sorted = sort(&older);
+    assert_eq!((sorted.unchanged, sorted.file_tails.len()), (1, 1));
+    assert_eq!(sorted.file_tails[0].path, queued.demo.path);
+    assert_eq!(sorted.file_tails[0].file_tail, end);
+
+    bytes[99_999] ^= 1;
+    std::fs::write(&a, &bytes).unwrap();
+    let sorted = sort(&queued);
+    assert_eq!(sorted.unchanged, 0);
+    assert_eq!(sorted.to_scan, vec![a.clone()]);
+    assert_eq!(sorted.replaced, vec![a.clone()]);
+}
+
+/// A copy damaged in its middle has the size, start and end of the whole demo
+/// (#1584). It is scanned beside it, and the page hears that it is no copy,
+/// where a true one of either is skipped.
+#[test]
+fn a_copy_damaged_in_its_middle_is_scanned_and_said_to_differ() {
+    let scratch = Scratch::new("skip_damaged_middle");
+    let bytes = vec![7u8; 400_000];
+    let mut damaged = bytes.clone();
+    damaged[150_000..200_000].fill(0);
+    let demo = |name: &str, bytes: &[u8]| {
+        let path = scratch.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let (whole, stick) = (demo("whole.dem", &bytes), demo("stick.dem", &damaged));
+    let (again, stick_again) = (demo("again.dem", &bytes), demo("stick 2.dem", &damaged));
+    let row = queued_row(KnownDemo {
+        cut_off: false,
+        path: whole.to_string_lossy().into_owned(),
+        file_key: demo_file_key(&whole).unwrap(),
+        file_tail: DemoEnd::of(&whole).map(|end| end.text().to_owned()),
+    });
+    let sorted = skip_known(
+        vec![again.clone(), stick_again.clone(), stick.clone()],
+        &[row],
+        &mut read_whole(&scratch),
+        &|| false,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(sorted.to_scan, vec![stick.clone()]);
+    let mut copies: Vec<_> = sorted
+        .copies
+        .iter()
+        .map(|c| (PathBuf::from(&c.path), PathBuf::from(&c.same_as), c.queued))
+        .collect();
+    copies.sort();
+    assert_eq!(
+        copies,
+        [
+            (again.clone(), whole.clone(), true),
+            (stick_again, stick.clone(), false)
+        ]
+    );
+    let mut differing: Vec<_> = sorted
+        .differing
+        .iter()
+        .map(|d| (PathBuf::from(&d.path), PathBuf::from(&d.other)))
+        .collect();
+    differing.sort();
+    assert_eq!(differing, [(stick.clone(), again), (stick, whole)]);
+    let holds = |d: &DifferingDemos| (d.path_holds.clone(), d.other_holds.clone());
+    let [first, second] = &sorted.differing[..] else {
+        panic!("two pairs");
+    };
+    assert_eq!(holds(first), holds(second));
+    assert_ne!(first.path_holds, first.other_holds);
+}
+
+/// A row that an older Studio scanned, with no saved end, is left to the page,
+/// which hears that the whole demo isn't a copy of the damaged one.
+#[test]
+fn a_whole_demo_is_said_to_differ_from_an_old_row_of_a_damaged_one() {
+    let scratch = Scratch::new("skip_old_row");
+    let bytes = vec![7u8; 400_000];
+    let mut damaged = bytes.clone();
+    damaged[150_000..200_000].fill(0);
+    let (whole, stick) = (
+        scratch.path().join("whole.dem"),
+        scratch.path().join("stick.dem"),
+    );
+    std::fs::write(&whole, &bytes).unwrap();
+    std::fs::write(&stick, &damaged).unwrap();
+    let row = QueuedDemo {
+        outdated: true,
+        ..queued_row(KnownDemo {
+            cut_off: false,
+            path: stick.to_string_lossy().into_owned(),
+            file_key: demo_file_key(&stick).unwrap(),
+            file_tail: None,
+        })
+    };
+    // Its own file is scanned again too, or isn't.
+    for list in [
+        vec![whole.clone()],
+        vec![whole.clone(), stick.clone()],
+        vec![stick.clone(), whole.clone()],
+    ] {
+        let sorted = skip_known(
+            list,
+            std::slice::from_ref(&row),
+            &mut read_whole(&scratch),
+            &|| false,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert!(sorted.copies.is_empty());
+        let [pair] = &sorted.differing[..] else {
+            panic!("said once");
+        };
+        assert_eq!(
+            (Path::new(&pair.path), Path::new(&pair.other)),
+            (whole.as_path(), stick.as_path())
+        );
+    }
+}
+
+/// Cancel during the "checking which demos are already queued" step ends it
+/// at the file where the stop was asked, not after the whole folder (#1992):
+/// the step returns nothing and no further file is keyed.
+#[test]
+fn cancel_stops_keying_at_the_file_it_was_asked_on() {
+    let scratch = Scratch::new("skip_cancel");
+    let files: Vec<PathBuf> = (0..10)
+        .map(|i| {
+            let p = scratch.path().join(format!("d{i}.dem"));
+            std::fs::write(&p, format!("HLDEMO demo {i}")).unwrap();
+            p
+        })
+        .collect();
+    let keyed = std::cell::Cell::new(0u32);
+    let out = skip_known(
+        files,
+        &[],
+        &mut read_whole(&scratch),
+        &|| keyed.get() >= 3,
+        &mut |done, _| keyed.set(done),
+    );
+    assert!(out.is_none());
+    assert_eq!(keyed.get(), 3, "no file past the stop is keyed");
 }
 
 /// A copy of a queued demo, and a second copy within the scan, are
@@ -333,12 +547,14 @@ fn identical_copies_are_skipped_before_parsing() {
     std::fs::write(&copy, b"HLDEMO the queued one").unwrap();
     std::fs::write(&fresh, b"HLDEMO a new one").unwrap();
     std::fs::write(&fresh_copy, b"HLDEMO a new one").unwrap();
-    let known = vec![KnownDemo {
+    let known = vec![queued_row(KnownDemo {
+        cut_off: false,
         path: queued.to_string_lossy().into_owned(),
         file_key: demo_file_key(&queued).unwrap(),
-    }];
+        file_tail: None,
+    })];
 
-    let (keep, _, unchanged, copies) = skip_known(
+    let sorted = skip_known(
         vec![
             // "fresh - Copy.dem" sorts first (' ' < '.'), as the scan's
             // list is.
@@ -348,13 +564,16 @@ fn identical_copies_are_skipped_before_parsing() {
             queued.clone(),
         ],
         &known,
+        &mut read_whole(&scratch),
+        &|| false,
         &mut |_, _| {},
-    );
+    )
+    .unwrap();
 
-    assert_eq!(keep, vec![fresh.clone()]);
-    assert_eq!(unchanged, 1);
+    assert_eq!(sorted.to_scan, vec![fresh.clone()]);
+    assert_eq!(sorted.unchanged, 1);
     assert_eq!(
-        copies,
+        sorted.copies,
         vec![
             ScanCopy {
                 path: copy.to_string_lossy().into_owned(),
@@ -373,284 +592,15 @@ fn identical_copies_are_skipped_before_parsing() {
 }
 
 #[test]
-fn a_moved_demo_is_found_by_its_key_in_a_subfolder() {
-    let scratch = Scratch::new("locate_moved");
-    let old = scratch.path().join("old");
-    let new = scratch.path().join("archive").join("2026");
-    std::fs::create_dir_all(&old).unwrap();
-    std::fs::create_dir_all(&new).unwrap();
-    let moved = old.join("match.dem");
-    let kept = old.join("kept.dem");
-    std::fs::write(&moved, b"HLDEMO the moved one").unwrap();
-    std::fs::write(&kept, b"HLDEMO still here").unwrap();
-    let key = demo_file_key(&moved).unwrap();
-    std::fs::rename(&moved, new.join("renamed.dem")).unwrap();
-    // Same size, different content: must not be taken for it.
-    std::fs::write(new.join("decoy.dem"), b"HLDEMO the moved two").unwrap();
-
-    let demos = vec![
-        KnownDemo {
-            path: moved.to_string_lossy().into_owned(),
-            file_key: key,
-        },
-        KnownDemo {
-            path: kept.to_string_lossy().into_owned(),
-            file_key: demo_file_key(&kept).unwrap(),
-        },
-    ];
-    let mut searched = Vec::new();
-    let found = locate_missing_demos(&demos, &[scratch.path().to_path_buf()], &mut |n| {
-        searched.push(n)
-    });
-
-    assert_eq!(found.len(), 1, "only the missing demo is reported");
-    // The page is told once, before the walk, how many it looks for.
-    assert_eq!(searched, vec![1]);
-    assert_eq!(found[0].path, moved.to_string_lossy());
-    assert_eq!(
-        found[0].candidate.as_deref(),
-        Some(new.join("renamed.dem").to_string_lossy().as_ref())
-    );
-}
-
-/// A big folder listed first (a whole `dod/`) must not use up the entry
-/// budget before a demo one folder down from its old place is reached:
-/// the live failure that broke #477's test.
-#[test]
-fn a_nearby_move_is_found_even_behind_a_big_folder() {
-    let scratch = Scratch::new("locate_budget");
-    let big = scratch.path().join("big");
-    let mut deep = big.clone();
-    for level in 0..4 {
-        deep = deep.join(format!("level{level}"));
-        std::fs::create_dir_all(&deep).unwrap();
-        for i in 0..20 {
-            std::fs::write(deep.join(format!("f{i}.txt")), b"x").unwrap();
-        }
-    }
-    let project = scratch.path().join("project");
-    std::fs::create_dir_all(project.join("subfolder")).unwrap();
-    let moved = project.join("match.dem");
-    std::fs::write(&moved, b"HLDEMO moved one level down").unwrap();
-    let key = demo_file_key(&moved).unwrap();
-    std::fs::rename(&moved, project.join("subfolder").join("match.dem")).unwrap();
-
-    let demos = vec![KnownDemo {
-        path: moved.to_string_lossy().into_owned(),
-        file_key: key,
-    }];
-    // 30 entries: the big tree has 84, the project folder 1, then its
-    // subfolder 1. Depth-first from `big` spent them all first.
-    let limits = LocateLimits {
-        max_entries: 30,
-        ..LOCATE_LIMITS
-    };
-    let found = locate_missing_demos_within(
-        &demos,
-        &[project.clone(), big],
-        limits,
-        &mut || std::time::Duration::ZERO,
-        &mut |_| {},
-    );
-    assert_eq!(
-        found[0].candidate.as_deref(),
-        Some(
-            project
-                .join("subfolder")
-                .join("match.dem")
-                .to_string_lossy()
-                .as_ref()
-        )
-    );
-}
-
-/// A demo `levels` folders below the search folder, searched with the
-/// real limits and a clock that never runs out.
-fn search_levels_down(name: &str, levels: usize) -> MissingDemo {
-    let scratch = Scratch::new(name);
-    let original = scratch.path().join("match.dem");
-    std::fs::write(&original, b"HLDEMO the one that moved").unwrap();
-    let key = demo_file_key(&original).unwrap();
-    let mut dir = scratch.path().to_path_buf();
-    for level in 0..levels {
-        dir = dir.join(format!("level{level}"));
-    }
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::rename(&original, dir.join("match.dem")).unwrap();
-    let demos = vec![KnownDemo {
-        path: original.to_string_lossy().into_owned(),
-        file_key: key,
-    }];
-    let mut found = locate_missing_demos_within(
-        &demos,
-        &[scratch.path().to_path_buf()],
-        LOCATE_LIMITS,
-        &mut || std::time::Duration::ZERO,
-        &mut |_| {},
-    );
-    found.remove(0)
-}
-
-#[test]
-fn a_demo_three_folders_down_is_found() {
-    let found = search_levels_down("locate_depth3", 3);
-    assert!(found.candidate.is_some(), "{found:?}");
-    assert!(!found.search_stopped_early);
-}
-
-#[test]
-fn a_demo_four_folders_down_is_not_found() {
-    let found = search_levels_down("locate_depth4", 4);
-    assert!(found.candidate.is_none(), "{found:?}");
-}
-
-#[test]
-fn the_time_budget_stops_the_search_and_says_so() {
-    let scratch = Scratch::new("locate_time");
-    let original = scratch.path().join("match.dem");
-    std::fs::write(&original, b"HLDEMO the one that moved").unwrap();
-    let key = demo_file_key(&original).unwrap();
-    std::fs::create_dir_all(scratch.path().join("sub")).unwrap();
-    std::fs::rename(&original, scratch.path().join("sub").join("match.dem")).unwrap();
-    let demos = vec![KnownDemo {
-        path: original.to_string_lossy().into_owned(),
-        file_key: key,
-    }];
-    // The clock starts past the budget: nothing is read.
-    let found = locate_missing_demos_within(
-        &demos,
-        &[scratch.path().to_path_buf()],
-        LOCATE_LIMITS,
-        &mut || LOCATE_TIME_BUDGET,
-        &mut |_| {},
-    );
-    assert!(found[0].candidate.is_none());
-    assert!(found[0].search_stopped_early);
-    // With time left, the same search finds it and does not say stopped.
-    let found = locate_missing_demos_within(
-        &demos,
-        &[scratch.path().to_path_buf()],
-        LOCATE_LIMITS,
-        &mut || LOCATE_TIME_BUDGET / 2,
-        &mut |_| {},
-    );
-    assert!(found[0].candidate.is_some());
-    assert!(!found[0].search_stopped_early);
-}
-
-#[test]
-fn a_demo_replaced_in_place_is_changed_and_an_untouched_one_is_not() {
-    let scratch = Scratch::new("changed_demos");
-    let same = scratch.path().join("same.dem");
-    let replaced = scratch.path().join("replaced.dem");
-    std::fs::write(&same, b"HLDEMO the scanned file").unwrap();
-    std::fs::write(&replaced, b"HLDEMO the scanned file, too").unwrap();
-    let demos = vec![
-        KnownDemo {
-            path: same.to_string_lossy().into_owned(),
-            file_key: demo_file_key(&same).unwrap(),
-        },
-        KnownDemo {
-            path: replaced.to_string_lossy().into_owned(),
-            file_key: demo_file_key(&replaced).unwrap(),
-        },
-        KnownDemo {
-            path: scratch
-                .path()
-                .join("gone.dem")
-                .to_string_lossy()
-                .into_owned(),
-            file_key: "1-00".into(),
-        },
-    ];
-    std::fs::write(&replaced, b"HLDEMO a different, shorter one").unwrap();
-    assert_eq!(
-        changed_demos_with_progress(&demos, |_, _| {}),
-        vec![replaced.to_string_lossy().into_owned()]
-    );
-}
-
-#[test]
-fn the_changed_demo_check_counts_every_demo_it_reads() {
-    let scratch = Scratch::new("changed_count");
-    let same = scratch.path().join("same.dem");
-    std::fs::write(&same, b"HLDEMO the scanned one").unwrap();
-    let demos = vec![
-        KnownDemo {
-            path: same.to_string_lossy().into_owned(),
-            file_key: demo_file_key(&same).unwrap(),
-        },
-        KnownDemo {
-            path: scratch
-                .path()
-                .join("gone.dem")
-                .to_string_lossy()
-                .into_owned(),
-            file_key: "1-00".into(),
-        },
-    ];
-    let mut seen = Vec::new();
-    let changed = changed_demos_with_progress(&demos, |done, total| seen.push((done, total)));
-    assert!(changed.is_empty());
-    assert_eq!(seen, vec![(1, 2), (2, 2)]);
-}
-
-#[test]
-fn the_changed_demo_count_is_throttled_but_always_ends_on_the_last() {
+fn a_count_is_throttled_but_always_ends_on_the_last() {
     use std::sync::atomic::AtomicU32;
     let last = AtomicU32::new(u32::MAX);
-    assert!(changed_progress_due(&last, 0, 1, 10));
-    assert!(!changed_progress_due(&last, 10, 2, 10));
-    assert!(!changed_progress_due(&last, 32, 3, 10));
-    assert!(changed_progress_due(&last, 33, 4, 10));
+    assert!(count_progress_due(&last, 0, 1, 10));
+    assert!(!count_progress_due(&last, 10, 2, 10));
+    assert!(!count_progress_due(&last, 32, 3, 10));
+    assert!(count_progress_due(&last, 33, 4, 10));
     // The last demo goes out however soon after the one before.
-    assert!(changed_progress_due(&last, 34, 10, 10));
-}
-
-#[test]
-fn a_missing_demo_with_no_key_or_no_match_is_reported_without_a_candidate() {
-    let scratch = Scratch::new("locate_none");
-    std::fs::write(scratch.path().join("other.dem"), b"HLDEMO other").unwrap();
-    let gone = scratch.path().join("gone.dem");
-    let demos = vec![
-        KnownDemo {
-            path: gone.to_string_lossy().into_owned(),
-            file_key: String::new(),
-        },
-        KnownDemo {
-            path: scratch
-                .path()
-                .join("gone2.dem")
-                .to_string_lossy()
-                .into_owned(),
-            file_key: "999-0000000000000000".to_string(),
-        },
-    ];
-    let mut searched = Vec::new();
-    let found = locate_missing_demos(&demos, &[scratch.path().to_path_buf()], &mut |n| {
-        searched.push(n)
-    });
-    assert_eq!(found.len(), 2);
-    assert!(found.iter().all(|m| m.candidate.is_none()), "{found:?}");
-    // Only the demo with a key can be looked for (#958).
-    assert_eq!(searched, vec![1]);
-}
-
-#[test]
-fn nothing_missing_means_no_search_to_report() {
-    let scratch = Scratch::new("locate_present");
-    let here = scratch.path().join("here.dem");
-    std::fs::write(&here, b"HLDEMO here").unwrap();
-    let demos = vec![KnownDemo {
-        path: here.to_string_lossy().into_owned(),
-        file_key: demo_file_key(&here).unwrap(),
-    }];
-    let mut searched = Vec::new();
-    let found = locate_missing_demos(&demos, &[scratch.path().to_path_buf()], &mut |n| {
-        searched.push(n)
-    });
-    assert!(found.is_empty());
-    assert!(searched.is_empty());
+    assert!(count_progress_due(&last, 34, 10, 10));
 }
 
 #[test]
@@ -666,10 +616,11 @@ fn fixture_path() -> std::path::PathBuf {
 }
 
 #[test]
-fn a_scanned_demo_carries_the_current_highlights_version() {
+fn a_scanned_demo_carries_its_highlights_version_and_where_a_stall_stops_it() {
     let path = fixture_path();
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let analysis = ::analysis::Analysis::try_from_bytes(&bytes).unwrap();
+    let mut analysis = ::analysis::Analysis::try_from_bytes(&bytes).unwrap();
+    analysis.demo_info.stall_stop_secs = Some(335.5);
     let highlights = (
         100.0,
         Vec::new(),
@@ -679,7 +630,21 @@ fn a_scanned_demo_carries_the_current_highlights_version() {
         None,
         std::sync::Arc::new(Vec::new()),
     );
-    let demo = serialized_demo(&path, "ci_fixture.dem".into(), None, highlights, &analysis);
+    let identity = FileIdentity {
+        key: Some("1-00".into()),
+        tail: Some("aa".into()),
+    };
+    let maps = WallMaps::default();
+    let demo = serialized_demo(
+        &path,
+        "ci_fixture.dem".into(),
+        identity,
+        highlights,
+        &analysis,
+        &maps,
+    );
+    assert_eq!(demo.file_key.as_deref(), Some("1-00"));
+    assert_eq!(demo.file_tail.as_deref(), Some("aa"));
     assert_eq!(
         demo.highlights_version,
         ::analysis::highlights::HIGHLIGHTS_VERSION
@@ -689,10 +654,42 @@ fn a_scanned_demo_carries_the_current_highlights_version() {
         "0 means 'scanned before it was recorded'"
     );
     let json = serde_json::to_value(&demo).unwrap();
+    assert_eq!(json["stall_stop_secs"], 335.5, "the offer to repair it");
     assert_eq!(
         json["highlights_version"],
         ::analysis::highlights::HIGHLIGHTS_VERSION
     );
+}
+
+#[test]
+fn a_scanned_highlight_carries_each_kills_facts() {
+    let path = fixture_path();
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let analysis = ::analysis::Analysis::try_from_bytes(&bytes).unwrap();
+    let found = ::analysis::highlights::highlights(&analysis);
+    let highlight = found.shown().next().expect("a highlight");
+    let kills: Vec<_> = highlight.kills.iter().map(|k| k.frame_index).collect();
+    let streak: SerializedStreak = serde_json::from_value(serde_json::json!({
+        "start_tick": kills[0], "end_tick": kills[0], "source_demo": "a.dem",
+        "target_player": null, "kill_count": kills.len(), "timeline_string": "",
+        "duration_string": "", "player_index": highlight.slot.unwrap(),
+        "kills": kills.iter().map(|tick| (*tick, 1.0, "K98")).collect::<Vec<_>>(),
+        "start_index": 0, "end_index": kills.len() - 1, "total_demo_frames": 1,
+        "demo_fps": 100.0, "viewdemo_times": [],
+    }))
+    .unwrap();
+    assert!(streak.through.is_empty(), "an older project's");
+    let frames = std::sync::Arc::new(Vec::new());
+    let highlights = (100.0, vec![streak.into()], true, None, 0, None, frames);
+    let maps = WallMaps::default();
+    let unread = FileIdentity {
+        key: None,
+        tail: None,
+    };
+    let demo = serialized_demo(&path, "a.dem".into(), unread, highlights, &analysis, &maps);
+    // One entry per kill: an empty list would read as an older scan's.
+    assert_eq!(demo.streaks[0].shots.len(), kills.len());
+    assert_eq!(demo.streaks[0].through, vec![None; kills.len()]);
 }
 
 #[test]
@@ -733,16 +730,33 @@ fn a_demo_converted_in_place_from_protocol_47_is_not_changed() {
     let p48 = std::fs::read(fixture).unwrap();
     let p47 = native::patch::protocol47::with_protocol_swapped(&p48).unwrap();
     std::fs::write(&demo, &p47).unwrap();
-    let known = vec![KnownDemo {
+    let known = [KnownDemo {
+        cut_off: false,
         path: demo.to_string_lossy().into_owned(),
         file_key: demo_file_key(&demo).unwrap(),
+        file_tail: None,
     }];
     std::fs::write(&demo, &p48).unwrap();
     assert_ne!(demo_file_key(&demo).unwrap(), known[0].file_key);
-    assert!(changed_demos_with_progress(&known, |_, _| {}).is_empty());
-    let (keep, _, unchanged, _) = skip_known(vec![demo.clone()], &known, &mut |_, _| {});
-    assert!(keep.is_empty());
-    assert_eq!(unchanged, 1);
+    assert!(crate::changed_demos::changed_demos_with_progress(&known, |_, _| {}).is_empty());
+    // Nor is a copy of the converted file, whose key isn't the saved one.
+    let copy = scratch.path().join("a.dem");
+    std::fs::write(&copy, &p48).unwrap();
+    let sorted = skip_known(
+        vec![copy.clone(), demo.clone()],
+        &known.map(queued_row),
+        &mut read_whole(&scratch),
+        &|| false,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    assert!(sorted.to_scan.is_empty());
+    assert_eq!(sorted.unchanged, 1);
+    let copies = sorted.copies;
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0].path, copy.to_string_lossy());
+    assert_eq!(copies[0].same_as, demo.to_string_lossy());
+    assert!(copies[0].queued && !copies[0].kept_original);
 }
 
 /// A folder scanned for the first time after an in-place convert lists the
@@ -765,15 +779,171 @@ fn a_kept_original_is_a_copy_of_its_converted_demo() {
     std::fs::write(&kept, &p47).unwrap();
     let lone = scratch.path().join("lone_p47.dem");
     std::fs::write(&lone, &p47[..p47.len() - 1]).unwrap();
-    let (keep, _, _, copies) = skip_known(
+    let sorted = skip_known(
         vec![demo.clone(), kept.clone(), lone.clone()],
         &[],
+        &mut read_whole(&scratch),
+        &|| false,
         &mut |_, _| {},
-    );
-    assert_eq!(keep, vec![demo.clone(), lone]);
+    )
+    .unwrap();
+    let copies = &sorted.copies;
+    assert_eq!(sorted.to_scan, vec![demo.clone(), lone]);
     assert_eq!(copies.len(), 1);
     assert_eq!(copies[0].path, kept.to_string_lossy());
     assert_eq!(copies[0].same_as, demo.to_string_lossy());
     assert!(!copies[0].queued);
     assert!(copies[0].kept_original);
+}
+
+/// An interrupted copy can have its full size, and so the key of the whole
+/// demo (#2059). Copied again, the whole demo is scanned, over the cut-off
+/// file or beside it; a cut-off file that is still one is not. So whether the
+/// row has its file's end saved (#1972) or knows only that it was cut off.
+#[test]
+fn a_whole_demo_copied_over_or_beside_its_cut_off_copy_is_scanned() {
+    for end_saved in [false, true] {
+        a_whole_demo_beside_its_cut_off_copy(end_saved);
+    }
+}
+
+fn a_whole_demo_beside_its_cut_off_copy(end_saved: bool) {
+    let scratch = Scratch::new(format!("skip_fuller_{end_saved}"));
+    let whole = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-fixtures/ci_fixture.dem"
+    ))
+    .unwrap();
+    let mut stopped = whole.clone();
+    stopped[whole.len() / 2..].fill(0);
+    let queued = scratch.path().join("queued.dem");
+    let beside = scratch.path().join("beside.dem");
+    std::fs::write(&queued, &stopped).unwrap();
+    std::fs::write(&beside, &whole).unwrap();
+    assert_eq!(demo_file_key(&queued), demo_file_key(&beside));
+    let known = |path: &Path, cut_off| {
+        queued_row(KnownDemo {
+            path: path.to_string_lossy().into_owned(),
+            file_key: demo_file_key(path).unwrap(),
+            file_tail: DemoEnd::of(path)
+                .filter(|_| end_saved)
+                .map(|end| end.text().to_owned()),
+            cut_off,
+        })
+    };
+    // A row an older Studio scanned: it says neither.
+    let old_row = |path: &Path| {
+        let mut row = known(path, false);
+        row.demo.file_tail = None;
+        row.outdated = true;
+        row
+    };
+    let scan = |paths: &[&PathBuf], known: &[QueuedDemo]| {
+        let paths = paths.iter().map(|p| p.to_path_buf()).collect();
+        let mut whole = read_whole(&scratch);
+        let sorted = skip_known(paths, known, &mut whole, &|| false, &mut |_, _| {}).unwrap();
+        let copies: Vec<_> = sorted
+            .copies
+            .into_iter()
+            .map(|c| (PathBuf::from(c.path), PathBuf::from(c.same_as), c.queued))
+            .collect();
+        (sorted.to_scan, sorted.unchanged, copies)
+    };
+    // Beside it: scanned, and the cut-off one is unchanged.
+    let cut = known(&queued, true);
+    assert_eq!(
+        scan(&[&queued, &beside], std::slice::from_ref(&cut)),
+        (vec![beside.clone()], 1, vec![])
+    );
+    // Once both are queued, another copy of either is a copy.
+    let another = scratch.path().join("another.dem");
+    std::fs::write(&another, &whole).unwrap();
+    for both in [
+        [cut.clone(), known(&beside, false)],
+        [known(&beside, false), cut.clone()],
+    ] {
+        let copy = (another.clone(), beside.clone(), true);
+        assert_eq!(scan(&[&beside, &another], &both), (vec![], 1, vec![copy]));
+    }
+    let stopped_too = scratch.path().join("stopped too.dem");
+    std::fs::write(&stopped_too, &stopped).unwrap();
+    let copy = (stopped_too.clone(), queued.clone(), true);
+    assert_eq!(
+        scan(&[&stopped_too], std::slice::from_ref(&cut)),
+        (vec![], 0, vec![copy])
+    );
+    // New files with one key: each that ends in its own way is scanned
+    // (#1972), and the page leaves out the one whose highlights the other has
+    // (#1963).
+    let longer = scratch.path().join("the whole demo.dem");
+    std::fs::write(&longer, &whole).unwrap();
+    assert_eq!(
+        scan(&[&queued, &longer], &[]),
+        (vec![queued.clone(), longer.clone()], 0, vec![])
+    );
+    // One of them is enough beside a queued cut-off one.
+    let copy = (longer.clone(), another.clone(), false);
+    assert_eq!(
+        scan(&[&longer, &another], std::slice::from_ref(&cut)),
+        (vec![another.clone()], 0, vec![copy])
+    );
+    // Its row scanned by an older Studio: scanned, never a copy.
+    for list in [&[&queued][..], &[&beside, &queued]] {
+        let known = [known(&beside, false), old_row(&queued)];
+        let unchanged = list.len() as u32 - 1;
+        assert_eq!(
+            scan(list, &known),
+            (vec![queued.clone()], unchanged, vec![])
+        );
+    }
+    // A new file beside such a row, whose own file isn't in this scan: read,
+    // since nothing says what the row's is.
+    assert_eq!(
+        scan(&[&beside], &[old_row(&queued)]),
+        (vec![beside.clone()], 0, vec![])
+    );
+    // New files with the key of an outdated row's file: only that file is
+    // scanned, whatever the names, and the whole one too when it is cut off.
+    let new = [scratch.path().join("a.dem"), scratch.path().join("b.dem")];
+    for path in &new {
+        std::fs::write(path, &whole).unwrap();
+    }
+    let list = [&new[0], &beside, &new[1]];
+    assert_eq!(
+        scan(&list, &[old_row(&beside)]),
+        (
+            vec![beside.clone()],
+            0,
+            new.iter()
+                .map(|n| (n.clone(), beside.clone(), false))
+                .collect()
+        )
+    );
+    let list = [&new[0], &queued, &new[1]];
+    assert_eq!(
+        scan(&list, &[old_row(&queued)]),
+        (
+            vec![new[0].clone(), queued.clone()],
+            0,
+            vec![(new[1].clone(), new[0].clone(), false)]
+        )
+    );
+    // Over it: scanned again.
+    std::fs::write(&queued, &whole).unwrap();
+    let copy = (new[0].clone(), queued.clone(), false);
+    assert_eq!(
+        scan(&[&new[0], &queued], &[cut]),
+        (vec![queued.clone()], 0, vec![copy])
+    );
+    let now = known(&queued, false);
+    assert_eq!(
+        scan(&[&queued], std::slice::from_ref(&now)),
+        (vec![], 1, vec![])
+    );
+    // Another demo put over it: a file with the old one's key is a new demo.
+    std::fs::write(&queued, &whole[..whole.len() / 3]).unwrap();
+    assert_eq!(
+        scan(&[&new[0], &queued], &[now]),
+        (vec![new[0].clone(), queued.clone()], 0, vec![])
+    );
 }

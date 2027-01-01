@@ -17,7 +17,7 @@ fn game_dir(game_path: &str, game_folder: &str) -> Result<PathBuf, String> {
         .parent()
         .filter(|_| !game_path.trim().is_empty())
         .map(|root| root.join(folder))
-        .ok_or_else(|| "set the Half-Life executable first".to_string())
+        .ok_or_else(crate::messages::game_setup::set_the_executable_first)
 }
 
 /// The setting's state for `game_path` (hl.exe) and `game_folder`; brings
@@ -40,8 +40,23 @@ pub async fn set_menu_scale(
     game_folder: String,
     on: bool,
 ) -> Result<MenuScaleStatus, String> {
-    let dir = game_dir(&game_path, &game_folder)?;
-    tokio::task::spawn_blocking(move || native::menu_scale::set(Path::new(&game_path), &dir, on))
+    let dir = game_dir(&game_path, &game_folder);
+    let shown = dir
+        .as_ref()
+        .map_or_else(|_| game_path.clone(), |d| d.display().to_string());
+    let result = match dir {
+        Ok(dir) => tokio::task::spawn_blocking(move || {
+            native::menu_scale::set(Path::new(&game_path), &dir, on)
+        })
         .await
-        .map_err(crate::messages::menu_size_change_stopped)?
+        .map_err(crate::messages::menu_size_change_stopped)
+        .and_then(|r| r),
+        Err(e) => Err(e),
+    };
+    native::log_markdown(&crate::messages::menu_size_logged(
+        on,
+        &shown,
+        &result.as_ref().map(|_| ()).map_err(Clone::clone),
+    ));
+    result
 }

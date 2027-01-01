@@ -33,8 +33,6 @@ const STATUS_ORDER = {
   [JOB_STATUS.FINISHED]: 4,
 };
 
-export const SORTABLE_COLUMNS = Object.keys(SORT_KEYS);
-
 /**
  * `jobs` in the order `sort` asks for (`{ column, dir: 'asc'|'desc' }`), or
  * job order when `sort` is null. Stable: ties keep job order.

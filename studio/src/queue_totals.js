@@ -10,15 +10,24 @@ import { STRINGS } from './strings.js';
 
 const ROW_ID = 'master-totals-row';
 
-/** What the row shows for `demos`: the same highlights each row counts. */
-export function queueTotals(demos) {
+// No copies known: every highlight counts with its own mark (the shape of
+// queue_same_highlights.js's NO_SAME_HIGHLIGHTS, kept here so this file
+// doesn't load the IPC bridge that one imports).
+const NO_SAME = { repeatOf: () => null, markOf: (s) => s.curation };
+
+/** What the row shows for `demos`: the same highlights each row counts.
+ *  `same` is queue_same_highlights.js's lookups, as the rows use them: a
+ *  highlight another copy of its recording holds isn't counted unmarked, and
+ *  a mark shown from that copy counts, so the total is the rows' sum and
+ *  matches what Review highlights finds (#1584). */
+export function queueTotals(demos, same = NO_SAME) {
   const streaks = (demos || []).flatMap((d) => listedStreaks(d));
   return {
     demos: (demos || []).length,
     highlights: streaks.length,
     selected: streaks.filter((s) => s.selected === true).length,
     status: statusCounts(streaks),
-    review: reviewCounts(streaks),
+    review: reviewCounts(streaks, (s) => !!same.repeatOf(s), same.markOf),
   };
 }
 
@@ -31,9 +40,10 @@ function plainCell(text, title) {
 
 /**
  * Draws the row for `shown`, the demos listed after filters, out of
- * `queued` in the queue; hides it while nothing is listed.
+ * `queued` in the queue; hides it while nothing is listed. `same` as in
+ * queueTotals.
  */
-export function renderQueueTotals(shown, queued) {
+export function renderQueueTotals(shown, queued, same = NO_SAME) {
   const head = document.querySelector('#master-demo-table thead');
   if (!head) return;
   let row = document.getElementById(ROW_ID);
@@ -47,7 +57,7 @@ export function renderQueueTotals(shown, queued) {
   row.hidden = list.length === 0;
   row.textContent = '';
   if (row.hidden) return;
-  const t = queueTotals(list);
+  const t = queueTotals(list, same);
   const W = STRINGS.WORKSPACE;
   const name = plainCell(W.totalsLabel(t.demos, queued), W.TOTALS_TITLE);
   name.className = 'queue-totals-name';

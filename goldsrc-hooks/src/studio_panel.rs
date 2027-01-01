@@ -67,8 +67,10 @@
 //! every one against how GameUI builds its own Load Demo and Options windows,
 //! on both movie installs.
 
-// The window is 32-bit only; a host build compiles the rest for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, unused_imports, reason = "the window is 32-bit only")
+)]
 
 use lock_recover::lock_or_recover;
 use std::ffi::CStr;
@@ -83,19 +85,18 @@ mod panel_toggles;
 /// The Settings tab's changes and the layout files, kept between launches.
 mod saved_settings;
 /// The game's own console and VCR bar kept in use where the window can't open.
-#[cfg_attr(
-    not(target_arch = "x86"),
-    allow(dead_code, reason = "only the 32-bit build has a window to open")
-)]
 mod unavailable;
 
 use demos_tab::*;
-pub(crate) use panel_toggles::viewdemo_in_panel;
 use panel_toggles::*;
 pub use panel_toggles::{
     CONSOLE_IN_PANEL, CONSOLE_NAME, VIEWDEMO_IN_PANEL, VIEWDEMO_NAME, after_viewdemo,
     bare_viewdemo, engine_toggleconsole, write_game_menu,
 };
+pub(crate) use panel_toggles::{show_console, viewdemo_in_panel};
+#[cfg(test)]
+pub(crate) use saved_settings::READ_AT_START;
+pub(crate) use saved_settings::start_value;
 use saved_settings::*;
 
 pub const NAME: &str = console_name!("ui_panel");
@@ -415,17 +416,6 @@ const ROW_KEY: &CStr = c"demoname";
 /// Where the Demos tab keeps a row's real path from `dod/` once
 /// [`ROW_KEY`], the list's own first column, shows just the name (#409).
 const PATH_KEY: &CStr = c"dodstudio_path";
-
-/// The `viewdemo` line for a row of the Load Demo list: the row as is when it
-/// is already quoted or has no space, quoted otherwise.
-fn viewdemo_line(row: &str) -> String {
-    let row = row.trim();
-    if row.starts_with('"') || !row.contains(' ') {
-        format!("viewdemo {row}\n")
-    } else {
-        format!("viewdemo \"{row}\"\n")
-    }
-}
 
 /// What each page is allocated, comfortably more than `PropertyPage` (the
 /// smallest Options page, a subclass with its own fields, is 0xc0 on
@@ -1105,6 +1095,8 @@ mod hook {
     pub(super) mod review_tab;
     /// The sort arrow in the lists' headings (#611).
     mod sort_arrows;
+    /// Whether the game's own console window is open (#2354).
+    mod stock_console;
     /// The Highlights tab (#565).
     mod streaks_tab;
     /// The hidden VCR bar's slider kept in step with playback (#663).
@@ -1113,6 +1105,7 @@ mod hook {
     use demos_tab::*;
     use gameui_build::gameui;
     pub(super) use gameui_build::lasting_reason;
+    pub(super) use stock_console::stock_console;
 
     type Vpanel = u32;
     type CreateInterfaceFn = unsafe extern "C" fn(*const c_char, *mut i32) -> *mut c_void;
@@ -2381,8 +2374,9 @@ mod hook {
                 let Some(cvar) = bound_cvar(&name) else {
                     continue;
                 };
-                // A Settings.res edited under an older DLL still names the
-                // pre-#555 cvars; the layout is ours, so the box still works.
+                // A Settings.res edited under an older DLL still names
+                // renamed cvars (#555's `dodstudio_*` and the `ds_` renames
+                // since); the layout is ours, so the box still works.
                 let current = crate::names::current_name(cvar);
                 let cvar: &str = &current;
                 let object = vgui.object(control);
@@ -2672,7 +2666,7 @@ mod hook {
                     format!("the console key opened the Console tab -- {state}")
                 }
                 unavailable::ConsoleKey::KeptStock(why) => {
-                    unavailable::note("the console key opened the game's own console", &why);
+                    unavailable::note("The console key opened the game's own console", &why, false);
                     return;
                 }
                 unavailable::ConsoleKey::StockBack(why) => {
@@ -2840,7 +2834,7 @@ mod hook {
                 if vgui.bar().is_some_and(|bar| vgui.visible(bar)) {
                     VIEWDEMO_PENDING.store(0, Ordering::Relaxed);
                     if let Some(why) = lasting_reason() {
-                        unavailable::note("viewdemo kept the game's own VCR bar", &why);
+                        unavailable::note("viewdemo kept the game's own VCR bar", &why, false);
                         return;
                     }
                     let line = match ensure_window(&vgui, false)
@@ -3025,8 +3019,9 @@ mod hook {
                 Ok(())
             }
             Action::Engine(line) => {
-                // A layout edited under an older DLL keeps its pre-#555
-                // names: the layouts are ours, so they still run.
+                // A layout edited under an older DLL keeps its renamed
+                // names (#555's `dodstudio_*` and the `ds_` renames since):
+                // the layouts are ours, so they still run.
                 let line = crate::names::current_command(line);
                 let ran = std::ffi::CString::new(format!("{line}\n"))
                     .is_ok_and(|l| crate::engine::client_cmd(&l));
@@ -3464,12 +3459,14 @@ pub unsafe extern "C" fn command() {
     // Said in full once a session; after that, one short console line.
     #[cfg(target_arch = "x86")]
     if let Some(why) = hook::lasting_reason() {
-        if let unavailable::Said::Again(times) = unavailable::note("ds_ui_panel did nothing", &why)
-        {
-            crate::commands::console_print(&format!(
+        // A reply to the command the player typed: untagged, both times.
+        let line = match unavailable::note("ds_ui_panel did nothing", &why, true) {
+            unavailable::Said::First(line) => unavailable::first_line(&line, true),
+            unavailable::Said::Again(times) => format!(
                 "{NAME}: the DoD Studio window can't open on this install (reason above; asked {times} times this session)\n"
-            ));
-        }
+            ),
+        };
+        crate::commands::console_print(&line);
         return;
     }
     let result: Result<String, String> = request(argument().as_deref()).and_then(|request| {

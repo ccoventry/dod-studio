@@ -1,10 +1,11 @@
 name: Release studio (Experimental)
 
 # Manual only, on demand — this is a separate, deliberately lower-friction
-# channel for trying dev before it's promoted to main, not a build that fires
-# on every push to dev (that would mean a full multi-platform Tauri build on
-# every merge). See issue #133 and updater_manager.rs: this republishes a
-# single fixed release (tag `experimental-latest`) in place each run, since
+# channel for trying dev, or the release branch cut from it, before it reaches
+# main, not a build that fires on every push to dev (that would mean a full
+# multi-platform Tauri build on every merge). See issue #133 and
+# updater_manager.rs: this republishes a single fixed release (tag
+# `experimental-latest`) in place each run, since
 # the app's "experimental" update channel polls a fixed URL under that tag,
 # not `/releases/latest` (which never resolves to a prerelease).
 on:
@@ -13,6 +14,10 @@ on:
       version:
         description: "Version this build is heading toward (e.g. 0.11.0 — no leading 'v'); the actual build gets '-<run number>' appended so it always compares as newer than the last experimental build and never collides with a stable release of the same number."
         required: true
+      branch:
+        description: "Branch to build: dev, or that version's release branch (e.g. release/0.11.0)."
+        required: false
+        default: dev
 
 permissions:
   contents: write
@@ -22,23 +27,74 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      # What a crash report's addresses are turned into names with (#2147): a
+      # `.pdb` beside each program, with the source lines in it. The programs
+      # themselves stay as they were, and nobody's own build changes.
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      CARGO_PROFILE_RELEASE_STRIP: none
     steps:
-      - name: Checkout dev
+      # dev, or `release/X.Y.Z` with that same version given, and nothing else:
+      # any other branch would publish untried code to everyone on the
+      # experimental channel (#2158), and a release branch under another number
+      # would test a version that never ships. Nor dev under the number of a
+      # release that has its branch: dev has moved on, and `dev` is what a
+      # forgotten `branch` input means. Before anything is checked out.
+      - name: Allow only dev or this version's release branch
+        shell: bash
+        env:
+          BRANCH: ${{ github.event.inputs.branch || 'dev' }}
+          RELEASE_VERSION: ${{ github.event.inputs.version }}
+          REMOTE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          if [ "$BRANCH" = "dev" ]; then
+            CUT=$(git ls-remote "$REMOTE" "refs/heads/release/${RELEASE_VERSION}")
+            if [ -n "$CUT" ]; then
+              echo "::error::${RELEASE_VERSION} has its own branch: set the branch input to release/${RELEASE_VERSION}, or give dev's build a later version"
+              exit 1
+            fi
+            exit 0
+          fi
+          if [[ ! "$BRANCH" =~ ^release/[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::branch '${BRANCH}' is neither dev nor a release branch (release/X.Y.Z)"
+            exit 1
+          fi
+          if [ "$RELEASE_VERSION" != "${BRANCH#release/}" ]; then
+            echo "::error::branch ${BRANCH} needs the version input ${BRANCH#release/}, not '${RELEASE_VERSION}'"
+            exit 1
+          fi
+
+      - name: Checkout the branch being built
         uses: actions/checkout@v7
         with:
-          ref: dev
-          fetch-depth: 0 # all tags and history: the release notes span the last stable tag..dev
+          ref: refs/heads/${{ github.event.inputs.branch || 'dev' }}
+          fetch-depth: 0 # all tags and history: the release notes span the last stable tag..this branch
 
       # The commit actually built. `github.sha` is the commit of the branch the
-      # workflow was *started* from (often main), not dev's.
+      # workflow was *started* from (often main), not the one built.
       - name: Record the commit being built
         id: commit
         shell: bash
         run: echo "SHA=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+      # X.Y.Z only, before anything is built or the old experimental-latest is
+      # deleted. The stamp appends `-<run number>`, so a blank or `v0.11.0`
+      # input passed every later check and failed only inside tauri-action,
+      # after the delete, leaving the channel with no release (#2189).
+      - name: Check the version input
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version '${RELEASE_VERSION}' is not X.Y.Z (digits only, no leading 'v')"
+            exit 1
+          fi
+
       # The release body: the `Release note:` lines of the PRs merged since
       # the latest stable vX.Y.Z tag, grouped New / Fixed / Changed, then every
-      # PR title (.github/scripts/release_notes.py, docs/versioning_and_releases.md).
+      # PR title if they fit (.github/scripts/release_notes.py, docs/versioning_and_releases.md).
       # From the latest stable tag, never experimental-latest or an older one,
       # so the notes say what this build has that the stable channel lacks.
       # `--since-experimental` opens them with what is new since the current
@@ -52,11 +108,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_VERSION: ${{ github.event.inputs.version }}
+          BRANCH: ${{ github.event.inputs.branch || 'dev' }}
           SHA: ${{ steps.commit.outputs.SHA }}
         run: |
           python .github/scripts/release_notes.py --target "$SHA" --version "$RELEASE_VERSION" \
             --since-experimental \
-            --header 'On-demand experimental build from `dev` — not for general use. Built from commit '"$SHA"'.' \
+            --header 'On-demand experimental build from `'"$BRANCH"'` — not for general use. Built from commit '"$SHA"'.' \
             --output "$RUNNER_TEMP/release_notes.md"
           {
             echo "BODY<<RELEASE_NOTES_EOF_${GITHUB_RUN_ID}"
@@ -71,23 +128,29 @@ jobs:
       # Nothing is published from a tree CI hasn't passed. CI already ran every
       # test on this code before it merged, so this asks GitHub for those
       # results instead of running the Rust and frontend tests again (~2.5-10
-      # min, #915): every required check of `dev`'s ruleset must have passed on
-      # this commit or on a commit with the same tree (its PR head; a merge
-      # commit has no CI of its own). It waits while a run is still going.
+      # min, #915): every required check of `dev`'s ruleset, which release
+      # branches share, must have passed on this commit or on a commit with the
+      # same tree (its PR head; a merge commit has no CI of its own). It waits
+      # while a run is still going, at most 25 minutes: the wait plus the
+      # slowest build (23 min) and the symbols' steps stay under the job's
+      # 60-minute limit, so the limit never fires mid-release after
+      # experimental-latest is deleted (#2155). CI's own jobs stop at 30.
       - name: Require passing CI on this commit
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ steps.commit.outputs.SHA }}
-        run: python .github/scripts/require_ci_passed.py --sha "$SHA" --branch dev
+        run: python .github/scripts/require_ci_passed.py --sha "$SHA" --branch dev --timeout 25
 
+      # The one Rust every CI job uses too (ci.yml), so a release is built by
+      # the compiler its tests ran on (#2158).
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable branch
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
+          toolchain: 1.98.1
           targets: i686-pc-windows-msvc
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> target"
 
@@ -96,15 +159,15 @@ jobs:
       # app builds for the host's native 64-bit target. Built before
       # tauri-action so tauri.conf.json's `bundle.resources` entry for it
       # already exists on disk when bundling runs.
-      # `--locked` here but not on tauri-action's build: the version stamp below
-      # rewrites studio/src-tauri/Cargo.toml, so Cargo.lock no longer matches it.
+      # `--locked`, as is tauri-action's build below (its `args`); the step after
+      # the version stamp makes the lock match the stamped manifest first.
       - name: Build goldsrc-hooks (32-bit DoD/GoldSrc companion DLL)
         run: cargo build -p goldsrc-hooks --release --target i686-pc-windows-msvc --locked
 
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: lts/*
+          node-version: "24" # as CI's frontend jobs (#2158)
           cache: npm
           cache-dependency-path: studio/package-lock.json
 
@@ -133,14 +196,21 @@ jobs:
         env:
           RELEASE_VERSION: ${{ github.event.inputs.version }}
         run: |
-          EXPERIMENTAL_VERSION="${RELEASE_VERSION}-${GITHUB_RUN_NUMBER}"
+          # Exported, because node reads it from its environment: a plain shell
+          # variable reached node as undefined, and JSON.stringify then dropped
+          # the version from both files (#2189).
+          export EXPERIMENTAL_VERSION="${RELEASE_VERSION}-${GITHUB_RUN_NUMBER}"
           node -e "
             const fs = require('fs');
             const version = process.env.EXPERIMENTAL_VERSION;
+            if (!version) throw new Error('EXPERIMENTAL_VERSION is not set');
             for (const path of ['studio/src-tauri/tauri.conf.json', 'studio/package.json']) {
               const json = JSON.parse(fs.readFileSync(path, 'utf8'));
               json.version = version;
               fs.writeFileSync(path, JSON.stringify(json, null, 2) + '\n');
+              // Read back, so a stamp that didn't land fails here, not in the app.
+              const stamped = JSON.parse(fs.readFileSync(path, 'utf8')).version;
+              if (stamped !== version) throw new Error(path + ' has version ' + stamped + ', not ' + version);
             }
           "
           # tauri.conf.json's version is a display/manifest value only — Rust
@@ -148,7 +218,21 @@ jobs:
           # which is what tauri-action actually uses for bundle filenames and
           # the published latest.json, so it needs the same stamp.
           sed -i "s/^version = \".*\"/version = \"${EXPERIMENTAL_VERSION}\"/" studio/src-tauri/Cargo.toml
+          grep -qxF "version = \"${EXPERIMENTAL_VERSION}\"" studio/src-tauri/Cargo.toml \
+            || { echo "::error::studio/src-tauri/Cargo.toml lacks version ${EXPERIMENTAL_VERSION}"; exit 1; }
           echo "EXPERIMENTAL_VERSION=${EXPERIMENTAL_VERSION}" >> "$GITHUB_OUTPUT"
+
+      # The stamp above changes desktop-studio's version, which Cargo.lock
+      # records too: stamp it there as well, then prove the lock matches every
+      # manifest, so tauri-action's `--locked` build uses exactly the
+      # dependencies CI tested; this fails in seconds, not after the build (#2158).
+      - name: Stamp the version into Cargo.lock and check the lock
+        shell: bash
+        env:
+          EXPERIMENTAL_VERSION: ${{ steps.version.outputs.EXPERIMENTAL_VERSION }}
+        run: |
+          python .github/scripts/stamp_lock_version.py --package desktop-studio --version "$EXPERIMENTAL_VERSION"
+          cargo fetch --locked
 
       # As late as possible: the CI check, the hook DLL and the frontend install
       # have all passed by here, so a failure that early no longer leaves the
@@ -169,6 +253,12 @@ jobs:
         with:
           projectPath: studio
           tagName: experimental-latest
+          # The tag goes on the commit built, not on `github.sha`,
+          # the branch the run was dispatched from (#2158).
+          releaseCommitish: ${{ steps.commit.outputs.SHA }}
+          # After `--`, to cargo: the build uses the lock checked above and
+          # never re-resolves it (#2158).
+          args: "-- --locked"
           releaseName: "DoD Studio ${{ steps.version.outputs.EXPERIMENTAL_VERSION }} (experimental)"
           # Starts with the "On-demand experimental build ..." line; built by
           # the Collect release notes step, in place of GitHub's generated notes.
@@ -176,3 +266,39 @@ jobs:
           generateReleaseNotes: false
           releaseDraft: false
           prerelease: true
+
+      # The symbols of what was just published, so Sentry can read this
+      # version's crash reports (upload_symbols.py). After the publish: a
+      # problem here must never hold up or fail a release.
+      # Kept as an artifact first: they can't be made again, and Sentry may not
+      # take them. To upload them by hand: docs/versioning_and_releases.md.
+      - name: Keep the symbols
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@v7
+        with:
+          name: symbols-${{ steps.version.outputs.EXPERIMENTAL_VERSION }}
+          path: |
+            target/release/dod-studio.exe
+            target/release/desktop_studio.pdb
+            target/i686-pc-windows-msvc/release/dodstudio_goldsrc_hooks.dll
+            target/i686-pc-windows-msvc/release/dodstudio_goldsrc_hooks.pdb
+          retention-days: 90
+
+      - name: Install sentry-cli
+        id: sentry_cli
+        continue-on-error: true
+        timeout-minutes: 2
+        working-directory: .github/sentry_cli
+        run: npm ci --ignore-scripts
+
+      - name: Upload the symbols to Sentry
+        if: steps.sentry_cli.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5 # two tries of 2 minutes, and the check before them
+        shell: bash
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: |
+          python ".github/scripts/upload_symbols.py" --upload \
+            --cli ".github/sentry_cli/node_modules/@sentry/cli-win32-x64/bin/sentry-cli.exe"

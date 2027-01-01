@@ -17,6 +17,24 @@ impl TeamScores {
             .unwrap_or(0)
     }
 
+    /// The first score the demo saw for `team`, `None` when it saw none.
+    /// A recording that joins a match in progress gets every team's score
+    /// at sign-on, so this is the score the team already had.
+    pub fn first_score(&self, team: &Team) -> Option<i32> {
+        self.timeline
+            .iter()
+            .find(|(_, t, _)| t == team)
+            .map(|(_, _, points)| *points)
+    }
+
+    /// The last score the demo saw for `team`, `None` when it saw none.
+    pub fn last_score(&self, team: &Team) -> Option<i32> {
+        self.timeline
+            .iter()
+            .rfind(|(_, t, _)| t == team)
+            .map(|(_, _, points)| *points)
+    }
+
     pub fn add_team_score(&mut self, game_time: GameTime, team: Team, points: i32) {
         self.timeline.push((game_time, team, points));
     }

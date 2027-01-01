@@ -13,7 +13,7 @@ import { STRINGS } from './strings.js';
 export const DEFAULT_SECS_PER_FULL_READ = 3;
 /** A cached or upgraded demo: 158 WSOD25 demos rescanned in 2.1 s (#937),
  *  about 13 ms each, rounded up. */
-export const MS_PER_CACHED_DEMO = 15;
+const MS_PER_CACHED_DEMO = 15;
 /** How far one scan moves the learned rate: its bytes over this, at most
  *  half way, so one odd scan (a single small demo, a cold disk) can't swing
  *  it and a big one counts for more. */

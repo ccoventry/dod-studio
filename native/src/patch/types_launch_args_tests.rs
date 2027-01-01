@@ -184,3 +184,56 @@ fn every_launch_names_this_studios_pipe_ahead_of_any_command() {
         );
     }
 }
+
+/// Every launch passes this Studio's own data folder to the hook, so a test
+/// Studio's game uses the test folder rather than the user's (#1923).
+#[test]
+fn every_launch_passes_this_studios_data_folder_to_the_hook() {
+    for extra in ["", "+viewdemo foo", "+playdemo dodstudio_primer"] {
+        let cmd = PatcherConfig::default().build_hlae_process(extra);
+        let passed = cmd
+            .get_envs()
+            .find(|(name, _)| *name == crate::shared::paths::HOOK_DATA_DIR_ENV)
+            .and_then(|(_, value)| value)
+            .map(std::path::PathBuf::from);
+        assert_eq!(
+            passed,
+            Some(crate::shared::paths::get_appdata_dir()),
+            "extra={extra:?}"
+        );
+    }
+}
+
+/// The hook reads the variable Studio sets: the name is written in both
+/// crates, and a mismatch would leave every game on `%APPDATA%` unnoticed.
+#[test]
+fn the_hook_reads_the_data_folder_variable_studio_sets() {
+    let hook = include_str!("../../../goldsrc-hooks/src/data_folder.rs");
+    let expected = format!(
+        "pub const DATA_DIR_ENV: &str = \"{}\";",
+        crate::shared::paths::HOOK_DATA_DIR_ENV
+    );
+    assert!(
+        hook.contains(&expected),
+        "goldsrc-hooks/src/data_folder.rs lacks {expected}"
+    );
+}
+
+/// A folder is no DLL: HLAE would be told to inject it, and the game would
+/// start without the hook.
+#[test]
+fn a_folder_as_the_hook_dll_is_passed_over() {
+    let dir = crate::test_support::Scratch::new("hook_dll_folder");
+    let hlae = dir.join("hlae");
+    let beside_hlae = hlae.join("dodstudio_goldsrc_hooks.dll");
+    std::fs::create_dir_all(&hlae).unwrap();
+    std::fs::write(&beside_hlae, b"x").unwrap();
+    let mut cfg = PatcherConfig {
+        hlae_path: hlae.join("HLAE.exe").display().to_string(),
+        goldsrc_hooks_dll_path: Some(dir.path().display().to_string()),
+        ..Default::default()
+    };
+    assert_eq!(cfg.goldsrc_hooks_dll(), Some(beside_hlae.clone()));
+    cfg.goldsrc_hooks_dll_path = Some(beside_hlae.display().to_string());
+    assert_eq!(cfg.goldsrc_hooks_dll(), Some(beside_hlae));
+}

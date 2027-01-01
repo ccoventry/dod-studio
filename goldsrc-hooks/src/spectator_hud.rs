@@ -37,10 +37,22 @@
 //! (the full map) is centred and clears the bar on its own, so it is left
 //! alone; the objective icons drawn on either map keep their map positions.
 //! Not spectating, every element goes back to the game.
+//!
+//! Its own switch, [`NAME`], off by default: it moves what the game draws, and
+//! every change to a demo's picture is opt-in (#1822). Turning it off hands
+//! every element back to the game on the next frame.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::engine;
+use crate::names::console_name;
+use crate::setting::Setting;
+
+/// The switch: 1 lays the top of the screen out below the spectator bar.
+pub const NAME: &str = console_name!("spec_hud_below_bar");
+
+/// The cvar, or its default (off) when it could not be registered.
+pub static SETTING: Setting = Setting::new(NAME, false);
 
 /// `ScreenHeight` in `client.dll`'s `.data`, the integer every y above is
 /// scaled from (the `fild` operand at `+0x2aefc` and in each formula).
@@ -96,7 +108,7 @@ fn layout(height: i32, bar_shown: bool) -> Layout {
 /// Called every frame from `commands::poll`, after `spectator_bars::poll`.
 pub fn poll() {
     let spectating = crate::spectator_target::mode().is_some_and(|mode| mode != 0);
-    if !spectating {
+    if !(spectating && SETTING.on()) {
         if ACTIVE.swap(false, Ordering::Relaxed) {
             crate::objicons::set_auto(None, None);
             crate::deathmsg::set_auto_offset(None);
@@ -132,6 +144,12 @@ pub fn poll() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1822.
+    #[test]
+    fn off_by_default() {
+        assert!(!SETTING.fallback.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn with_the_bar_shown_everything_starts_below_it() {

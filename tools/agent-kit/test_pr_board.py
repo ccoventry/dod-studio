@@ -32,6 +32,27 @@ class CiTests(unittest.TestCase):
     def test_a_running_check_is_running(self):
         self.assertEqual(pb.ci_state([run("a"), run("b", "", "IN_PROGRESS")]), "running")
 
+    def test_a_draft_that_owes_its_full_tests_is_quick_only(self):
+        quick = [run("Source checks"), run("Clippy", "SKIPPED"), run("Rust tests wait until ready for review"),
+                 run("Page tests wait until ready for review")]
+        self.assertEqual(pb.ci_state(quick), "quick only")
+        self.assertEqual(pb.ci_state(quick + [run("Rust workspace tests"), run("Frontend e2e tests")]), "pass")
+
+    def test_the_newest_run_of_a_check_counts(self):
+        old = {**run("Clippy", "CANCELLED"), "startedAt": "2026-12-29T10:00:00Z"}
+        new = {**run("Clippy"), "startedAt": "2026-12-29T10:05:00Z"}
+        self.assertEqual(pb.ci_state([old, new]), "pass")
+        self.assertEqual(pb.ci_state([new, old]), "pass")
+        for none in (None, "0001-01-01T00:00:00Z"):
+            self.assertEqual(pb.ci_state([new, {**run("Clippy", "", "QUEUED"), "startedAt": none}]), "running")
+
+    def test_a_quick_run_cancelled_by_the_full_one_is_not_a_failure(self):
+        cancelled = [run("Rust tests wait until ready for review", "FAILURE"),
+                     run("Page tests wait until ready for review", "FAILURE")]
+        self.assertEqual(pb.ci_state(cancelled + [run("Rust workspace tests"), run("Frontend e2e tests")]), "pass")
+        self.assertEqual(pb.ci_state(cancelled + [run("Clippy", "", "IN_PROGRESS")]), "running")
+        self.assertIn("FAIL", pb.ci_state(cancelled))
+
     def test_no_checks_is_none(self):
         self.assertEqual(pb.ci_state([]), "none")
 
@@ -41,6 +62,10 @@ class FlagTests(unittest.TestCase):
         pr = {"mergeStateStatus": "DIRTY", "mergeable": "CONFLICTING", "baseRefName": "feat/x-1"}
         self.assertEqual(pb.merge_flags(pr), ["conflicts", "stacked on feat/x-1"])
         self.assertEqual(pb.merge_flags({"mergeStateStatus": "BEHIND", "baseRefName": "dev"}), ["behind"])
+
+    def test_a_fix_for_a_release_is_not_stacked(self):
+        # ci.yml runs for a PR into a release branch as for one into dev.
+        self.assertEqual(pb.merge_flags({"baseRefName": "release/0.3.0"}), [])
 
 
 class BodyTests(unittest.TestCase):
@@ -65,6 +90,12 @@ class DllTests(unittest.TestCase):
                     (Path(tmp) / name / "dodstudio_goldsrc_hooks.dll").write_bytes(b"")
             pr = {"number": 1363, "title": "Black band on top (#1337)", "closingIssuesReferences": []}
             self.assertEqual(pb.test_dll_folders(pb.related_numbers(pr), tmp), ["test-1337"])
+
+    def test_the_issues_a_body_closes_are_related(self):
+        pr = {"number": 1363, "title": "Black band on top", "closingIssuesReferences": [],
+              "body": "Release note: none\n\nFixes #1337\n\nPart of #1400; see #1401"}
+        self.assertEqual(pb.related_numbers(pr), {1363, 1337})
+        self.assertEqual(pb.related_numbers(dict(pr, body="Fixes other/repo#1337")), {1363})
 
 
 class RowTests(unittest.TestCase):

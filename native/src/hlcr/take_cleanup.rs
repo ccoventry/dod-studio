@@ -10,16 +10,36 @@
 //! The one rule everything here serves: **only a take whose clip finished is
 //! ever eligible.** Every stream of the take must have a last render attempt
 //! that finished (#438's history in `dodstudio_take.json`), and that render's
-//! file must still be on disk. A failed, cancelled, interrupted or
-//! never-rendered take, or one whose clip file has since gone, is never
-//! touched: the take would be the only copy left.
+//! file must still be on disk (`render_locate::own_video_in_place`: another
+//! video that took its name since is not it). A failed, cancelled, interrupted
+//! or never-rendered take, or one whose clip file has since gone, is never
+//! touched: the take would be the only copy left. Only renders of the take
+//! as it is now count (`take_recorded`, #2365: the take's recorded time each
+//! render stored, or for an older build's render its start), so a new
+//! recording or another take at a cleaned-up take's path never reads as its
+//! render. Nor is a take that is not the whole clip
+//! (`obs::take_state::PartialTake`: an OBS take's late start, the batch's end
+//! cutting it (#2115), a failed stop, a recording Studio never saw stop, or a
+//! state file that can't be read, #2110; or a sound file never finished),
+//! however its render went: only the user deletes that one. Nor is a take
+//! whose video stops before it does (`take_meta::StopsShort`): it couldn't be
+//! read whole.
+//! Takes side by side in one folder share its history (#2316): an attempt
+//! there that no take owns keeps the take it may belong to while it is the
+//! newest on its stream.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use crate::hlcr::scanner::{ClipData, scan_folder_background};
+use crate::hlcr::render_locate::own_video_in_place;
+use crate::hlcr::scanner::{ClipData, ClipType, scan_folder_background};
 use crate::hlcr::take_delete::{TakeDeletion, plan_take_deletion};
+use crate::hlcr::take_length::why_partial;
 use crate::hlcr::take_meta::{self, RenderAttempt, RenderOutcome};
+use crate::hlcr::take_recorded::renders_since_recorded;
+use crate::obs::take_state::PartialTake;
+use crate::sys::cloud_file::CloudCheck;
 
 /// The "After a clip is finished" setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,36 +93,42 @@ impl CleanupPolicy {
 /// The stream a render attempt is recorded under (#438): one take can be two
 /// jobs, its picture and its HUD pair.
 pub fn attempt_stream(clip: &ClipData) -> String {
-    if clip.clip_type == "hud_only" {
+    if clip.clip_type == ClipType::HudOnly {
         format!("hud:{}", clip.img_folder)
     } else {
         clip.img_folder.clone()
     }
 }
 
+/// The newest attempt on `stream`, by start time.
+fn last_attempt<'a>(history: &'a [RenderAttempt], stream: &str) -> Option<&'a RenderAttempt> {
+    history
+        .iter()
+        .filter(|a| a.stream == stream)
+        .max_by_key(|a| a.started_unix_ms)
+}
+
 /// When a take's clip was finished, or `None` when it isn't.
 ///
 /// Finished means every one of `streams` has a last attempt (by start time)
-/// that finished, with its output file still there (`output_exists`). The
-/// time is the latest of those attempts' start times, which orders takes
-/// oldest first.
+/// that finished with a video of the whole take, which is still there
+/// (`output_exists`). The time is the latest of those attempts' start times,
+/// which orders takes oldest first.
 pub fn finished_at(
     history: &[RenderAttempt],
     streams: &[String],
-    output_exists: impl Fn(&str) -> bool,
+    mut output_exists: impl FnMut(&RenderAttempt) -> bool,
 ) -> Option<u64> {
     if streams.is_empty() {
         return None;
     }
     let mut latest = 0;
     for stream in streams {
-        let last = history
-            .iter()
-            .filter(|a| &a.stream == stream)
-            .max_by_key(|a| a.started_unix_ms)?;
+        let last = last_attempt(history, stream)?;
         let verified = last.outcome == RenderOutcome::Finished
+            && last.stops_short.is_none()
             && !last.output_path.is_empty()
-            && output_exists(&last.output_path);
+            && output_exists(last);
         if !verified {
             return None;
         }
@@ -111,28 +137,51 @@ pub fn finished_at(
     Some(latest)
 }
 
+/// Whether an attempt that may be this take's but can't be told to be
+/// (`take_meta::TakeHistory::uncertain`, #2316) is on one of `streams` and
+/// as new as, or newer than, the take's last counted attempt there: it may
+/// be this take's later Retry, failed or cancelled, so the take is not
+/// counted finished.
+fn held_by_uncertain(
+    history: &[RenderAttempt],
+    uncertain: &[RenderAttempt],
+    streams: &[String],
+) -> bool {
+    streams.iter().any(|stream| {
+        let last = history
+            .iter()
+            .filter(|a| &a.stream == stream)
+            .map(|a| a.started_unix_ms)
+            .max()
+            .unwrap_or(0);
+        uncertain
+            .iter()
+            .any(|a| &a.stream == stream && a.started_unix_ms >= last)
+    })
+}
+
 /// Whether a take's clip was finished but isn't where it was rendered any
-/// more (moved, renamed or deleted by the user): every one of `streams` has
-/// a last attempt that finished, and one of their files is gone. Such a take
-/// stays, and the "Making room" warning says why.
+/// more (moved, renamed or deleted by the user, or its name taken by another
+/// video since): every one of `streams` has a last attempt that finished, and
+/// one of their files is gone. Such a take stays, and the "Making room" warning
+/// says why.
 pub fn clip_moved(
     history: &[RenderAttempt],
     streams: &[String],
-    output_exists: impl Fn(&str) -> bool,
+    mut output_exists: impl FnMut(&RenderAttempt) -> bool,
 ) -> bool {
     let mut missing = false;
     for stream in streams {
-        let Some(last) = history
-            .iter()
-            .filter(|a| &a.stream == stream)
-            .max_by_key(|a| a.started_unix_ms)
-        else {
+        let Some(last) = last_attempt(history, stream) else {
             return false;
         };
-        if last.outcome != RenderOutcome::Finished || last.output_path.is_empty() {
+        if last.outcome != RenderOutcome::Finished
+            || last.stops_short.is_some()
+            || last.output_path.is_empty()
+        {
             return false;
         }
-        missing |= !output_exists(&last.output_path);
+        missing |= !output_exists(last);
     }
     missing
 }
@@ -151,6 +200,46 @@ pub fn streams_on_disk(take_folder: &Path) -> Vec<String> {
         .filter(|clip| folder_key(&clip.take_folder) == key)
         .map(|clip| attempt_stream(&clip))
         .collect()
+}
+
+/// Why "After a clip is finished" keeps a take all of whose jobs finished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeptAfterFinish {
+    /// A take that is not the whole clip (`take_length::why_partial`, #2110):
+    /// rendered by hand it is still the only copy of what was recorded, so
+    /// only the user deletes it.
+    Partial(PartialTake),
+    /// Its render history doesn't show every stream finished with its clip
+    /// file still there, by renders surely its own, or an attempt that may
+    /// be its own may be a later render of it (#2316,
+    /// `take_meta::TakeHistory`).
+    Unfinished,
+    /// A stream's finished video stops before the take does: the take
+    /// couldn't be read whole, so its files are still the only whole copy.
+    StopsShort(take_meta::StopsShort),
+}
+
+/// Whether the take at `take_folder`, whose jobs all finished, stays rather
+/// than going after its clip finished, and why. Reads the take's OBS state, its
+/// sound file's header, its render history and its streams from the disk.
+pub fn kept_after_finish(
+    take_folder: &Path,
+    output_exists: impl FnMut(&RenderAttempt) -> bool,
+) -> Option<KeptAfterFinish> {
+    if let Some(partial) = why_partial(take_folder) {
+        return Some(KeptAfterFinish::Partial(partial));
+    }
+    let history = take_meta::read_take_history(take_folder);
+    let counted = renders_since_recorded(take_folder, history.counted);
+    let streams = streams_on_disk(take_folder);
+    let held = held_by_uncertain(&counted, &history.uncertain, &streams);
+    if !held && finished_at(&counted, &streams, output_exists).is_some() {
+        return None;
+    }
+    let short = streams
+        .iter()
+        .find_map(|stream| last_attempt(&counted, stream)?.stops_short);
+    Some(short.map_or(KeptAfterFinish::Unfinished, KeptAfterFinish::StopsShort))
 }
 
 /// A take folder's path as a comparable key: the scanner and the Render tab
@@ -391,7 +480,13 @@ fn scan_takes(
     scan_folder_background(capture_dirs.to_vec(), clip_tx, status_tx);
 
     let mut streams_by_take: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // A partial take (#2110) is never deleted to make room: only the user
+    // deletes it.
+    let mut partial: HashSet<String> = HashSet::new();
     for clip in clip_rx.try_iter() {
+        if clip.partial.is_some() {
+            partial.insert(clip.take_folder.clone());
+        }
         streams_by_take
             .entry(clip.take_folder.clone())
             .or_default()
@@ -400,18 +495,23 @@ fn scan_takes(
 
     let mut takes: Vec<FinishedTake> = Vec::new();
     let mut moved: Vec<PathBuf> = Vec::new();
-    let is_file = |p: &str| Path::new(p).is_file();
+    let mut cloud = CloudCheck::new();
     for (folder, streams) in streams_by_take {
-        if busy.contains(&folder_key(&folder)) {
+        if busy.contains(&folder_key(&folder)) || partial.contains(&folder) {
             continue;
         }
-        let history = take_meta::read_history(Path::new(&folder));
-        if let Some(at) = finished_at(&history, &streams, is_file) {
+        let take = Path::new(&folder);
+        let history = take_meta::read_take_history(take);
+        let counted = renders_since_recorded(take, history.counted);
+        if held_by_uncertain(&counted, &history.uncertain, &streams) {
+            continue;
+        }
+        if let Some(at) = finished_at(&counted, &streams, |r| own_video_in_place(r, &mut cloud)) {
             takes.push(FinishedTake {
                 take_folder: PathBuf::from(folder),
                 finished_unix_ms: at,
             });
-        } else if clip_moved(&history, &streams, is_file) {
+        } else if clip_moved(&counted, &streams, |r| own_video_in_place(r, &mut cloud)) {
             moved.push(PathBuf::from(folder));
         }
     }
@@ -438,6 +538,71 @@ pub struct SpaceNeed {
     pub headroom_bytes: u64,
 }
 
+/// Finished takes `plan_room` doesn't take oldest first, by `folder_key`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TakesAside {
+    /// Queued or rendering (`finished_takes`): never planned.
+    pub busy: HashSet<String>,
+    /// Their delete failed lately ([`FailedDeletes`]): planned only after
+    /// every other take on their drive, so a file left open in the oldest
+    /// take doesn't keep every plan from the takes behind it (#1988).
+    pub failed_lately: HashSet<String>,
+}
+
+/// How long a take whose delete failed is planned last: a few of a hold's
+/// asks, so the takes behind it make the room, and then it is tried in its
+/// turn again, as what held its files open may be gone (#1988).
+pub const FAILED_TRIED_LAST_FOR: Duration = Duration::from_secs(60);
+
+/// The takes clean-up failed to delete lately, for
+/// [`TakesAside::failed_lately`]. Each counts for [`FAILED_TRIED_LAST_FOR`]
+/// from its latest failure.
+#[derive(Debug, Default)]
+pub struct FailedDeletes {
+    /// `folder_key` and when its delete last failed.
+    failed: Vec<(String, Instant)>,
+}
+
+impl FailedDeletes {
+    /// None noted.
+    pub const fn new() -> Self {
+        Self { failed: Vec::new() }
+    }
+
+    /// Notes that deleting `take_folder` failed at `now`. True when it wasn't
+    /// already counted as failed lately, so the caller says so once.
+    pub fn note(&mut self, take_folder: &Path, now: Instant) -> bool {
+        let key = folder_key(&take_folder.to_string_lossy());
+        self.forget_before(now);
+        match self.failed.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, at)) => {
+                *at = now;
+                false
+            }
+            None => {
+                self.failed.push((key, now));
+                true
+            }
+        }
+    }
+
+    /// The takes whose delete failed within [`FAILED_TRIED_LAST_FOR`] of
+    /// `now`, by `folder_key`. Only reads: [`FailedDeletes::note`] forgets the
+    /// older ones.
+    pub fn lately(&self, now: Instant) -> HashSet<String> {
+        self.failed
+            .iter()
+            .filter(|(_, at)| now.saturating_duration_since(*at) < FAILED_TRIED_LAST_FOR)
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    fn forget_before(&mut self, now: Instant) {
+        self.failed
+            .retain(|(_, at)| now.saturating_duration_since(*at) < FAILED_TRIED_LAST_FOR);
+    }
+}
+
 /// Where `plan_room` is, for a progress line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoomStep {
@@ -453,9 +618,14 @@ pub enum RoomStep {
 pub enum RoomPlan {
     /// The drives already have the room; nothing goes.
     Enough,
+    /// No deletion makes room for all of the job, but the drives already have
+    /// it for its smaller `fallback_pieces`; nothing goes.
+    OnlyFallbackFits,
     /// A drive's free space can't be read, so nothing is deleted on a guess.
     Unknown,
-    /// Delete these, oldest first, and the job fits.
+    /// Delete these, oldest first (one whose delete failed lately last), and
+    /// the job fits. The delete tries one that failed lately first
+    /// (`take_cleanup_manager::delete_chosen`).
     Delete(Vec<TakeDeletion>),
     /// Even with every finished take on the job's drives deleted, a piece
     /// has no drive with room for it, so none is deleted for a job that won't
@@ -471,7 +641,8 @@ pub enum RoomPlan {
 
 /// Works out which finished takes to delete, oldest first, so the job in
 /// `need` fits: with its `pieces`, else with its `fallback_pieces`. Nothing
-/// is deleted here.
+/// is deleted here. `aside` leaves the busy takes out and puts the ones whose
+/// delete failed lately after the rest.
 ///
 /// `free_of` is the free-space query (`sys::disk::get_available_bytes`, whose
 /// `None` means "can't tell"); `capture_dirs` are the Destinations
@@ -480,7 +651,7 @@ pub enum RoomPlan {
 pub fn plan_room(
     need: &SpaceNeed,
     capture_dirs: &[PathBuf],
-    busy: &HashSet<String>,
+    aside: &TakesAside,
     free_of: impl Fn(&Path) -> Option<u64>,
     mut progress: impl FnMut(RoomStep),
 ) -> RoomPlan {
@@ -505,11 +676,18 @@ pub fn plan_room(
         .map(|pieces| RoomLedger::new(drives, need.headroom_bytes, pieces.clone()));
 
     progress(RoomStep::Looking);
-    let (finished, moved) = scan_takes(capture_dirs, busy);
-    let candidates: Vec<FinishedTake> = finished
+    let (finished, moved) = scan_takes(capture_dirs, &aside.busy);
+    let mut candidates: Vec<FinishedTake> = finished
         .into_iter()
         .filter(|t| ledger.counts(&volume_of(&t.take_folder)))
         .collect();
+    // Stable: the rest stay oldest first, and so do the failed ones after them.
+    // Cached, so each take's key is worked out once, not once per comparison.
+    candidates.sort_by_cached_key(|t| {
+        aside
+            .failed_lately
+            .contains(&folder_key(&t.take_folder.to_string_lossy()))
+    });
     let moved_takes = moved
         .iter()
         .filter(|t| ledger.counts(&volume_of(t)))
@@ -539,7 +717,10 @@ pub fn plan_room(
             .map(|p| p.size_bytes)
     };
     let result = match (choose_deletions(&ledger, &volumes, &mut size_of), &fallback) {
-        (Err(_), Some(smaller)) if smaller.has_room() => Ok(Vec::new()),
+        (Err(_), Some(smaller)) if smaller.has_room() => {
+            progress(RoomStep::Measuring { done: total, total });
+            return RoomPlan::OnlyFallbackFits;
+        }
         (Err(_), Some(smaller)) => choose_deletions(smaller, &volumes, &mut size_of),
         (result, _) => result,
     };

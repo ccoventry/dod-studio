@@ -36,7 +36,7 @@ fn game_root(game_path: &str) -> Result<PathBuf, String> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map(Path::to_path_buf)
-        .ok_or_else(|| format!("{game_path} is not a path to hl.exe"))
+        .ok_or_else(|| crate::messages::movie_copy::not_a_path_to_hl_exe(game_path))
 }
 
 /// The sizes and names the dialog needs, for the `dod` beside `game_path`.
@@ -70,14 +70,23 @@ pub async fn start_movie_copy(
     include_demos: bool,
 ) -> Result<CopyOutcome, String> {
     if state.running.swap(true, Ordering::SeqCst) {
-        return Err(crate::messages::MOVIE_COPY_ALREADY_RUNNING.to_string());
+        let why = crate::messages::MOVIE_COPY_ALREADY_RUNNING.to_string();
+        native::log_markdown(&crate::messages::movie_copy::copy_failed(&why));
+        return Err(why);
     }
     let running = Arc::clone(&state.running);
     let cancel = Arc::clone(&state.cancel);
     cancel.store(false, Ordering::SeqCst);
     let result = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let root = game_root(&game_path)?;
+        let root = game_root(&game_path).inspect_err(|e| {
+            native::log_markdown(&crate::messages::movie_copy::copy_failed(e));
+        })?;
         let started = std::time::Instant::now();
+        native::log_markdown(&crate::messages::movie_copy::copy_started(
+            root.join(movie_copy::SOURCE_FOLDER).display(),
+            root.join(&name).display(),
+            include_demos,
+        ));
         let last = AtomicU32::new(0);
         let mut progress = |p: &movie_copy::CopyProgress| {
             let now = started.elapsed().as_millis() as u32;
@@ -88,7 +97,11 @@ pub async fn start_movie_copy(
             last.store(now, Ordering::Relaxed);
             let _ = app_handle.emit("movie_copy_progress", p);
         };
-        movie_copy::copy_movie_folder(&root, &name, include_demos, &cancel, &mut progress)
+        let outcome =
+            movie_copy::copy_movie_folder(&root, &name, include_demos, &cancel, &mut progress);
+        let secs = started.elapsed().as_secs_f64();
+        native::log_markdown(&crate::messages::movie_copy::end_line(&outcome, secs));
+        outcome
     }))
     .await;
     running.store(false, Ordering::SeqCst);

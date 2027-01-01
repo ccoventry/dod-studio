@@ -5,29 +5,47 @@ use crate::{AnalyzerEvent, AnalyzerState, wire_index::wire_slot};
 use dem::types::EngineMessage;
 use dod::{UserMessage, Weapon};
 
+/// The recorder's counts for one weapon.
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponPovStats {
+    /// Shots fired.
     pub bullets_fired: u32,
+    /// Reloads finished.
     pub reloads: u32,
+    /// Kills made with it.
     pub kills: u32,
+    /// Kills with a sniper rifle made without looking through its scope.
     pub noscopes: u32,
+    /// Kills with a sniper rifle made through its scope.
     pub scoped_kills: u32,
 }
 
+/// The recorder's own counts in a POV demo.
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PovStats {
+    /// Whether the recorder is looking through a scope right now.
     pub is_scoped: bool,
+    /// Times the recorder lost health.
     pub hits_taken: u32,
+    /// Health the recorder lost in total.
     pub total_damage_taken: u32,
+    /// Times the recorder killed themselves.
     pub suicides: u32,
+    /// Teammates the recorder killed.
     pub teamkills_committed: u32,
+    /// Times a teammate killed the recorder.
     pub teamkills_suffered: u32,
+    /// Counts per weapon.
     pub weapon_stats: std::collections::HashMap<Weapon, WeaponPovStats>,
 
     // Tracking state
+    /// The weapon the recorder holds.
     pub current_weapon: Option<Weapon>,
+    /// Rounds left in the clip, as the last `CurWeapon` reported.
     pub prev_clip_ammo: u32,
+    /// The health the last health message reported.
     pub prev_health: u32,
+    /// Whether a health message has arrived since the recorder last spawned.
     pub has_received_health: bool,
 }
 

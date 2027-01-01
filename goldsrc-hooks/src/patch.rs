@@ -45,8 +45,8 @@ use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
 /// Held across every protect-write-restore, so two of our threads never
 /// interleave on one page. Held for two `VirtualProtect` calls and a copy;
-/// only start-up threads (the worker, the start-up watch) write off the
-/// engine's thread, so the per-frame callers find it free.
+/// only start-up threads (the worker, the start-up watch, `other_desktop`'s
+/// module watch) write off the engine's thread, so the per-frame callers find it free.
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 /// The span the thread holding [`WRITE_LOCK`] is writing, `[start, end)`, and
@@ -91,8 +91,6 @@ pub enum After {
 ///
 /// Safety: `vftable_slot` must be the address of a slot in a loaded module's
 /// vftable, and `ours` a function with that slot's signature.
-// Its callers are the 32-bit hook modules; a host build has none.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 pub unsafe fn swap_vftable_slot(
     vftable_slot: usize,
     ours: usize,

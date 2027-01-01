@@ -381,7 +381,7 @@ export function initAuditorPane({ getDemos = () => [], onSettingsChange = () => 
     openBtn.type = 'button';
     openBtn.textContent = STRINGS.AUDITOR.OPEN_FOLDER_BUTTON;
     openBtn.addEventListener('click', () => {
-      revealInExplorer(displayPath).catch(() => {});
+      revealInExplorer(displayPath).catch(() => {}); // revealInExplorer already toasts and logs the failure
     });
     td.append(copyBtn, openBtn);
     return td;

@@ -2,6 +2,8 @@
 // The capture disk-space estimate, kept free of the DOM and Tauri so it can
 // be unit tested.
 
+import { isPicked } from './capture_pick.js';
+
 /**
  * A highlight's first and last selected kill, in seconds into the demo.
  *
@@ -36,8 +38,8 @@ export function streakKillSeconds(streak) {
 /** Where a fast-forwarded gap starts after its first kill and ends before
  *  the next, in seconds: `builder::kill_gaps`' AFTER_KILL_SECONDS and
  *  BEFORE_KILL_SECONDS (Review's own margins, #665). */
-export const RAMP_AFTER_KILL_SECONDS = 2;
-export const RAMP_BEFORE_KILL_SECONDS = 4;
+const RAMP_AFTER_KILL_SECONDS = 2;
+const RAMP_BEFORE_KILL_SECONDS = 4;
 
 /**
  * Seconds of take a clip saves by playing its long gaps between kills sped
@@ -87,12 +89,12 @@ export function computeRequiredCaptureBytes(currentScannedDemos, opts) {
 
   (currentScannedDemos || []).forEach(demo => {
     const intervals = (demo.streaks || [])
-      // Opt-in model (detail_pane.js): a streak counts as selected only once
+      // Opt-in model (detail_pane.js): a streak counts as picked only once
       // explicitly checked. `undefined` covers both demos never opened in the
       // Highlight Details view and every non-recording-player streak (which
       // never renders as a checkable row at all) — neither should ever be
       // billed for capture space.
-      .filter(streak => streak.selected === true)
+      .filter(isPicked)
       .map((streak) => [...streakSeconds(streak), streakKillSeconds(streak)])
       .sort((a, b) => a[0] - b[0]);
 
@@ -141,7 +143,7 @@ export function computeRequiredCaptureBytes(currentScannedDemos, opts) {
 export const AGR_BYTES_PER_FRAME = 8 * 1024;
 
 /** Bytes a pixel of a lossless video take — see `sys::disk::LOSSLESS_VIDEO_BYTES_PER_PIXEL` (#1096). */
-export const LOSSLESS_VIDEO_BYTES_PER_PIXEL = 2;
+const LOSSLESS_VIDEO_BYTES_PER_PIXEL = 2;
 
 /**
  * What one frame is billed at for a capture mode and codec, or `undefined`
@@ -160,7 +162,7 @@ export function bytesPerFrameFor(mode, codec, width, height) {
  * largest take measured in #1060 at 2560x1440 and 120 fps plus ~20% margin.
  * Mirrors `sys::disk::obs_mb_per_minute`.
  */
-export const OBS_MB_PER_MINUTE = {
+const OBS_MB_PER_MINUTE = {
   small: 2300, standard: 3800, high: 5700, max: 6900, obs_simple: 4000,
 };
 

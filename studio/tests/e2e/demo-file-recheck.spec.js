@@ -3,7 +3,7 @@
 // focus back, and back again when the file returns; Launch Preview names the
 // missing file instead of trying it. Driven against
 // tests/e2e/demo-file-recheck.html. See tests/e2e/README.md.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 async function gotoHarness(page) {
   await page.goto('/tests/e2e/demo-file-recheck.html');
@@ -41,7 +41,7 @@ test.describe('a demo file that changes while Studio is open', () => {
     await expect(toast(page)).toContainText('No longer where the queue says: harrington.dem');
     const logged = await page.evaluate(() => window.__mockInvocations
       .filter((i) => i.cmd === 'log_frontend_event').map((i) => i.args.message));
-    expect(logged.filter((l) => l.includes('looked at 2 demo file(s) again'))).toHaveLength(1);
+    expect(logged.filter((l) => l.includes('looked at 2 demo files again'))).toHaveLength(1);
   });
 
   test('once it is missing, the right-click menu dims what needs the file', async ({ page }) => {
@@ -65,6 +65,7 @@ test.describe('a demo file that changes while Studio is open', () => {
     await comeBack(page);
     await expect(row(page, 'harrington.dem').locator('.locate-demo-btn')).toHaveCount(0);
     await expect(row(page, 'harrington.dem').locator('.use-found-copy-btn')).toHaveCount(0);
+    await expect(toast(page).filter({ hasText: '1 demo is back.' })).toBeVisible();
   });
 
   test('Use found copy points the row at the renamed file', async ({ page }) => {
@@ -88,6 +89,62 @@ test.describe('a demo file that changes while Studio is open', () => {
     await expect(toast(page)).not.toContainText('entities');
     await expect(row(page, 'harrington.dem').locator('.locate-demo-btn')).toBeVisible();
     await expect(page.locator('#btn-launch-preview')).toBeEnabled();
+    expect(await invoked(page, 'launch_demo_preview')).toBe(0);
+  });
+
+  test('Launch Preview during a review asks and sends nothing', async ({ page }) => {
+    await gotoHarness(page);
+    await row(page, 'harrington.dem').click();
+    await page.evaluate(() => {
+      window.__reviewRuns = true;
+      window.__offers = 0;
+      window.__offer = async () => { window.__offers += 1; return true; };
+    });
+    await page.click('#btn-launch-preview');
+    await expect(page.locator('#btn-launch-preview')).toBeEnabled();
+    expect(await page.evaluate(() => window.__offers)).toBe(0);
+    expect(await invoked(page, 'check_engine_processes')).toBe(0);
+    // Over: the same press goes on.
+    await page.evaluate(() => { window.__reviewRuns = false; });
+    await page.click('#btn-launch-preview');
+    await expect.poll(() => page.evaluate(() => window.__offers)).toBe(1);
+  });
+
+  test('Launch Preview asks about a Google Drive demo first, and previews the copy it got (#1993)', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => { window.__mockInvokeHandlers.steam_state = () => 'ready'; });
+    await row(page, 'harrington.dem').click();
+    await page.evaluate(() => { window.__offer = async () => false; });
+    await page.click('#btn-launch-preview');
+    await expect(page.locator('#btn-launch-preview')).toBeEnabled();
+    expect(await invoked(page, 'check_engine_processes')).toBe(0);
+    await page.evaluate(() => {
+      window.__offer = async ([demo]) => {
+        demo.path = 'C:/dod/harrington.dem';
+        demo.streaks.forEach((s) => { s.source_demo = demo.path; });
+        return true;
+      };
+    });
+    await page.click('#btn-launch-preview');
+    await expect.poll(() => invoked(page, 'launch_demo_preview')).toBe(1);
+    const { streaks } = await page.evaluate(() => window.__mockInvocations.find((i) => i.cmd === 'launch_demo_preview').args);
+    expect(streaks.map((s) => s.source_demo)).toEqual(['C:/dod/harrington.dem']);
+  });
+
+  test('Launch Preview without the hook DLL refuses before the Google Drive question (#2409)', async ({ page }) => {
+    const text = "DoD Studio's hook DLL, dodstudio_goldsrc_hooks.dll, isn't in C:\\Studio\\goldsrc-hooks, and Launch Preview needs it to play the demo in the game.";
+    await gotoHarness(page);
+    await row(page, 'harrington.dem').click();
+    await page.evaluate((refusal) => {
+      window.__mockInvokeHandlers.preview_hook_dll_missing = () => refusal;
+      window.__offers = 0;
+      window.__offer = async () => { window.__offers += 1; return true; };
+    }, text);
+    await page.click('#btn-launch-preview');
+    await expect(toast(page)).toContainText(text);
+    await expect(page.locator('#btn-launch-preview')).toBeEnabled();
+    expect(await page.evaluate(() => window.__offers)).toBe(0);
+    expect(await invoked(page, 'check_engine_processes')).toBe(0);
     expect(await invoked(page, 'launch_demo_preview')).toBe(0);
   });
 

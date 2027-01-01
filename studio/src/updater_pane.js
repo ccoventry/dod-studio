@@ -6,6 +6,8 @@ import { STRINGS } from './strings.js';
 import { showUpdateChip, updateButtonsView, RECHECK_MS } from './update_chip.js';
 import { updateDownloadLine, showBytes, showSliding } from './download_progress.js';
 import { showPendingNotes } from './whats_new.js';
+import { setMenuItemLabel } from './app_menu.js';
+import { isClosing, setClosing, showToast } from './toast.js';
 
 function currentChannel() {
   return document.querySelector('#config-update-channel')?.value || 'stable';
@@ -34,12 +36,12 @@ function setFooterButtonState(updateAvailable, version = null) {
   const btn = document.querySelector('#update-check-btn');
   if (!btn) return;
   if (updateAvailable) {
-    btn.textContent = STRINGS.FOOTER.UPDATE_AVAILABLE_BUTTON;
+    setMenuItemLabel(btn, STRINGS.FOOTER.UPDATE_AVAILABLE_BUTTON);
     btn.title = STRINGS.FOOTER.UPDATE_AVAILABLE_TITLE;
     btn.style.color = 'var(--ok-update)';
     btn.style.borderColor = 'var(--ok-update)';
   } else {
-    btn.textContent = STRINGS.FOOTER.CHECK_UPDATES_BUTTON;
+    setMenuItemLabel(btn, STRINGS.FOOTER.CHECK_UPDATES_BUTTON);
     btn.title = STRINGS.FOOTER.CHECK_UPDATES_TITLE;
     btn.style.color = '';
     btn.style.borderColor = '';
@@ -51,7 +53,7 @@ function setFooterButtonState(updateAvailable, version = null) {
 // "different" essentially always — for a local session in particular,
 // that's actively backwards (it's typically running the newest code,
 // ahead of anything published), not just a noisy false positive.
-export async function isLocalOrDebugBuild() {
+async function isLocalOrDebugBuild() {
   return import.meta.env.DEV || (await isDebugBuild());
 }
 
@@ -70,14 +72,15 @@ async function displayCurrentVersion() {
   // (import.meta.env.DEV, true only under the Vite dev server) and
   // `tauri build --debug` (a real bundled install, just not a release-
   // profile binary — cfg!(debug_assertions), read via is_debug_build()).
-  const [baseVersion, suffix] = version.split(/-(.+)/);
+  // The title gets the whole version, run number included, so two
+  // experimental builds can be told apart.
   let buildKind;
   if (import.meta.env.DEV) {
     buildKind = 'local';
   } else if (await isDebugBuild()) {
     buildKind = 'debug';
   } else {
-    buildKind = suffix ? 'experimental' : 'stable';
+    buildKind = version.includes('-') ? 'experimental' : 'stable';
   }
   // OS window title (taskbar/Alt-Tab), not an in-page element — used to be
   // a footer label (#122) before moving here.
@@ -87,7 +90,7 @@ async function displayCurrentVersion() {
   // Under the Vite dev server the page is served from localhost:<port>;
   // bundled builds use Tauri's own protocol and have no port to show.
   const port = import.meta.env.DEV ? window.location.port : '';
-  getCurrentWindow().setTitle(STRINGS.NAV.appWindowTitle(baseVersion, buildKind, branch, port)).catch((err) => {
+  getCurrentWindow().setTitle(STRINGS.NAV.appWindowTitle(version, buildKind, branch, port)).catch((err) => {
     console.error('Failed to set window title:', err);
   });
   const modalLabel = document.querySelector('#update-modal-current-version');
@@ -96,7 +99,7 @@ async function displayCurrentVersion() {
   if (aboutLabel) aboutLabel.textContent = STRINGS.UPDATE_MODAL.currentVersionLabel(version);
 }
 
-export async function checkForUpdatesNow(channel = currentChannel()) {
+async function checkForUpdatesNow(channel = currentChannel()) {
   if (await isLocalOrDebugBuild()) {
     await reportPublishedVersions();
     return;
@@ -190,8 +193,14 @@ async function beginDownloadAndInstall() {
   try {
     await downloadAndInstallUpdate();
   } catch (err) {
-    // ipc_bridge.js already toasted; leave the button re-enabled so the user
-    // can retry rather than getting stuck on a dead "Download & Install".
+    // ipc_bridge.js already toasted, unless the install step had begun and
+    // marked Studio as closing (#2012): Studio stays open, so clear it and
+    // show that toast now. Leave the button re-enabled so the user can retry
+    // rather than getting stuck on a dead "Download & Install".
+    if (isClosing()) {
+      setClosing(false);
+      showToast(STRINGS.IPC.updateInstallFailed(err), 'error');
+    }
     installing = false;
     if (downloadBtn) downloadBtn.disabled = found.batchRunning;
     if (progressContainer) progressContainer.style.display = 'none';
@@ -248,7 +257,15 @@ export async function initUpdater(settings, persistSettings, batchGuard) {
     // the app relaunches.
     if (batchGuard?.refuseDuringBatch()) return;
     await persistSettings?.();
-    restartApp();
+    // The restart tears the webview down as a close does (#2012); a restart
+    // that fails leaves Studio open, so its errors show again.
+    setClosing(true);
+    try {
+      await restartApp();
+    } catch (err) {
+      setClosing(false);
+      throw err;
+    }
   });
 
   // Throttled to ~33 ms in Rust (download_progress.rs), the last count
@@ -260,7 +277,9 @@ export async function initUpdater(settings, persistSettings, batchGuard) {
     setStatus(updateDownloadLine(event.payload));
   });
 
+  // The installer closes Studio once this step starts (#2012).
   listen('update_installing', () => {
+    setClosing(true);
     showUpdateProgress();
     showSliding(document.querySelector('#update-progress-bar'));
     setStatus(STRINGS.UPDATE_MODAL.STATUS_INSTALLING);

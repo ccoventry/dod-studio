@@ -1,0 +1,44 @@
+[
+  {
+    "case": "a whole highlight: the first weapon, then each gap and weapon",
+    "kills": [[1000, 60.0, "Garand"], [1100, 62.25, "Weapon::Kabar"], [1500, 75.75, "M1 Carbine"]],
+    "start_index": 0, "end_index": 2,
+    "start_tick": 1000, "end_tick": 1500, "kill_count": 3,
+    "duration_string": "0:16", "timeline_string": "Garand, (+0:02) Kabar, (+0:14) M1 Carbine"
+  },
+  {
+    "case": "a range of one kill",
+    "kills": [[1000, 60.0, "Garand"], [1100, 62.25, "Kabar"], [1500, 75.75, "M1 Carbine"]],
+    "start_index": 1, "end_index": 1,
+    "start_tick": 1100, "end_tick": 1100, "kill_count": 1,
+    "duration_string": "0:00", "timeline_string": "Kabar"
+  },
+  {
+    "case": "a kill with no weapon name reads Unknown, and names are trimmed",
+    "kills": [[10, 1.0, ""], [20, 3.0, "Weapon::"], [30, 4.0, " Spade "]],
+    "start_index": 0, "end_index": 2,
+    "start_tick": 10, "end_tick": 30, "kill_count": 3,
+    "duration_string": "0:03", "timeline_string": "Unknown, (+0:02) Unknown, (+0:01) Spade"
+  },
+  {
+    "case": "indexes past the end are held to the last kill",
+    "kills": [[10, 1.0, "Garand"], [20, 3.0, "Kabar"]],
+    "start_index": 5, "end_index": 9,
+    "start_tick": 20, "end_tick": 20, "kill_count": 1,
+    "duration_string": "0:00", "timeline_string": "Kabar"
+  },
+  {
+    "case": "minutes grow past 59",
+    "kills": [[0, 0.0, "Garand"], [90000, 3725.0, "Garand"]],
+    "start_index": 0, "end_index": 1,
+    "start_tick": 0, "end_tick": 90000, "kill_count": 2,
+    "duration_string": "62:05", "timeline_string": "Garand, (+62:05) Garand"
+  },
+  {
+    "case": "a kill timed before the one before it counts as no gap",
+    "kills": [[0, 10.0, "Garand"], [5, 8.0, "Kabar"]],
+    "start_index": 0, "end_index": 1,
+    "start_tick": 0, "end_tick": 5, "kill_count": 2,
+    "duration_string": "0:00", "timeline_string": "Garand, (+0:00) Kabar"
+  }
+]

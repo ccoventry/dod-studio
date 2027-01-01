@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { WORKSPACE_STRINGS } from './workspace.js';
+import { counted, plural } from '../plural.js';
 
 // One wording for "the search stopped early", defined with the queue's text (#1376).
 const SEARCH_STOPPED_NOTE = WORKSPACE_STRINGS.MAIN.SEARCH_STOPPED_NOTE;
@@ -51,7 +52,7 @@ export const HIGHLIGHTS_STRINGS = {
   // ── Highlight Details (detail_pane.js) + Advanced Diagnostics ───────────
   HIGHLIGHTS: {
     // #441: the name the finished file gets.
-    COL_CLIP_NAME: 'Clip Name',
+    CLIP_NAME_LABEL: 'Clip Name',
     CLIP_NAME_INPUT_TITLE: 'The finished file is named after this. The grey name is the automatic one, from the template in Configuration > Render Output. Type your own to use it instead; clear it to go back.',
     // The Studio sub-tabs (#117): pick the highlights, render the takes, set up.
     SUBTAB_HIGHLIGHTS: 'Highlights',
@@ -64,58 +65,43 @@ export const HIGHLIGHTS_STRINGS = {
     LAUNCHING: 'Launching…',
     VIEW_TELEMETRY_BUTTON: 'View Match Telemetry',
     SELECT_ALL_CB_TITLE: 'Select/deselect all visible highlights',
+    ROW_CHECK_TITLE: 'Tick this highlight. Shift-click another box to tick or untick every highlight between the two.',
+    rowCheckLabel: (rowNum) => `Select highlight ${rowNum}`,
+    rangeCheckLog: (count, ticked) => `[highlights] Shift-click: ${ticked ? 'ticked' : 'unticked'} ${counted(count, 'highlight', 'highlights')} in a row`,
     LAUNCH_STANDALONE_BUTTON: 'Launch Game',
     LAUNCH_STANDALONE_TITLE: "Starts the game with DoD Studio, no demo loaded. Previews, reviews and capture batches use this game while it's open. Only close it when Studio asks.",
     EMPTY_SELECT_DEMO: 'Select a demo in the Master List to view its highlights.',
     EMPTY_NO_STREAKS: 'No highlights detected in this demo.',
-    COL_ROW_NUM: 'Row #',
-    COL_SEL: 'Sel',
-    COL_KILL_RANGE: 'Kill Range',
-    COL_KILLS: 'Kills',
-    // #1132: chips in the Kills cell for what was going on at the flags (flag_tags.js).
-    FLAG_TAG_LABELS: {
-      while_capping: 'Capping',
-      flag_defence: 'Flag defence',
-      cleared_flag: 'Cleared the flag',
-    },
-    FLAG_TAG_TITLES: {
-      while_capping: 'The player was standing in a flag\'s capture area, capping it, at this kill. The demo only says this for the player who recorded it.',
-      flag_defence: 'The victim was standing in a flag\'s capture area, capping it, at this kill. The demo only says this when the victim recorded it.',
-      cleared_flag: 'This kill stopped a timed capture: one of the cappers died and the capture bar went away within about a second. Told from the timing, so once in a while a kill elsewhere gets it.',
-    },
-    flagTagCount: (label, count) => `${label} ×${count}`,
-    COL_HEADSHOTS: 'HS',
-    COL_HEADSHOTS_TITLE: 'Headshots among the kills in the Kill Range, from the helmet that flies off in the demo. A + ? means some kills could not be told: two kills on one frame, a British victim, whose helmet may not pop, or in an HLTV demo any kill with no helmet seen, since HLTV demos lose about half of them. A dash: scan the demo again.',
+    // A damaged demo is scanned up to the damage, and what comes after it is listed below.
+    EMPTY_BEFORE_DAMAGE: 'No highlights detected before the damage.',
+    // The bar over the cards.
+    SELECT_ALL_LABEL: 'Select All',
+    // The card's own fields.
+    rowNumber: (n) => `#${n}`,
+    KILLS_UNIT: 'K',
+    killsTitle: (n) => `${counted(n, 'kill', 'kills')} in the Kill Range`,
+    KILL_RANGE_LABEL: 'Kill Range',
+    KILL_RANGE_FIRST: 'First kill',
+    KILL_RANGE_LAST: 'Last kill',
     // #247: an HLTV demo lists every player's highlights; a capture follows that player.
-    COL_PLAYER: 'Player',
-    COL_PLAYER_TITLE: 'Whose highlight. An HLTV demo lists every player\'s, and its capture keeps the camera on that player.',
+    PLAYER_TITLE: 'Whose highlight. An HLTV demo lists every player\'s, and its capture keeps the camera on that player.',
     PLAYER_FILTER_LABEL: 'Player:',
     PLAYER_FILTER_TITLE: 'Show one player\'s highlights. An HLTV demo lists everyone\'s; the pick carries over to the next HLTV demo that has the same name.',
     playerFilterAll: (n) => `All players (${n})`,
     playerFilterOption: (name, n) => `${name} (${n})`,
-    COL_TIME: 'Time',
-    COL_DUR: 'Dur.',
-    // The narrow layout stacks Time and Dur. (and Player, in an HLTV demo) in one column (#46).
-    COL_STACK: 'Time · Dur.',
-    COL_STACK_PLAYER: 'Player / Time · Dur.',
-    // The stacked cell's second line, and its player line's tooltip (the name
-    // is cut to fit, so the tooltip carries the name and the weapon chain).
-    stackedWhen: (time, dur) => `${time} · ${dur}`,
-    stackedPlayerTitle: (player, chain) => (chain ? `${player} — ${chain}` : player),
     // #44: an editorial mark, separate from Status.
-    COL_REVIEW: 'Review',
-    COL_REVIEW_TITLE: 'Your call on each highlight: Keep, Maybe (look again later), or Skip. Skip unticks the row and locks it out of every capture batch.',
-    CURATION_UNREVIEWED: '–',
+    REVIEW_LABEL: 'Review',
+    REVIEW_TITLE: 'Your call on each highlight: Keep, Maybe (look again later), or Skip. Skip unticks the highlight and locks it out of every capture batch.',
+    CURATION_UNREVIEWED: 'Not reviewed',
     CURATION_KEEP: 'Keep',
     CURATION_MAYBE: 'Maybe',
     CURATION_SKIP: 'Skip',
-    SKIPPED_CB_TITLE: 'Marked Skip in the Review column, so it can\'t be captured. Set Review back to use it.',
-    COL_STATUS: 'Status',
-    COL_NOTES: 'Notes',
-    COL_DETAILS: 'Details',
+    SKIPPED_CB_TITLE: 'Marked Skip, so it can\'t be captured. Set Review back to use it.',
+    STATUS_LABEL: 'Status',
+    NOTES_LABEL: 'Notes',
     NOTES_PLACEHOLDER: 'Add note...',
     KR_RESET_TITLE: 'Reset to full range',
-    fallbackKillCount: (count) => `${count} kills`,
+    fallbackKillCount: (count) => counted(count, 'kill', 'kills'),
     STATUS_OPTIONS: ['None', 'Pending', 'Captured', 'Rendered'],
     // What an untouched highlight (streak.status still undefined) displays
     // and counts as. 'Pending' is now a deliberate, user-set flag ("capture
@@ -129,12 +115,10 @@ export const HIGHLIGHTS_STRINGS = {
     statusSetToast: (status) => `Status set to ${status}.`,
     UNDO: 'Undo',
     mergedTakeBadge: (takeName) => `merged → ${takeName}`,
-    mergedBadgeTitle: (mergedCount) => `Merged with ${mergedCount - 1} other highlight(s) into one take — they were recorded together and share this take folder.`,
+    mergedBadgeTitle: (mergedCount) => `Merged with ${mergedCount - 1} other ${plural(mergedCount - 1, 'highlight', 'highlights')} into one take — they were recorded together and share this take folder.`,
     HLAE_PATH_REQUIRED: 'Set the HLAE and Half-Life executable paths in Configuration → Paths before previewing.',
     PREVIEW_LAUNCHING_TOAST: 'Preview launching in HLAE...',
-    copiedViewCommand: (cmd) => `Copied "${cmd}" to clipboard.`,
     sentToRunningGame: (cmd) => `Sent "${cmd}" to the running game.`,
-    COPY_VIEW_COMMAND_FAILED: 'Failed to copy the view command to clipboard.',
     LAUNCHING_HLAE_TOAST: 'Launching HLAE...',
   },
   // ── camera_data.js: demos with no camera data (#920) ───────────────────
@@ -155,11 +139,13 @@ export const HIGHLIGHTS_STRINGS = {
   // ── Review highlights (#623) ─────────────────────────────────────────────
   REVIEW: {
     BUTTON: 'Review highlights',
-    TITLE: 'Play every highlight of the ticked demos in the game, one after another. With none ticked, every demo the list shows (after its search and filters) is reviewed. Answer each in the game with Y (Yes), M (Maybe) or N (No); R replays it, B goes back, Space goes on without answering, S stops the review, ESC opens the DoD Studio window\'s Review tab for the kill range and note. Yes marks the row Keep, Maybe marks it Maybe (look again later), No marks it Skip.',
+    CHECKING_DEMOS: 'Checking the review\'s demos…',
+    TITLE: 'Play every highlight of the ticked demos in the game, one after another. With none ticked, every demo the list shows (after its search and filters) is reviewed. They play in the order the list shows them. Answer each in the game with Y (Yes), M (Maybe) or N (No); R replays it, B goes back, Space goes on without answering, S stops the review, ESC opens the DoD Studio window\'s Review tab for the kill range and note. Yes marks the row Keep, Maybe marks it Maybe (look again later), No marks it Skip.',
     // #661: which Review marks a review plays.
     COVERS_TITLE: 'Which highlights the review plays, by their Review mark, always from the first. All plays every highlight, answered or not; Unmarked picks up where an earlier review left off; Keep, Maybe or Skip go back over those; Ticked plays only the highlights ticked for capture, a last look before a batch.',
     COVERS_ALL: 'All',
     COVERS_UNMARKED: 'Unmarked',
+    COVERS_LIKELY: 'Likely Keeps',
     COVERS_KEEP: 'Keep',
     COVERS_MAYBE: 'Maybe',
     COVERS_SKIP: 'Skip',
@@ -197,6 +183,11 @@ export const HIGHLIGHTS_STRINGS = {
       }
       return `Nothing to review: the ${n} belong to players the HLTV box didn't pick. Set HLTV to Everyone to see them all.`;
     },
+    // Likely Keeps has nothing to play: no tick, or none of its kinds left. `unmarked`: what Unmarked would play.
+    NO_LIKELY_TICKS: 'Likely Keeps has nothing ticked. Pick another choice for what the review plays, or tick a kind in the new look\'s review options.',
+    noLikelyLeft: (unmarked) => (unmarked > 0
+      ? `No likely Keeps left. Pick Unmarked for the other ${counted(unmarked, 'highlight', 'highlights')}.`
+      : 'No likely Keeps left, and no unmarked highlights either.'),
     nothingCovered: (covers, ticked) => {
       const which = { unmarked: 'with no Review mark', keep: 'marked Keep', maybe: 'marked Maybe', skip: 'marked Skip', ticked: 'ticked for capture' }[covers] || 'to review';
       return `${ticked ? 'The ticked demos have' : 'The demos in the list have'} no highlights ${which}.`;
@@ -208,17 +199,31 @@ export const HIGHLIGHTS_STRINGS = {
     LIBRARY_ASK_FOOTER: 'Only highlights with no mark, note or Kill Range in this project get them; the project\'s own stay as they are.',
     LIBRARY_BRING_IN: 'Bring them in',
     LIBRARY_NOT_NOW: 'Not now',
+    libraryGoneLog: (demos) =>
+      `[review library] saved marks not brought in: ${demos} demo${demos === 1 ? '' : 's'} left the queue while asked`,
     libraryDemoLine: (highlights) => `${highlights} highlight${highlights === 1 ? '' : 's'}`,
-    libraryBroughtInToast: (demos, highlights) =>
-      `Brought in your saved Review marks: ${highlights} highlight${highlights === 1 ? '' : 's'} in ${demos} demo${demos === 1 ? '' : 's'}.`,
+    // `names`: the demos they went to, a single one said by name.
+    libraryBroughtInToast: (names, highlights) =>
+      `Brought in your saved Review marks: ${highlights} highlight${highlights === 1 ? '' : 's'} in ${names.length === 1 ? names[0] : `${names.length} demos`}.`,
+    // The last save as Studio closes kept failing (#2439). The error is listed under the message.
+    LIBRARY_UNSAVED_TITLE: 'Review marks not saved',
+    libraryUnsavedMessage: (highlights) =>
+      `The latest changes to ${counted(highlights, 'highlight', 'highlights')} couldn't be added to your saved Review marks. If you go on, they are lost, unless they are in a project you saved. To keep them, try again, or keep Studio open and save them in a project.`,
+    LIBRARY_KEEP_OPEN: 'Keep Studio open',
+    LIBRARY_TRY_AGAIN: 'Try again',
+    LIBRARY_GO_ON_UNSAVED: 'Go on without saving',
+    LIBRARY_SAVING_TOAST: 'Saving your Review marks…',
+    libraryLeftUnsavedLog: (highlights, err) =>
+      `[review library] went on without saving the latest changes to ${counted(highlights, 'highlight', 'highlights')}: ${err?.message ?? err}`,
     TICK_YES_LABEL: 'Tick Yes for capture',
-    TICK_YES_TITLE: 'Also tick each highlight you answer Yes, ready for a capture batch. Off: Yes only marks it Keep. Maybe never ticks a row.',
+    TICK_YES_TITLE: 'Also tick each highlight you answer Yes, ready for a capture batch. Off: Yes only marks it Keep. Maybe never ticks a highlight.',
     FAST_FORWARD_LABEL: 'Fast-forward gaps over',
     FAST_FORWARD_UNIT: 's',
     FAST_FORWARD_TITLE: 'When two kills in a highlight are further apart than this, the stretch between them plays at 4x: from 2 s after one kill to 4 s before the next. You still see everything, just quicker. Takes effect when a review starts.',
     NOTHING_TO_REVIEW: 'The Master Demo Queue shows no demos to review: add some, or clear its search and filters.',
     ONLY_OLD_HIGHLIGHTS: 'These highlights were found before DoD Studio kept their demo-player times. Rescan the demos, then review them.',
     STOP: 'Stop',
+    stopFailed: (err) => `Could not stop the review: ${err}`,
     NOT_STARTED: 'The review was not started.',
     // Review reached a demo whose file is missing (review_missing_demos.js).
     MISSING_TITLE: 'Demo not found',
@@ -230,7 +235,7 @@ export const HIGHLIGHTS_STRINGS = {
     MISSING_REMOVE: 'Remove',
     MISSING_SKIP: 'Skip and keep reviewing',
     MISSING_CANCEL: 'Cancel review',
-    NOTHING_LEFT_AFTER_SKIP: 'Nothing is left to review without the skipped demo(s).',
+    nothingLeftAfterSkip: (skipped) => `Nothing is left to review without the skipped ${plural(skipped, 'demo', 'demos')}.`,
     // #1142: the in-game Review tab asked for a review of the demo it has loaded.
     FROM_GAME_SCANNING: 'Scanning the demo in DoD Studio...',
     FROM_GAME_STARTING: 'Starting the review...',
@@ -248,6 +253,12 @@ export const HIGHLIGHTS_STRINGS = {
       if (reason === 'closed') return `The game closed: ${answered}.`;
       return `Review ended (${reason}): ${answered}.`;
     },
+    // #1994: the game stopped a demo's load after three minutes and ended the
+    // review; #1993 is why a cloud drive is the usual cause.
+    loadTimeoutToast: (name, answers) =>
+      `Review stopped: ${name || 'a demo'} did not load in three minutes, so the game stopped loading it. `
+      + 'A demo on a cloud drive (Google Drive, OneDrive) loads very slowly in the game: copy it to a local disk and review again. '
+      + `${answers} answer${answers === 1 ? '' : 's'} saved.`,
     // #880: the game refused something DoD Studio sent while a review runs.
     refusedToast: (command) => {
       const name = String(command || '').toLowerCase();
@@ -256,10 +267,16 @@ export const HIGHLIGHTS_STRINGS = {
       else if (name.startsWith('ds_demo_seek') || name === 'dem_jump') what = 'jump to that time';
       return `A review is running in the game, so it didn't ${what}. End the review first (Stop), then try again.`;
     },
+    // #2252: the game sent an answer, or a kill range and note, for a
+    // highlight the queue no longer has; `key` is the highlight's uid.
+    answerNotInQueueLog: ({ verdict, key }) =>
+      `[review] answer ${verdict} for ${key} not saved: that highlight is no longer in the queue`,
+    editNotInQueueLog: ({ key }) =>
+      `[review] kill range and note for ${key} not saved: that highlight is no longer in the queue`,
   },
   CLIP_NAME: {
     TEMPLATE_LABEL: 'Clip Name Template:',
-    TEMPLATE_TITLE: 'How each highlight\'s automatic clip name is built. The finished file is named after it. A name typed on a Highlight Details row wins over this.',
+    TEMPLATE_TITLE: 'How each highlight\'s automatic clip name is built. The finished file is named after it. A name typed on a Highlight Details card wins over this.',
     RESET_BUTTON: 'Default',
     RESET_TITLE: 'Go back to the default template.',
     MISSING_VALUE: 'unknown',
@@ -280,8 +297,8 @@ export const HIGHLIGHTS_STRINGS = {
     // The clip name's own meaning of a placeholder, where it isn't the one
     // in PLACEHOLDERS.DESCRIPTIONS.
     DESCRIPTIONS: {
-      name: "The highlight player's name without their team's tag, or their Use as name from the Players tab ({player} still works: the name as it is)",
-      full_name: "The highlight player's name as it is, tag included, or their Use as name from the Players tab",
+      name: "The highlight player's name without their team's tag, or their Use as name from Players ({player} still works: the name as it is)",
+      full_name: "The highlight player's name as it is, tag included, or their Use as name from Players",
       faction: 'Their side: Allies, British, Axis',
       enemy_faction: 'The side of the players they killed',
       kills: "Kills in the chosen Kill Range (Rename Demos' {kills} is the player's kills in the whole demo instead)",
@@ -307,7 +324,7 @@ export const HIGHLIGHTS_STRINGS = {
   PLAYERS: {
     USE_IN_GAME_LABEL: 'Use in the game',
     USE_IN_GAME_TITLE: 'On: sprays and crosshairs in your demos follow this table (ds_player_overrides 1, sent when Studio starts the game, a review or a batch, and right away to a game already running). Off: the game\'s own.',
-    HELP: "Pick the spray and the crosshair each player shows in your demos: sprays are PNGs from the game's logos folder, crosshairs a 64x64 tile of a sprite in its sprites folder. Players are matched by SteamID, or by name when there is none.",
+    HELP: "Pick the spray and the crosshair each player shows in your demos: sprays are PNGs from the game's logos folder, crosshairs a 64x64 tile of a sprite in its sprites folder. Players are matched by SteamID, or by name when there is none. In an HLTV demo a crosshair hides when the player's own would (sprinting, reloading, a knife or sniper rifle, after they die) only with Match POV on (ds_spec_match_pov 1, in Clean clips); without it the crosshair stays up.",
     PLAYER_PLACEHOLDER: 'A player from the queue, a SteamID or a name',
     ADD_BUTTON: 'Add Player',
     REFRESH_BUTTON: 'Refresh',
@@ -348,7 +365,7 @@ export const HIGHLIGHTS_STRINGS = {
     MATCHED_BY_NAME: 'Matched by name, ignoring case',
     REMOVE_TITLE: 'Remove this player',
     removeAria: (who) => `Remove ${who}`,
-    readingPlayers: (done, total) => `Reading the queue's players… ${done} of ${total} demos`,
+    readingPlayers: (done, total) => `Reading the queue's players… ${done} of ${counted(total, 'demo', 'demos')}`,
     playersFound: (players, demos) => (demos
       ? `${players} player${players === 1 ? '' : 's'} in the queue's ${demos} demo${demos === 1 ? '' : 's'}`
       : 'No demos in the queue: type a SteamID or a name.'),
@@ -403,5 +420,49 @@ export const HIGHLIGHTS_STRINGS = {
     DONE_BUTTON: 'Done',
     DONE_TITLE: 'Unpins the unticked folders and keeps the ticked ones. This list doesn\'t come up again.',
     answeredLog: (kept, unpinned) => `[pinned folders] the one-time look: kept ${kept}, unpinned ${unpinned}`,
+  },
+  // ── The same highlight in two copies of one recording (#1584) ─────────────
+  SAME_HIGHLIGHT: {
+    // The other copy's name follows each of these.
+    badge: (number) => `Same as highlight ${number} in`,
+    badgeTitle: (number, demoName, folder, piece) => (piece
+      ? `The Split Maps piece ${demoName} (${folder}) has this highlight too: the same kills at the same times. Review and Select All use the piece's highlight ${number} and leave this one out. Tick this highlight to capture it from here anyway.`
+      : `Another copy of this recording, ${demoName} (${folder}), has this highlight too, with as many kills or more. Review and Select All use that copy's highlight ${number} and leave this one out. Tick this highlight to capture it from here anyway.`),
+    CHECKBOX_TITLE: 'Another copy of this recording in the queue has this highlight, so Select All and Review leave it out. Ticking it captures it from this demo anyway.',
+    // A kept row with no mark of its own whose other copy says Skip (#1590).
+    OTHER_COPY_SKIP_CHECKBOX_TITLE: 'Another copy of this recording says Skip for this highlight, so Select All leaves it out. Ticking it captures it anyway.',
+    // Both copies have a mark or a note and they differ: neither is left
+    // out, and each row says what the other copy has (#1963).
+    otherCopyMarked: (mark) => `⚠ Marked ${mark} in the other copy`,
+    OTHER_COPY_NOT_MARKED: '⚠ Not marked in the other copy',
+    OTHER_COPY_OTHER_NOTE: '⚠ Different note in the other copy',
+    OTHER_COPY_HAS_NOTE: '⚠ Has a note in the other copy',
+    OTHER_COPY_NO_NOTE: '⚠ No note in the other copy',
+    conflictTitle: (demoName, folder, mark, notes) =>
+      `The other copy of this recording, ${demoName} (${folder}), has this highlight too, ${mark ? `marked ${mark}` : 'not marked'}${notes ? `, with the note "${notes}"` : ', with no note'}. Until the two agree, both stay in Review and Select All. Give them the same mark and note, or press Use on both.`,
+    USE_ON_BOTH: 'Use on both',
+    USE_ON_BOTH_TITLE: "Use this answer on both: puts this highlight's Review mark on the other copy too (or, when this highlight has only a note, the other copy's mark on this one) and keeps both notes (joined when they differ), so the two agree and only the kept copy is reviewed and ticked. Undo is on the message that follows.",
+    usedOnBothToast: (other) => `Used this answer on the other copy too (${other}).`,
+    usedOnBothUndoneLog: (from, to) => `[same highlight] undid using ${from}'s answer on its other copy in ${to}`,
+    // Undo refused (#1590): the rows were reloaded, or changed after the click.
+    // The toast names both demos because toast.js logs it: one line says what and where.
+    undoGone: (from, to) => `Nothing was undone for ${from} and ${to}: the queue changed since (a rescan, a reload or a demo removed), so those highlights are not the ones shown now. Set them by hand if needed.`,
+    undoChanged: (from, to) => `Nothing was undone for ${from} and ${to}: one of the two highlights was changed after Use on both, and Undo would overwrite that. Set them by hand if needed.`,
+    usedOnBothLog: (from, to) => `[same highlight] used ${from}'s answer on its other copy in ${to}`,
+    // Only the copy left out was answered: shown on the kept one, never copied onto it.
+    answeredOn: (mark) => (mark ? `Marked ${mark} in` : 'Has a note in'),
+    answeredOnTitle: (demoName, folder, notes) =>
+      `The other copy of this highlight, in ${demoName} (${folder}), was answered there${notes ? `, with the note "${notes}"` : ''}. That copy is left out of Review, and Review's box counts this highlight as answered the same. Answering this one the same settles it; a different answer flags both until they agree.`,
+    // Copies left out were marked differently, and the kept one has no answer (#1590).
+    copiesDiffer: (count) => `⚠ Answered differently on ${count === 2 ? 'two' : count} other copies`,
+    copyMark: (mark, demoName, folder, notes) => `${mark} in ${demoName} (${folder})${notes ? `, with the note "${notes}"` : ''}`,
+    copiesDifferTitle: (copyMarks) =>
+      `Other copies of this highlight have different marks: ${copyMarks}. So this one counts as unanswered, and Review asks about it. Mark it here, then press Use on both on the copy that still differs.`,
+    onlyRepeats: (count) =>
+      `Nothing to review: the ${count === 1 ? 'one highlight left is' : `${count} highlights left are`} also in another copy of the same recording in this review (a Split Maps piece or a copy), and only that copy's are played. Set the Review box to take that copy's in, or tick a highlight here to review it anyway.`,
+    foundLog: ({ highlights, demos, pieces, conflicts, differ = 0, ms }) =>
+      `[same highlight] ${highlights} highlight${highlights === 1 ? '' : 's'} in ${demos} demo${demos === 1 ? '' : 's'} also in another copy of the recording (${pieces} in a Split Maps piece), left out of Review and Select All; ${conflicts} highlight${conflicts === 1 ? '' : 's'} with a different mark or note on two copies, both kept${differ > 0 ? `; ${differ} counted as unanswered, its other copies marked differently` : ''} (${ms} ms)`,
+    reviewLeftOutLog: (count) =>
+      `[same highlight] review: ${count} highlight${count === 1 ? '' : 's'} left out, another copy in the same review has ${count === 1 ? 'it' : 'them'}`,
   },
 };

@@ -28,18 +28,46 @@ use std::path::{Path, PathBuf};
 /// app's init commands, is worth telling the user about.
 pub const WATCHED_CVARS: &[&str] = &["r_decals", "mirv_fov", "default_fov"];
 
-/// Configs the engine executes on its own at start-up. Everything else is only
-/// reached by being `exec`'d from one of these.
-const ENTRY_POINTS: &[&str] = &["valve.rc", "config.cfg", "autoexec.cfg", "userconfig.cfg"];
+/// The configs that run at start-up without an `exec` from another config,
+/// in the order the game runs them; everything else is only reached by being
+/// `exec`'d from one of these. Order matters: the last value for a cvar wins.
+///
+/// `valve.rc` first: it is the engine's own first `exec` (`Host_Init`), and
+/// the stock one execs `autoexec.cfg` at boot. `autoexec.cfg` is listed too,
+/// for a mod folder with no `valve.rc` of its own (the `valve` fallback
+/// folder is not modelled), and is read as an entry point only when no
+/// `valve.rc` has run it already. `config.cfg` last: it runs once the command
+/// line is done (`ForceReloadProfile`), after `autoexec.cfg`
+/// (`docs/goldsrc_dod_quirks.md`, "Command Precedence"), and runs again there
+/// even when a `valve.rc` exec'd it. `userconfig.cfg` is
+/// not one of them: the game runs it only through an `exec` line, so it is
+/// followed like any other `exec`. The usual one is the `exec userconfig.cfg`
+/// the engine writes as the last line of each `config.cfg` it saves
+/// (`Host_WriteConfiguration` in ReHLDS, a rebuild of the engine). With no
+/// such line the game leaves it unrun: the #2214 test run saw it not run by
+/// itself on both builds (#2273).
+const ENTRY_POINTS: &[&str] = &["valve.rc", "autoexec.cfg", "config.cfg"];
 
 /// Bounds on following `exec` chains, so a config that execs itself — or a
-/// folder of hundreds — cannot turn a scan into a hang.
+/// folder of hundreds — cannot turn a scan into a hang. `MAX_FILES` bounds
+/// the different files reached; `MAX_READS` bounds every read, a config
+/// exec'd again included, so many tiny reads stop there and not at
+/// `MAX_FILES`. `MAX_PARSED_BYTES` bounds the text parsed in one scan, so a
+/// large config exec'd over and over stops there: a read that would go past
+/// it is not made. It is the most text the file bound alone lets in.
 const MAX_DEPTH: usize = 8;
 const MAX_FILES: usize = 64;
+const MAX_READS: usize = 512;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_PARSED_BYTES: u64 = MAX_FILES as u64 * MAX_FILE_BYTES;
 /// A full `config.cfg` is a couple of hundred assignments. This is a ceiling on
-/// something pathological, not a working limit.
+/// something pathological, not a working limit. It counts different lines, so
+/// a config read again never fills it.
 const MAX_SETTINGS: usize = 4096;
+
+use super::console_line::{
+    assignment, console_words, leading_number, name_and_value, without_comment,
+};
 
 /// Commands whose arguments are stored, not run.
 const NOT_EXECUTED: &[&str] = &["bind", "unbind", "alias", "bindtoggle", "+bind"];
@@ -72,19 +100,24 @@ fn display_name(path: &Path) -> String {
 pub struct CfgScan {
     /// Every watched cvar assignment found, in the order the engine would reach
     /// them — so the last entry for a cvar is the one that wins.
+    /// A config the game runs twice keeps only its last copy of each line, as
+    /// that is the one that counts and a line listed twice reads like a fault.
     pub settings: Vec<CvarSetting>,
+    /// Different config files read; one exec'd twice counts once.
     pub files_read: usize,
     /// Configs present in the folder that nothing execs. Reported separately:
     /// they set nothing today, but a `movie.cfg` is one `exec` away from doing
     /// so, and a user reading a warning deserves to know it is there.
     pub unreferenced: Vec<PathBuf>,
-    /// Lines that use a hook console name from before #555 (`dodstudio_*`),
-    /// which the game no longer knows. Reported, never rewritten.
+    /// Lines that use a renamed hook console name: a `dodstudio_*` one from
+    /// before #555, which does nothing in the game, or a `ds_` one since,
+    /// which still works as a deprecated name unless its meaning changed
+    /// (`MEANING_CHANGED`, #1877). Reported, never rewritten.
     pub renamed: Vec<RenamedConsoleName>,
 }
 
-/// A config line using a console name #555 renamed: the old name as written,
-/// the name that replaced it, and where.
+/// A config line using a renamed console name (#555's, or a `ds_` one
+/// since): the old name as written, the name that replaced it, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenamedConsoleName {
     pub old: String,
@@ -134,6 +167,10 @@ pub enum ValueSource {
     /// A line in a file an Initial Command `exec`s (Seek Between Clips only:
     /// the demo filter drops the `exec` in a patched batch).
     Exec { file: PathBuf, line: usize },
+    /// A line of the in-game DoD Studio window's saved settings
+    /// (`dodstudio_ui/settings.cfg`), which the hook applies after the
+    /// configs, at the first frame (#478's values view only).
+    StudioSettings { line: usize },
     /// A Scheduled Command, `offset_seconds` before each highlight.
     ScheduledBefore { offset_seconds: f32 },
     /// A Scheduled Command, `offset_seconds` after each highlight.
@@ -149,6 +186,16 @@ impl ValueSource {
     /// Initial Command execs.
     pub fn is_users_file(&self) -> bool {
         matches!(self, ValueSource::Config { .. } | ValueSource::Exec { .. })
+    }
+
+    /// Run by every game as it starts, so an open game has certainly run it:
+    /// a config line, or one of the in-game window's saved settings. Every
+    /// other source is a capture batch's.
+    pub fn runs_at_start(&self) -> bool {
+        matches!(
+            self,
+            ValueSource::Config { .. } | ValueSource::StudioSettings { .. }
+        )
     }
 
     pub fn is_scheduled(&self) -> bool {
@@ -208,11 +255,17 @@ pub struct ScheduledCommand<'a> {
 
 /// Whether two stated values are the same setting. Case-insensitive, and
 /// numeric where both sides are numbers, so `1` and `1.0` agree.
-fn same_value(a: &str, b: &str) -> bool {
+pub(crate) fn same_value(a: &str, b: &str) -> bool {
     match (a.parse::<f64>(), b.parse::<f64>()) {
         (Ok(x), Ok(y)) => x == y,
         _ => a.eq_ignore_ascii_case(b),
     }
+}
+
+/// The name a value stated as `cvar` lands on: a renamed `ds_` name the hook
+/// passes on sets its new name (#1877), so the two spellings pool together.
+fn name_set(cvar: &str) -> &str {
+    super::console_prefix::passed_on_to(cvar).unwrap_or(cvar)
 }
 
 /// The two value-conflict rules from #216, replacing the old override,
@@ -261,63 +314,7 @@ pub fn value_warnings_with_execs(
     scheduled: &[ScheduledCommand],
     execs: &[InitialExec],
 ) -> ValueWarnings {
-    // Pool per cvar, in firing order, cvars in first-seen order and spelling.
-    // A Vec rather than a map: a config is a couple of hundred lines.
-    let mut pool: Vec<(String, Vec<StatedValue>)> = Vec::new();
-    let mut add = |cvar: &str, value: String, source: ValueSource| {
-        let stated = StatedValue { value, source };
-        match pool.iter_mut().find(|(c, _)| c.eq_ignore_ascii_case(cvar)) {
-            Some((_, values)) => values.push(stated),
-            None => pool.push((cvar.to_string(), vec![stated])),
-        }
-    };
-
-    for setting in scan.settings.iter().filter(|s| s.auto_executed) {
-        add(
-            &setting.cvar,
-            setting.value.clone(),
-            ValueSource::Config {
-                file: setting.file.clone(),
-                line: setting.line,
-            },
-        );
-    }
-    for (index, command) in init_commands.iter().enumerate() {
-        // `exec x.cfg` reads as an assignment too; it is a file to follow.
-        if exec_target(command).is_none()
-            && let Some((cvar, value)) = assigned_cvar(command)
-        {
-            let source = if index < user_count {
-                ValueSource::Initial
-            } else {
-                ValueSource::App
-            };
-            add(&cvar, value, source);
-        } else if let Some(followed) = execs.iter().find(|e| e.command == command.trim()) {
-            for s in &followed.settings {
-                add(
-                    &s.cvar,
-                    s.value.clone(),
-                    ValueSource::Exec {
-                        file: s.file.clone(),
-                        line: s.line,
-                    },
-                );
-            }
-        }
-    }
-    for s in scheduled.iter().filter(|s| !s.after) {
-        if let Some((cvar, value)) = assigned_cvar(s.command) {
-            add(
-                &cvar,
-                value,
-                ValueSource::ScheduledBefore {
-                    offset_seconds: s.offset_seconds,
-                },
-            );
-        }
-    }
-
+    let pool = stated_values(scan, &[], init_commands, user_count, scheduled, execs);
     let mut out = ValueWarnings::default();
     for (cvar, values) in &pool {
         #[expect(
@@ -342,6 +339,7 @@ pub fn value_warnings_with_execs(
     let mut last_after: Vec<(String, StatedValue)> = Vec::new();
     for s in scheduled.iter().filter(|s| s.after) {
         if let Some((cvar, value)) = assigned_cvar(s.command) {
+            let cvar = name_set(&cvar).to_string();
             let stated = StatedValue {
                 value,
                 source: ValueSource::ScheduledAfter {
@@ -382,14 +380,96 @@ pub fn value_warnings_with_execs(
     out
 }
 
+/// Every value stated for each cvar, pooled per cvar in firing order:
+/// the executed configs' lines, then Initial Commands (the user's first
+/// `user_count`, then the pipeline's own), with the settings of each file an
+/// Initial `exec` reaches (`execs`) where it stands, then the Scheduled
+/// `Before` commands in `scheduled`. `studio_settings` (`name, value, line`
+/// of the in-game window's saved settings) go between the configs and
+/// Initial Commands, where the hook applies them. Cvars in first-seen order
+/// and spelling; a renamed `ds_` name pools under the name it sets. What both
+/// value rules (#216) and the setting values view (#478) read.
+pub fn stated_values(
+    scan: &CfgScan,
+    studio_settings: &[(String, String, usize)],
+    init_commands: &[String],
+    user_count: usize,
+    scheduled: &[ScheduledCommand],
+    execs: &[InitialExec],
+) -> Vec<(String, Vec<StatedValue>)> {
+    // A Vec rather than a map: a config is a couple of hundred lines.
+    let mut pool: Vec<(String, Vec<StatedValue>)> = Vec::new();
+    let mut add = |cvar: &str, value: String, source: ValueSource| {
+        let cvar = name_set(cvar);
+        let stated = StatedValue { value, source };
+        match pool.iter_mut().find(|(c, _)| c.eq_ignore_ascii_case(cvar)) {
+            Some((_, values)) => values.push(stated),
+            None => pool.push((cvar.to_string(), vec![stated])),
+        }
+    };
+
+    for setting in scan.settings.iter().filter(|s| s.auto_executed) {
+        add(
+            &setting.cvar,
+            setting.value.clone(),
+            ValueSource::Config {
+                file: setting.file.clone(),
+                line: setting.line,
+            },
+        );
+    }
+    for (cvar, value, line) in studio_settings {
+        add(
+            cvar,
+            value.clone(),
+            ValueSource::StudioSettings { line: *line },
+        );
+    }
+    for (index, command) in init_commands.iter().enumerate() {
+        // `exec x.cfg` reads as an assignment too; it is a file to follow.
+        if exec_target(command).is_none()
+            && let Some((cvar, value)) = assigned_cvar(command)
+        {
+            let source = if index < user_count {
+                ValueSource::Initial
+            } else {
+                ValueSource::App
+            };
+            add(&cvar, value, source);
+        } else if let Some(followed) = execs.iter().find(|e| e.command == command.trim()) {
+            for s in &followed.settings {
+                add(
+                    &s.cvar,
+                    s.value.clone(),
+                    ValueSource::Exec {
+                        file: s.file.clone(),
+                        line: s.line,
+                    },
+                );
+            }
+        }
+    }
+    for s in scheduled.iter().filter(|s| !s.after) {
+        if let Some((cvar, value)) = assigned_cvar(s.command) {
+            add(
+                &cvar,
+                value,
+                ValueSource::ScheduledBefore {
+                    offset_seconds: s.offset_seconds,
+                },
+            );
+        }
+    }
+    pool
+}
+
 /// Cvars that must not change once a demo is playing.
 ///
 /// `r_decals` is the reason this list exists. It bounds how far the engine's
 /// rotating decal index may travel before it wraps; it evicts nothing.
 /// Lowering it mid-demo strands every decal sitting above the new limit —
-/// permanently, for the rest of playback — and the decal flush's entire
-/// design rests on the ring being set once at demo load and never touched
-/// again.
+/// permanently, for the rest of playback — and the decal flush's design
+/// rests on the ring being set once at demo load and never touched again.
 ///
 /// `mirv_fov` is the same shape of problem: `game_config::capture_fov_resolved`
 /// reads it once, from `init_commands`/the detected game config, as a pre-pass
@@ -522,6 +602,10 @@ pub const FAST_FORWARD_CVARS: &[&str] = &["fps_override", "fps_max", "gl_vsync"]
 ///   (#428). A demo draws the sprays it recorded (or Configuration > Players'),
 ///   never that file, so from a batch it would change the user's spray on
 ///   disk and nothing on screen.
+/// - `ds_debug_hang_test` — stops the game on purpose to check the hang
+///   reporter (#1406). A batch can want no value of it: at demo load it
+///   freezes every demo, scheduled it records a frozen picture. The hook
+///   refuses it during playback too, so this only says so up front.
 pub const BANNED_COMMANDS: &[&str] = &[
     "mirv_recordmovie_start",
     "mirv_recordmovie_stop",
@@ -531,6 +615,7 @@ pub const BANNED_COMMANDS: &[&str] = &[
     "ds_capture_batch",
     "ds_capture_schedule",
     "ds_player_spray",
+    "ds_debug_hang_test",
     "r_drawentities",
     "cl_lw",
 ];
@@ -577,12 +662,13 @@ pub const FATAL_CVARS: &[FatalCvar] = &[
 ];
 
 /// Whether an executed config turns cheats on, which is what decides if a
-/// `needs_sv_cheats` entry can reach DoD's client at all. Any non-zero numeric
-/// value counts; anything unparseable is treated as off, matching the engine's
-/// own float coercion of a cvar string.
+/// `needs_sv_cheats` entry can reach DoD's client at all. Any non-zero number
+/// the value starts with counts ([`leading_number`]); a value that starts with
+/// no number is treated as off, matching the engine's own float coercion of a
+/// cvar string.
 fn sv_cheats_enabled(scan: &CfgScan) -> bool {
     scan.effective("sv_cheats")
-        .is_some_and(|s| s.value.trim().parse::<f32>().is_ok_and(|v| v != 0.0))
+        .is_some_and(|s| leading_number(&s.value).is_some_and(|v| v != 0.0))
 }
 
 /// One cvar a config sets to a value DoD's own client will quit the game over.
@@ -633,17 +719,19 @@ pub fn fatal_cvar_hazards(scan: &CfgScan) -> Vec<FatalCvarSetting> {
         .collect()
 }
 
-/// Commands from `list` that appear in `commands`, as (matched cvar, whole
-/// trimmed line) pairs, in the order they were found.
+/// Listed commands in `commands` as (matched cvar, whole trimmed line) pairs,
+/// in order, matching each `;` command the game runs ([`commands_in`], #2233).
 fn commands_matching(list: &[&str], commands: &[String]) -> Vec<(String, String)> {
     commands
         .iter()
-        .filter_map(|raw| {
+        .flat_map(|raw| {
             let trimmed = raw.trim();
-            let head = trimmed.split_whitespace().next()?;
-            list.iter()
-                .find(|h| head.eq_ignore_ascii_case(h))
-                .map(|h| ((*h).to_string(), trimmed.to_string()))
+            commands_in(trimmed).into_iter().filter_map(move |command| {
+                let head = command.split_whitespace().next()?;
+                list.iter()
+                    .find(|h| head.eq_ignore_ascii_case(h))
+                    .map(|h| ((*h).to_string(), trimmed.to_string()))
+            })
         })
         .collect()
 }
@@ -904,11 +992,14 @@ pub fn noop_commands_in_init(commands: &[String]) -> Vec<(String, String)> {
     commands_matching(NOOP_IN_INIT_COMMANDS, commands)
 }
 
-/// Hook console names from before #555 in Initial or Scheduled Commands, as
+/// Renamed hook console names (#555's, or a `ds_` one since) in Initial or
+/// Scheduled Commands, as
 /// (old name, new name, whole trimmed command). Studio moves its saved lists
 /// to the new names when settings load, so this only finds one typed or
-/// pasted since. Reported as doing nothing, like `NOOP_IN_INIT_COMMANDS`: the
-/// game no longer knows the name.
+/// pasted since. A `dodstudio_` name does nothing in the game; a `ds_` one
+/// still works as a deprecated name, except the `MEANING_CHANGED` rows,
+/// which set nothing (#1877). Either way the line should move to the new
+/// name.
 pub fn renamed_commands(commands: &[String]) -> Vec<(String, String, String)> {
     commands
         .iter()
@@ -932,27 +1023,16 @@ pub fn scheduled_banned_commands(commands: &[String]) -> Vec<(String, String)> {
 /// What a list of commands leaves a cvar set to, last one winning.
 pub fn effective_in(commands: &[String], cvar: &str) -> Option<String> {
     commands.iter().rev().find_map(|raw| {
-        let trimmed = raw.trim();
-        let mut parts = trimmed.split_whitespace();
-        let head = parts.next()?;
-        let value = parts.next()?;
-        if parts.next().is_some() || !head.eq_ignore_ascii_case(cvar) {
-            return None;
-        }
-        Some(unquote(value))
+        let (name, value) = name_and_value(raw)?;
+        name.eq_ignore_ascii_case(cvar).then_some(value)
     })
 }
 
-/// The cvar a command assigns to, if it assigns to one at all.
+/// The cvar a command assigns to, if it assigns to one at all: a quoted
+/// value with spaces is one value, and a known command (`echo`, `connect`)
+/// assigns nothing.
 pub fn assigned_cvar(command: &str) -> Option<(String, String)> {
-    let trimmed = command.trim();
-    let mut parts = trimmed.split_whitespace();
-    let head = parts.next()?;
-    let value = parts.next()?;
-    if parts.next().is_some() || !is_cvar_name(head) {
-        return None;
-    }
-    Some((head.to_string(), unquote(value)))
+    assignment(command)
 }
 
 /// Scan a mod folder's configs. Never writes anything.
@@ -964,14 +1044,17 @@ pub fn scan(game_dir: &Path) -> CfgScan {
         return out;
     }
 
-    let mut visited: HashSet<PathBuf> = HashSet::new();
+    let mut walk = Walk::default();
     let dirs = [game_dir.to_path_buf()];
     for entry in ENTRY_POINTS {
         let path = game_dir.join(entry);
-        if path.is_file() {
-            read_config(&path, &dirs, 0, &mut visited, &mut out, true);
+        // The game runs autoexec.cfg once, inside a valve.rc that execs it.
+        let run_already = *entry == "autoexec.cfg" && walk.visited.contains(&normalise(&path));
+        if path.is_file() && !run_already {
+            read_config(&path, &dirs, &mut walk, &mut out, true);
         }
     }
+    walk.keep_last_copies(&mut out);
 
     // Configs sitting in the folder that nothing reached.
     if let Ok(dir) = std::fs::read_dir(game_dir) {
@@ -980,7 +1063,7 @@ pub fn scan(game_dir: &Path) -> CfgScan {
             .filter(|p| {
                 p.is_file()
                     && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cfg"))
-                    && !visited.contains(&normalise(p))
+                    && !walk.visited.contains(&normalise(p))
             })
             .collect();
         loose.sort();
@@ -1049,18 +1132,14 @@ pub fn exec_search_dirs(game_dir: &Path) -> Vec<PathBuf> {
 
 /// The file an `exec` command names, or `None` when `command` is not one.
 pub fn exec_target(command: &str) -> Option<String> {
-    let trimmed = command.trim();
-    let head = trimmed.split_whitespace().next()?;
-    if !head.eq_ignore_ascii_case("exec") {
+    let mut words = console_words(command).into_iter();
+    if !words.next()?.eq_ignore_ascii_case("exec") {
         return None;
     }
-    let rest = trimmed[head.len()..].trim_start();
-    // A quoted name may hold spaces, as the console's tokenizer allows.
-    let target = match rest.strip_prefix('"') {
-        Some(quoted) => quoted.split('"').next().unwrap_or(""),
-        None => rest.split_whitespace().next().unwrap_or(""),
-    };
-    Some(target.trim().to_string()).filter(|t| !t.is_empty())
+    words
+        .next()
+        .map(|target| target.trim().to_string())
+        .filter(|target| !target.is_empty())
 }
 
 /// An Initial Command `exec <file>`, followed into the file.
@@ -1073,8 +1152,12 @@ pub struct InitialExec {
     pub file: Option<PathBuf>,
     /// Every assignment in it, and in the files it execs in turn, in the
     /// order the game runs them. Bounded like the start-up scan: depth, file
-    /// count and size, and each file read once, so an exec loop ends.
+    /// count and size, and no `exec` of a file already open up the chain, so
+    /// an exec loop ends.
     pub settings: Vec<CvarSetting>,
+    /// Every renamed console name in those files, as the start-up scan
+    /// lists them (#1819: a project's own cfg is often exec'd only here).
+    pub renamed: Vec<RenamedConsoleName>,
 }
 
 /// Follows `command` when it is an `exec`, reading only. `game_dir` is the
@@ -1085,12 +1168,15 @@ pub fn follow_initial_exec(game_dir: &Path, command: &str) -> Option<InitialExec
     let file = resolve_exec(&dirs, &target);
     let mut out = CfgScan::default();
     if let Some(path) = &file {
-        read_config(path, &dirs, 0, &mut HashSet::new(), &mut out, true);
+        let mut walk = Walk::default();
+        read_config(path, &dirs, &mut walk, &mut out, true);
+        walk.keep_last_copies(&mut out);
     }
     Some(InitialExec {
         command: command.trim().to_string(),
         file,
         settings: out.settings,
+        renamed: out.renamed,
     })
 }
 
@@ -1126,39 +1212,89 @@ fn resolve_exec(dirs: &[PathBuf], target: &str) -> Option<PathBuf> {
     })
 }
 
-/// `dirs` are the folders an `exec` inside the file is looked for in.
+/// One scan's way through the `exec` lines.
+#[derive(Default)]
+struct Walk {
+    /// The files open above the current one: an `exec` of one of them is a
+    /// loop and is not followed.
+    chain: Vec<PathBuf>,
+    /// Every file reached, read or not, for the configs nothing runs.
+    visited: HashSet<PathBuf>,
+    /// Every read, a repeat and a file that would not read included.
+    reads: usize,
+    /// Bytes of text parsed, a repeat included, against `MAX_PARSED_BYTES`.
+    parsed: u64,
+    /// Where each of the scan's `settings` is written: file, line and the
+    /// command's place on the line.
+    origins: Vec<(PathBuf, usize, usize)>,
+    /// The different `origins`, which `MAX_SETTINGS` counts.
+    lines: HashSet<(PathBuf, usize, usize)>,
+}
+
+impl Walk {
+    /// Keeps only the last copy of each line a config read twice set, so it
+    /// is listed once, at the place it counts. The last setting of every
+    /// cvar is a last copy, so the value that applies does not change. It
+    /// also runs mid-walk, so copies never pile up: running it early keeps
+    /// the same rows.
+    fn keep_last_copies(&mut self, out: &mut CfgScan) {
+        let mut seen = HashSet::new();
+        let mut kept: Vec<(CvarSetting, (PathBuf, usize, usize))> =
+            std::mem::take(&mut out.settings)
+                .into_iter()
+                .zip(std::mem::take(&mut self.origins))
+                .rev()
+                .filter(|(_, origin)| seen.insert(origin.clone()))
+                .collect();
+        kept.reverse();
+        (out.settings, self.origins) = kept.into_iter().unzip();
+    }
+}
+
+/// `dirs` are the folders an `exec` inside the file is looked for in. A file
+/// exec'd from two places is read at each, as the game runs it at each, and
+/// a renamed name is listed on a file's first read.
 fn read_config(
     path: &Path,
     dirs: &[PathBuf],
-    depth: usize,
-    visited: &mut HashSet<PathBuf>,
+    walk: &mut Walk,
     out: &mut CfgScan,
     auto_executed: bool,
 ) {
-    if depth > MAX_DEPTH || out.files_read >= MAX_FILES {
+    let key = normalise(path);
+    let new_file = !walk.visited.contains(&key);
+    if walk.chain.len() > MAX_DEPTH
+        || walk.chain.contains(&key)
+        || walk.reads >= MAX_READS
+        || (new_file && walk.visited.len() >= MAX_FILES)
+    {
         return;
     }
-    if !visited.insert(normalise(path)) {
-        return;
-    }
-    if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > MAX_FILE_BYTES {
+    walk.visited.insert(key.clone());
+    walk.reads += 1;
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if size > MAX_FILE_BYTES || walk.parsed + size > MAX_PARSED_BYTES {
         return;
     }
     let Ok(text) = std::fs::read_to_string(path) else {
         return;
     };
-    out.files_read += 1;
+    walk.parsed += text.len() as u64;
+    if new_file {
+        out.files_read += 1;
+    }
+    walk.chain.push(key.clone());
 
     for (index, raw) in text.lines().enumerate() {
-        for command in commands_in(raw) {
-            let mut parts = command.split_whitespace();
-            let Some(head) = parts.next() else { continue };
+        for (place, command) in commands_in(raw).into_iter().enumerate() {
+            let words = console_words(&command);
+            let Some(head) = words.first() else { continue };
             let head_lower = head.to_lowercase();
 
-            // Ahead of the bind/alias skip: an old name in a bind fails just
-            // the same, only later, when the key is pressed.
+            // Ahead of the bind/alias skip: an old name in a bind matters
+            // just the same, only later, when the key is pressed.
             for (old, new) in super::console_prefix::old_names_in(&command) {
-                if out.renamed.len() < MAX_SETTINGS {
+                if new_file && out.renamed.len() < MAX_SETTINGS {
                     out.renamed.push(RenamedConsoleName {
                         old,
                         new,
@@ -1173,8 +1309,8 @@ fn read_config(
             }
 
             if head_lower == "exec" {
-                if let Some(next) = parts.next().and_then(|t| resolve_exec(dirs, t)) {
-                    read_config(&next, dirs, depth + 1, visited, out, auto_executed);
+                if let Some(next) = words.get(1).and_then(|t| resolve_exec(dirs, t)) {
+                    read_config(&next, dirs, walk, out, auto_executed);
                 }
                 continue;
             }
@@ -1184,46 +1320,57 @@ fn read_config(
             // user actually has — most people's configs do not mention
             // `r_decals` at all, and the ones that surprise you are the ones
             // nobody thought to watch for.
-            if out.settings.len() >= MAX_SETTINGS || !is_cvar_name(head) {
-                continue;
-            }
-            let Some(value) = parts.next() else {
-                // No argument is a command, not an assignment: `+mlook`,
-                // `stopsound`, `clear`.
+            //
+            // Exactly a name and one argument, split as the console splits
+            // (a quoted `con_color "255 155 50"` is one value). No argument
+            // is a command (`+mlook`, `stopsound`), and more than one is a
+            // sub-command: `mirv_fov handleZoom enabled 1` appears in real
+            // movie configs and sets no FOV. Known commands (`echo`) set
+            // nothing either.
+            let Some((cvar, value)) = assignment(&command) else {
                 continue;
             };
-            if parts.next().is_some() {
-                // More than one argument is a sub-command, not an assignment —
-                // `mirv_fov handleZoom enabled 1` appears in real movie configs
-                // and sets no FOV.
-                continue;
+            // A line read again always counts, at its new place.
+            let origin = (key.clone(), index + 1, place);
+            if !walk.lines.contains(&origin) {
+                if walk.lines.len() >= MAX_SETTINGS {
+                    continue;
+                }
+                walk.lines.insert(origin.clone());
             }
             out.settings.push(CvarSetting {
-                cvar: head.to_string(),
-                value: unquote(value),
+                cvar,
+                value,
                 file: path.to_path_buf(),
                 line: index + 1,
                 auto_executed,
             });
+            walk.origins.push(origin);
+            if walk.origins.len() >= 2 * MAX_SETTINGS {
+                walk.keep_last_copies(out);
+            }
         }
     }
+    walk.chain.pop();
 }
 
-/// Split one config line into the commands the engine would run: comments
-/// stripped, `;` separating commands, and semicolons inside quotes left alone.
-fn commands_in(line: &str) -> Vec<String> {
+/// Split one config line into the commands the engine would run, in the
+/// engine's order (#1960): `Cbuf_Execute` splits at `;` outside quotes with no
+/// look at comments, and `COM_Parse` then ends a command at a `//` only where
+/// a word would start ([`without_comment`]). So `// old; fps_max 60` runs
+/// `fps_max 60`, `name a//b` sets `a//b`, and a command that is only a comment
+/// is no command. Each command comes back trimmed, its comment cut off.
+pub fn commands_in(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
-    let mut chars = line.chars().peekable();
 
-    while let Some(c) = chars.next() {
+    for c in line.chars() {
         match c {
             '"' => {
                 in_quotes = !in_quotes;
                 current.push(c);
             }
-            '/' if !in_quotes && chars.peek() == Some(&'/') => break,
             ';' if !in_quotes => {
                 out.push(std::mem::take(&mut current));
             }
@@ -1232,21 +1379,10 @@ fn commands_in(line: &str) -> Vec<String> {
     }
     out.push(current);
 
-    out.into_iter()
-        .map(|s| s.trim().to_string())
+    out.iter()
+        .map(|s| without_comment(s).trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
-}
-
-/// Whether a token reads as a cvar name rather than a console verb.
-///
-/// `+mlook` and `-attack` are commands with a sign prefix, never assignments.
-fn is_cvar_name(token: &str) -> bool {
-    let mut chars = token.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 pub(crate) fn unquote(token: &str) -> String {

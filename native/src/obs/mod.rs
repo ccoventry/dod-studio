@@ -29,20 +29,24 @@
 
 pub mod audio_sync;
 pub mod bench;
+pub mod borrowed;
 pub mod client;
 pub mod drop_rate;
 pub mod encoder;
 #[cfg(test)]
-mod fake_obs;
+pub(crate) mod fake_obs;
 pub mod log_tail;
 pub mod marker_gate;
+mod own_sound;
 pub mod pipe_tail;
 pub mod provision;
 pub mod recover;
 pub mod session;
+pub mod take_folders;
 pub mod take_state;
 
 pub use audio_sync::GAME_AUDIO_SYNC_OFFSET_MS;
+pub use borrowed::Loan;
 pub use client::{ObsClient, ObsError};
 pub use drop_rate::{DropPoller, FrameCounters, ObsDropReport};
 pub use log_tail::{LogTailer, Marker, MarkerKind};
@@ -51,6 +55,7 @@ pub use pipe_tail::PipeTailer;
 pub use provision::{PROFILE_NAME as OBS_PROFILE_NAME, SCENE_NAME as OBS_SCENE_NAME};
 pub use recover::{OrphanReport, check as check_orphan, recover as recover_orphan};
 pub use session::{LateStart, ObsSession, RecordedBlock};
+pub use take_folders::TakeFolders;
 
 /// Stage markers the capture path acts on.
 ///

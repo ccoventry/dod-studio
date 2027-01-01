@@ -7,10 +7,7 @@
 import { pickPath } from './pick_path.js';
 import { listen } from '@tauri-apps/api/event';
 import { analyzeDemoFull, getWeaponDisplayNames, loadMapOverview, splitDemoAuto } from './ipc_bridge.js';
-import { renderMultiMapBanner } from './analyzer_multimap.js';
-import { renderDamageBanner } from './analyzer_damage.js';
-import { repairAnalyzedDemo, repairSplitAnalyzedDemo } from './analyzer_repair.js';
-import { repairableStatus } from './repair_status.js';
+import { createRepairBanners } from './analyzer_repair_banners.js';
 import { renderNoCameraDataBanner } from './camera_data.js';
 import { findMapBuildProblem, renderMapBuildBanner } from './analyzer_map_build.js';
 import { SHORT_MAP_SECONDS } from './split_pane.js';
@@ -18,8 +15,9 @@ import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import { analyzerLoadingView, analyzerLoadingHtml } from './analyzer_loading.js';
 import { escapeHtml as esc } from './html.js';
-import { startAnalyzerReport, showReport, setActiveSubTab } from './analyzer_report.js';
+import { startAnalyzerReport, showReport, initReportTabs } from './analyzer_report.js';
 import { fileNameOf } from './path_display.js';
+import { alreadySentence, cutShortSentence, leftOutSentence, splitDoneToastType, splitPieces } from './split_left_out.js';
 import { startAnalyzerBrowser, browserFolder, revealDemo, markDemoSelected, relistFolderOf } from './analyzer_browser.js';
 // demo_folders.js redraws the quick links through the pane's interface.
 export { refreshAnalyzerQuickLinks } from './analyzer_browser.js';
@@ -92,13 +90,7 @@ export function initAnalyzerPane(explorer = {}) {
     });
   }
 
-  document.querySelectorAll('.analyzer-subtab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.analyzer-subtab-btn').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      setActiveSubTab(btn.dataset.subtab);
-    });
-  });
+  initReportTabs();
 
   startAnalyzerBrowser({ ...explorer, openDemo: loadAnalyzerDemo });
 }
@@ -119,9 +111,8 @@ async function loadAnalyzerDemo(path) {
   if (analyzerLoadingPath === path) return;
   const container = document.querySelector('#analyzer-tab-content');
   showAnalyzerLoading(null);
-  // The last demo's multi-map notice isn't about this one.
-  renderMultiMapBanner(document.querySelector('#analyzer-multimap-banner'), null);
-  renderDamageBanner(document.querySelector('#analyzer-damage-banner'), null);
+  // The last demo's multi-map and damage notices aren't about this one.
+  repairBanners.clear();
   renderNoCameraDataBanner(document.querySelector('#analyzer-camera-banner'), null);
   renderMapBuildBanner(document.querySelector('#analyzer-map-build-banner'), null);
   const seq = ++analyzerLoadSeq;
@@ -132,7 +123,7 @@ async function loadAnalyzerDemo(path) {
     setAnalyzerFileIndicator(result.file_name);
     markDemoSelected(path);
     showReport(result);
-    renderRepairAndSplitBanners(path, result);
+    repairBanners.show(path, result);
     renderNoCameraDataBanner(document.querySelector('#analyzer-camera-banner'), result);
     // Beside the report, not before it: the check reads the installed map.
     findMapBuildProblem(path, readGamePath()).then((row) => {
@@ -149,23 +140,8 @@ async function loadAnalyzerDemo(path) {
   }
 }
 
-// The multi-map notice's Split now and the damage notice's Repair (#15) for
-// the demo at `path`. A repair that found nothing to cut out draws both
-// again: the damage notice then says Repair can't fix it, and Split now's
-// tooltip says why it stays greyed out (repair_status.js remembers the
-// verdict).
-function renderRepairAndSplitBanners(path, result) {
-  renderMultiMapBanner(document.querySelector('#analyzer-multimap-banner'), result, (update) => splitAnalyzedDemo(path, update));
-  const repairApp = { relistFolderOf, open: loadAnalyzerDemo };
-  const thenRedraw = (repair) => async (update) => {
-    const text = await repair(path, update, repairApp);
-    const stillShown = document.querySelector('#analyzer-damage-banner')?.dataset.path === path;
-    if (stillShown && repairableStatus.last(path) === false) renderRepairAndSplitBanners(path, result);
-    return text;
-  };
-  renderDamageBanner(document.querySelector('#analyzer-damage-banner'), result,
-    thenRedraw(repairAnalyzedDemo), thenRedraw(repairSplitAnalyzedDemo));
-}
+// The multi-map notice's Split now and the damage notice's Repair (#15).
+const repairBanners = createRepairBanners({ onSplit: splitAnalyzedDemo, relistFolderOf, open: loadAnalyzerDemo });
 
 // #217: Split now on a demo that recorded more than one map. Writes each map
 // (but the stub of a next map) as a demo next to this one, with `update`
@@ -175,13 +151,17 @@ async function splitAnalyzedDemo(path, update) {
   const unlisten = await listen('split_progress', (event) => {
     if (event.payload?.path === path) update(event.payload.progress);
   });
-  let written;
+  let done;
   try {
-    written = await splitDemoAuto(path, SHORT_MAP_SECONDS);
+    done = await splitDemoAuto(path, SHORT_MAP_SECONDS);
   } finally {
     unlisten();
   }
-  showToast(STRINGS.ANALYZER.multiMapSplitDone(written.map((w) => fileNameOf(w.path))), 'success', 6000);
+  // With any piece already there from an earlier split, in map order (#2368).
+  const written = splitPieces(done);
+  const leftOut = done.left_out || [];
+  showToast(STRINGS.ANALYZER.multiMapSplitDone(written.map((w) => fileNameOf(w.path))) + alreadySentence(done.already)
+    + cutShortSentence(done.cut_short) + leftOutSentence(leftOut, fileNameOf(path)), splitDoneToastType(leftOut), 6000);
   await relistFolderOf(path);
   if (written.length) await loadAnalyzerDemo(written[0].path);
 }

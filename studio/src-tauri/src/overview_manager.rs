@@ -105,7 +105,7 @@ fn screen_height() -> Option<u32> {
             "/v",
             "ScreenHeight",
         ])
-        .creation_flags(0x08000000) // CREATE_NO_WINDOW
+        .creation_flags(native::sys::CREATE_NO_WINDOW)
         .output()
         .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
@@ -141,9 +141,12 @@ pub fn overview_reset_edits(map: String) -> Result<(), String> {
 /// Writes the high-quality copy (`<map>_hd.tga`). The pixels come as the raw
 /// request body -- 48 MB at 4096x3072, too big to send as JSON -- and where
 /// to put them in the `x-overview` header, URI-encoded JSON:
-/// `{install, map, width, height}`. Always to `dod_addon` (`files::save_hd`).
+/// `{install, map, width, height}`. Always to `dod_addon` (`files::save_hd`,
+/// which backs up a file there that isn't its own last write). Answers what
+/// it did: the path written, and the backups made first, for the page's line
+/// after Save.
 #[tauri::command]
-pub async fn overview_export_hd(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+pub async fn overview_export_hd(request: tauri::ipc::Request<'_>) -> Result<Saved, String> {
     let tauri::ipc::InvokeBody::Raw(rgba) = request.body() else {
         return Err(crate::messages::OVERVIEW_IMAGE_NOT_RAW_BYTES.to_string());
     };
@@ -151,7 +154,7 @@ pub async fn overview_export_hd(request: tauri::ipc::Request<'_>) -> Result<Stri
         .headers()
         .get("x-overview")
         .and_then(|v| v.to_str().ok())
-        .ok_or("the high-quality image arrived without its details")?;
+        .ok_or_else(crate::messages::overview::hd_image_without_details)?;
     let decoded: String = url::form_urlencoded::parse(format!("m={header}").as_bytes())
         .find(|(k, _)| k == "m")
         .map(|(_, v)| v.into_owned())
@@ -173,13 +176,20 @@ pub async fn overview_export_hd(request: tauri::ipc::Request<'_>) -> Result<Stri
             meta.height,
             &rgba,
         )
-        .inspect(|path| {
+        .inspect(|saved| {
+            let path = saved.written.first().cloned().unwrap_or_default();
             native::log_markdown(&crate::messages::overview::hd_saved(
                 &meta.map,
                 meta.width,
                 meta.height,
-                Path::new(path).display(),
+                Path::new(&path).display(),
             ));
+            if !saved.backed_up.is_empty() {
+                native::log_markdown(&crate::messages::overview::hd_kept_first(
+                    &meta.map,
+                    &saved.backed_up,
+                ));
+            }
         })
     }))
     .await
@@ -190,41 +200,9 @@ pub async fn overview_export_hd(request: tauri::ipc::Request<'_>) -> Result<Stri
 #[tauri::command]
 pub async fn overview_export(request: Export) -> Result<Saved, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        files::export(&request)
-            .inspect(|saved| native::log_markdown(&export_log(&request.map, saved)))
+        files::export(&request).inspect(|saved| {
+            native::log_markdown(&crate::messages::overview::exported(&request.map, saved))
+        })
     }))
     .await
-}
-
-/// The activity log's line for an exported overview.
-fn export_log(map: &str, saved: &Saved) -> String {
-    let mut line = format!("[overview] exported {map}: {} file(s)", saved.written.len());
-    if !saved.backed_up.is_empty() {
-        line.push_str(&format!(
-            ", {} of your own backed up",
-            saved.backed_up.len()
-        ));
-    }
-    if !saved.removed.is_empty() {
-        line.push_str(&format!(", {} older one(s) removed", saved.removed.len()));
-    }
-    line
-}
-
-#[cfg(test)]
-mod log_tests {
-    use super::*;
-
-    #[test]
-    fn the_export_line_counts_files_backups_and_removals() {
-        let saved = Saved {
-            written: vec!["a.tga".into(), "a.txt".into()],
-            backed_up: vec!["old.tga".into()],
-            removed: vec![],
-        };
-        assert_eq!(
-            export_log("dod_anzio", &saved),
-            "[overview] exported dod_anzio: 2 file(s), 1 of your own backed up"
-        );
-    }
 }

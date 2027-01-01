@@ -10,7 +10,6 @@ const disk = vi.hoisted(() => new Map());
 const saveDialog = vi.hoisted(() => vi.fn());
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({ save: saveDialog }));
 vi.mock('./ipc_bridge.js', () => ({
   filesExist: vi.fn(async (paths) => paths.map((p) => disk.has(p))),
   readProjectFile: vi.fn(async (path) => disk.get(path)),
@@ -22,8 +21,10 @@ vi.mock('./ipc_bridge.js', () => ({
   getAppVersion: vi.fn(),
 }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
-vi.mock('./pick_path.js', () => ({ pickPath: vi.fn() }));
-vi.mock('./dialog_wait.js', () => ({ whileDialogOpens: (open) => open() }));
+vi.mock('./pick_path.js', () => ({
+  pickPath: vi.fn(),
+  pickSaveFile: async (options) => saveDialog(typeof options === 'function' ? await options() : options),
+}));
 vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: () => {} }));
 vi.mock('./master_pane.js', () => ({ clearCheckedPaths: () => {} }));
 vi.mock('./nav.js', () => ({ switchNavTab: () => {} }));
@@ -60,7 +61,7 @@ const today = () => {
 
 /** A session as main.js wires it, on the in-memory disk. */
 function openSession() {
-  const app = { demos: [], takeIndex: {}, teams: null, review: null };
+  const app = { demos: [], takeIndex: {}, teams: null, review: null, demoGroups: undefined };
   const session = createProjectSession({
     getDemos: () => app.demos,
     replaceDemos: (demos) => { app.demos = demos; },
@@ -72,6 +73,8 @@ function openSession() {
     checkMissingDemos: async () => {},
     getReviewSettings: () => app.review,
     setReviewSettings: (review) => { app.review = review; },
+    getDemoGroups: () => app.demoGroups,
+    setDemoGroups: (raw) => { app.demoGroups = raw ?? undefined; },
   });
   return { app, session };
 }
@@ -445,3 +448,20 @@ describe('Rescan Recent Sessions', () => {
   });
 });
 
+
+describe('demo groups (#1646)', () => {
+  const groups = [{ keys: ['1001-a', '1002-b', '1003-c'], decision: 'grouped' }, { keys: ['2001-d', '2002-e'], decision: 'never' }];
+
+  it('are saved in the project and read back on open', async () => {
+    const { data } = await openAndSave({ ...projectSchema1(), demoGroups: groups });
+    expect(data.demoGroups).toEqual(groups);
+    const { app, session } = openSession();
+    await session.loadProjectFile(PATH);
+    expect(app.demoGroups).toEqual(groups);
+  });
+
+  it('a project without them saves none', async () => {
+    const { data } = await openAndSave(projectSchema1());
+    expect('demoGroups' in data).toBe(false);
+  });
+});

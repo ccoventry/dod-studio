@@ -131,3 +131,15 @@ describe('bundledNotesOrNull', () => {
     expect(bundledNotesOrNull('  ')).toBeNull();
   });
 });
+
+describe('parseReleaseNotes: the notes lead with their own heading', () => {
+  const NL = String.fromCharCode(10);
+  it("starts a stable body at What's new", () => {
+    const { blocks } = parseReleaseNotes(['See assets below to download.', '', "## What's new", '', '### Capture', '- A thing.'].join(NL));
+    expect(blocks[0]).toEqual({ type: 'heading', level: 2, text: "What's new" });
+  });
+  it('starts an experimental body at New since <build>', () => {
+    const { blocks } = parseReleaseNotes(['On-demand build.', '', '## New since 0.2.1-17', '', '### New', '- A thing. (#1)'].join(NL));
+    expect(blocks[0]).toEqual({ type: 'heading', level: 2, text: 'New since 0.2.1-17' });
+  });
+});

@@ -7,8 +7,9 @@
 // Review's "Fast-forward gaps over 8 s" (#665) and its 4x, so the two
 // settings share one idea of a long gap. Mirrors KillGaps::default().
 export const KILL_GAPS_DEFAULTS = Object.freeze({ mode: 'keep', over_seconds: 8, speed: 4 });
-// Review's own clamp (`MAX_KILL_GAP_SPEED`).
-export const MAX_KILL_GAP_SPEED = 16;
+// The fastest the game plays a gap, whatever it is asked for: mirrors
+// `native::patch::types::MAX_KILL_GAP_SPEED`, and the speed box's `max`.
+export const MAX_KILL_GAP_SPEED = 4;
 const MODES = ['keep', 'fast_forward'];
 
 const SECONDS = '#config-kill-gap-seconds';
@@ -63,11 +64,14 @@ export function applyKillGaps(raw) {
 }
 
 /** Calls `onChange` whenever one of the controls changes (save the
- *  settings, re-run the disk estimate). */
+ *  settings, re-run the disk estimate). A number the setting doesn't take is
+ *  first replaced in its box by the one used (a speed past the limit by the
+ *  limit, an unusable value by its default): `min` and `max` stop only the
+ *  arrows. */
 export function wireKillGaps(onChange) {
   for (const selector of [SECONDS, MODE, SPEED]) {
     el(selector)?.addEventListener('change', () => {
-      syncSpeedEnabled();
+      applyKillGaps(readKillGaps());
       onChange?.();
     });
   }

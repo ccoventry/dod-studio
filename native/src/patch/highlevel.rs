@@ -14,7 +14,7 @@ pub fn patch_demo_highlights(
     options: &PatchOptions,
 ) -> Result<Vec<u8>, String> {
     let mut demo = open_demo_from_bytes(demo_bytes)
-        .map_err(|e| format!("Could not parse demo file: {}", e))?;
+        .map_err(crate::messages::demo_files::highlight_demo_not_parsed)?;
 
     // Find the Playback entry
     let mut entry = demo.directory.entries.iter_mut().find(|e| e.type_ == 1);
@@ -25,8 +25,7 @@ pub fn patch_demo_highlights(
             .iter_mut()
             .find(|e| e.description.to_str().unwrap_or("").contains("Playback"));
     }
-    let entry =
-        entry.ok_or_else(|| "Could not find Playback entry in demo directory".to_string())?;
+    let entry = entry.ok_or_else(crate::messages::demo_files::no_playback_entry)?;
 
     let start_of_playback = entry.frames.first().map(|f| f.time).unwrap_or(0.0);
 
