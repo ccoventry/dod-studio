@@ -88,9 +88,18 @@ impl Lent {
 /// worked out, after `HUD_AddEntity` has answered for the entity. The gun in
 /// first person has its player's number but is no player (`is_player`), and
 /// stays.
-pub fn left_out(entity: i32, is_player: bool, away: bool, inside: i32, hide_again: i32) -> bool {
+///
+/// `viewer` is the player in the viewer's own slot, as a POV demo played as
+/// HLTV can have one: they are drawn where the view is, in front of it.
+pub fn left_out(
+    (entity, is_player): (i32, bool),
+    away: bool,
+    inside: i32,
+    hide_again: i32,
+    viewer: Option<i32>,
+) -> bool {
     if away {
-        entity == inside
+        entity == inside || viewer == Some(entity)
     } else {
         is_player && entity == hide_again
     }
@@ -132,8 +141,8 @@ mod tests {
 
     #[test]
     fn the_grenade_goes_with_the_view_and_the_watched_player_with_their_own() {
-        let player = |n, away, hide_again| left_out(n, true, away, 210, hide_again);
-        let thing = |n, away, hide_again| left_out(n, false, away, 210, hide_again);
+        let player = |n, away, hide_again| left_out((n, true), away, 210, hide_again, Some(13));
+        let thing = |n, away, hide_again| left_out((n, false), away, 210, hide_again, Some(13));
         assert!(thing(210, true, -1), "the view is inside it");
         assert!(!player(5, true, 5), "drawn while the view is away");
         // Let through before the view turned out to be theirs again.
@@ -141,6 +150,9 @@ mod tests {
         assert!(!thing(5, false, 5), "the gun in their hands");
         assert!(!thing(210, false, 5), "drawn in an ordinary frame");
         assert!(!player(6, false, -1));
+        // In the viewer's slot, with what they carry.
+        assert!(player(13, true, -1) && thing(13, true, -1));
+        assert!(!player(13, false, -1), "as the game has it");
     }
 
     const SPOT: V = [1.0, 2.0, 3.0];

@@ -3,19 +3,23 @@
 //! silhouettes (`spec_xray`) and the grenade camera (`spectator_grenade`).
 //!
 //! The client copies the engine's `engine_studio_api_t` and calls through the
-//! copy, so [`install`] puts ours in two of its slots before that:
-//! `StudioDrawPoints`, and `StudioSetHeader`, which says whose part comes
-//! next. With neither feature in use, a part is drawn as the engine does.
+//! copy, so [`install`] puts ours in three of its slots before that:
+//! `StudioDrawPoints`, `StudioSetHeader`, which says whose part comes next,
+//! and `StudioCheckBBox`, which says whether a model is in the view at all.
+//! With neither feature in use, a model is drawn as the engine does.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
 use crate::engine::{self, ClEntityS, EngineStudioApiPartial};
 
-/// The two slots in `engine_studio_api_t` (`r_studioint.h`).
+/// The three slots in `engine_studio_api_t` (`r_studioint.h`).
+const SLOT_STUDIO_CHECK_BBOX: usize = 21;
 const SLOT_STUDIO_DRAW_POINTS: usize = 25;
 const SLOT_STUDIO_SET_HEADER: usize = 35;
 
+/// `int StudioCheckBBox(void)`.
+type CheckBboxFn = unsafe extern "C" fn() -> i32;
 /// `void StudioDrawPoints(void)`.
 type DrawPointsFn = unsafe extern "C" fn();
 /// `void StudioSetHeader(void *header)`.
@@ -23,6 +27,7 @@ type SetHeaderFn = unsafe extern "C" fn(*mut c_void);
 /// `cl_entity_t *GetCurrentEntity(void)`.
 type CurrentEntityFn = unsafe extern "C" fn() -> *mut ClEntityS;
 
+static REAL_CHECK_BBOX: AtomicUsize = AtomicUsize::new(0);
 static REAL_DRAW_POINTS: AtomicUsize = AtomicUsize::new(0);
 static REAL_SET_HEADER: AtomicUsize = AtomicUsize::new(0);
 /// The model header the client last handed the engine ([`set_header`]): the
@@ -35,8 +40,8 @@ pub fn installed() -> bool {
 }
 
 /// Puts [`draw_points`] in `StudioDrawPoints`' slot of the engine's studio
-/// API, and [`set_header`] in `StudioSetHeader`'s, before
-/// `HUD_GetStudioModelInterface` hands it to the client (which copies it).
+/// API, [`set_header`] in `StudioSetHeader`'s and [`check_bbox`] in
+/// `StudioCheckBBox`'s, before `HUD_GetStudioModelInterface` hands it to the client (which copies it).
 ///
 /// Safety: `pstudio` must be the engine's `engine_studio_api_t`.
 pub unsafe fn install(pstudio: *mut EngineStudioApiPartial) {
@@ -47,6 +52,8 @@ pub unsafe fn install(pstudio: *mut EngineStudioApiPartial) {
     if unsafe { swap_slot(pstudio, SLOT_STUDIO_DRAW_POINTS, ours, &REAL_DRAW_POINTS) } {
         let ours = set_header as *const () as usize;
         unsafe { swap_slot(pstudio, SLOT_STUDIO_SET_HEADER, ours, &REAL_SET_HEADER) };
+        let ours = check_bbox as *const () as usize;
+        unsafe { swap_slot(pstudio, SLOT_STUDIO_CHECK_BBOX, ours, &REAL_CHECK_BBOX) };
     }
 }
 
@@ -60,7 +67,7 @@ unsafe fn swap_slot(
     ours: usize,
     real: &AtomicUsize,
 ) -> bool {
-    // Safety: the struct is a table of function pointers; both slots are
+    // Safety: the struct is a table of function pointers; all three slots are
     // inside it.
     let slot = unsafe { (pstudio as *mut *mut c_void).add(index) };
     if unsafe { *slot }.is_null() {
@@ -87,6 +94,29 @@ pub fn current_entity(studio: &EngineStudioApiPartial) -> *mut ClEntityS {
     // Safety: the engine's own accessor, called on its render thread.
     let current: CurrentEntityFn = unsafe { std::mem::transmute(slot) };
     unsafe { current() }
+}
+
+/// The engine's `StudioCheckBBox`, as the client calls it: whether the model
+/// about to be drawn is in the view. Yes for one `spectator_grenade` needs
+/// posed wherever it is.
+unsafe extern "C" fn check_bbox() -> i32 {
+    let real = REAL_CHECK_BBOX.load(Ordering::Acquire);
+    if real == 0 {
+        return 1;
+    }
+    // Safety: the engine's own function, which takes no arguments.
+    let real: CheckBboxFn = unsafe { std::mem::transmute(real) };
+    // Safety: on the engine's thread, inside the client's own call.
+    let in_view = unsafe { real() };
+    if in_view == 0
+        && crate::spectator_grenade::follows_a_hand()
+        && let Some(studio) = engine::engine_studio()
+        // Safety: the entity being drawn, the engine's for this call.
+        && unsafe { crate::spectator_grenade::needs_posed(current_entity(studio)) }
+    {
+        return 1;
+    }
+    in_view
 }
 
 /// The engine's `StudioDrawPoints`, as the client calls it.

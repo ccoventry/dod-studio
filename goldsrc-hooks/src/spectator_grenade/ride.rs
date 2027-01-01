@@ -44,6 +44,9 @@ const EMPTY_HAND_SECONDS: f64 = 1.5;
 /// A grenade that goes this long after its first throw went off, whether the
 /// demo has the blast or not. The fuse is 5.08 to 5.20 s in 98% of 27,996.
 const SHORTEST_FUSE_SECONDS: f64 = 4.9;
+/// A grenade caught this soon after its first throw can be back in the hand
+/// before any update of the demo has shown it.
+const CAUGHT_UNSEEN_SECONDS: f64 = 0.25;
 /// Longer than any fuse: one not accounted for by now went off without the
 /// demo showing it, and a throw this late is another grenade's.
 pub const LONGEST_FUSE_SECONDS: f64 = 5.4;
@@ -52,6 +55,11 @@ pub const LONGEST_FUSE_SECONDS: f64 = 5.4;
 const TRAIL_SECONDS: f64 = 0.03;
 /// Two places closer than this say nothing about the way it flies.
 const SHORTEST_WAY: f32 = 2.0;
+/// The view is back on a grenade the demo left out this long after it is drawn
+/// again, when it is no further off than this. Further, or after a longer gap,
+/// it goes there at once: there is no telling what way it took.
+const CATCH_UP_SECONDS: f64 = 0.1;
+const CATCH_UP_REACH: f32 = 64.0;
 /// How quickly the view turns onto a new way, at a bounce.
 const TURN_SECONDS: f64 = 0.035;
 
@@ -118,6 +126,10 @@ pub enum News {
     Taken {
         index: i32,
         owner: i32,
+    },
+    /// Thrown and caught again before the demo showed it.
+    TakenInHand {
+        by: i32,
     },
     PickedUp {
         by: i32,
@@ -193,6 +205,8 @@ pub struct Ride {
     /// How fast the view flies on to `newest` while the grenade is missing,
     /// in units a second.
     glide: f32,
+    /// How far the view was from a grenade that came back, and when.
+    behind: Option<(f64, V)>,
     /// The way it looks, a unit vector.
     way: V,
     trail: Vec<(f64, V)>,
@@ -218,6 +232,7 @@ impl Ride {
             at: [0.0; 3],
             newest: [0.0; 3],
             glide: 0.0,
+            behind: None,
             way: [1.0, 0.0, 0.0],
             trail: Vec::new(),
             last_time: 0.0,
@@ -246,14 +261,24 @@ impl Ride {
     }
 
     /// Something exploded at `at`: the grenade, when it is `entity`, or when
-    /// that is where the grenade is and no other one is `entity`.
+    /// that is where the grenade is and no other one is `entity`. The game's
+    /// client says 0 for every explosion, whatever the demo has.
     pub fn note_blast(&mut self, entity: i32, at: V) {
         let far = match self.phase {
             Phase::Flying { .. } => apart(at, self.newest).min(apart(at, self.at)),
             Phase::Held { .. } => apart(at, self.at),
             Phase::Waiting | Phase::Ended => return,
         };
-        let reach = if self.rides() == Some(entity) {
+        // One the demo has stopped showing has gone on since.
+        let unseen = matches!(
+            self.phase,
+            Phase::Flying {
+                missing: Some(_),
+                ..
+            }
+        );
+        let due = entity == 0 && unseen && self.fuse_out(self.last_time);
+        let reach = if self.rides() == Some(entity) || due {
             UNSEEN_REACH
         } else if self.out.contains(&entity) {
             return;
@@ -331,7 +356,8 @@ impl Ride {
                 empty,
                 before,
             } => self.hold(frame, by, others, empty, before),
-            Phase::Ended => {}
+            // It was drawn a little short of where it went off.
+            Phase::Ended => self.glide_on(elapsed),
         }
         self.out.clear();
         self.out.extend(frame.grenades.iter().map(|g| g.index));
@@ -345,10 +371,13 @@ impl Ride {
     }
 
     fn wait(&mut self, frame: &Frame) -> Option<()> {
-        let grenade = frame.grenades.iter().find(|g| match frame.whose {
+        let asked_for = |thrower: i32| match frame.whose {
             Whose::Anyone => true,
-            Whose::Player(player) => player == Some(g.owner),
-        })?;
+            Whose::Player(player) => player == Some(thrower),
+        };
+        let Some(grenade) = frame.grenades.iter().find(|g| asked_for(g.owner)) else {
+            return self.caught_unseen(frame, asked_for);
+        };
         self.lit = frame.time;
         self.owner = grenade.owner;
         self.news.push(News::Taken {
@@ -359,6 +388,44 @@ impl Ride {
         Some(())
     }
 
+    /// Takes a grenade nobody saw in the air: thrown for the first time, and
+    /// back in the same hand before the demo showed it.
+    fn caught_unseen(&mut self, frame: &Frame, asked_for: impl Fn(i32) -> bool) -> Option<()> {
+        let (thrown, by) = self.throws.iter().find_map(|(at, player)| {
+            let (at, person) = ((*at)?, person(frame, *player)?);
+            let caught = self.pickups.iter().any(|(caught, who)| {
+                who == player
+                    && caught.is_some_and(|c| (0.0..=CAUGHT_UNSEEN_SECONDS).contains(&(c - at)))
+            });
+            (caught && person.holds_grenade && asked_for(*player)).then_some((at, person))
+        })?;
+        self.at = by.origin?;
+        self.way = direction(by.looking);
+        self.lit = thrown;
+        self.owner = by.index;
+        self.throws.clear();
+        self.blast = None;
+        self.news.push(News::TakenInHand { by: by.index });
+        self.phase = Phase::Held {
+            by: by.index,
+            others: Vec::new(),
+            empty: None,
+            before: Left {
+                index: NO_NUMBER,
+                owner: by.index,
+                at: frame.time,
+            },
+        };
+        Some(())
+    }
+
+    /// Whether the grenade is in a hand and was never seen out of it, so the
+    /// view has no place of its own yet.
+    pub fn only_seen_in_hand(&self) -> bool {
+        matches!(&self.phase, Phase::Held { before, .. } if before.index == NO_NUMBER)
+            && self.trail.is_empty()
+    }
+
     /// Onto a grenade that has just been thrown, looking where its thrower
     /// looks until it has flown far enough to show its own way.
     fn take_off(&mut self, frame: &Frame, grenade: &Grenade) {
@@ -367,6 +434,7 @@ impl Ride {
         }
         self.trail.clear();
         self.blast = None;
+        self.behind = None;
         self.phase = Phase::Flying {
             index: grenade.index,
             missing: None,
@@ -375,7 +443,11 @@ impl Ride {
     }
 
     fn follow(&mut self, time: f64, grenade: &Grenade, elapsed: Option<f64>) {
-        self.at = grenade.drawn;
+        let late = self.behind.map_or([0.0; 3], |(since, off)| {
+            let left = 1.0 - ((time - since) / CATCH_UP_SECONDS).clamp(0.0, 1.0);
+            off.map(|v| v * left as f32)
+        });
+        self.at = std::array::from_fn(|i| grenade.drawn[i] + late[i]);
         self.newest = grenade.newest;
         // A paused demo draws the same moment again and again.
         self.trail.retain(|(at, _)| *at < time);
@@ -410,6 +482,12 @@ impl Ride {
             .find(|g| g.index == index && g.owner == self.owner)
             .filter(|g| is_same(frame, g, missing))
         {
+            if let Some(since) = missing {
+                self.glide_on(elapsed);
+                let off = minus(self.at, grenade.drawn);
+                let near = length(off) <= CATCH_UP_REACH && frame.time - since < GAP_SECONDS;
+                self.behind = near.then_some((frame.time, off));
+            }
             self.phase = Phase::Flying {
                 index,
                 missing: None,
@@ -428,7 +506,7 @@ impl Ride {
         }
         // It is drawn a little behind the newest update: fly the rest of the
         // way, since a leap there shows when it is only missing for a frame.
-        self.at = towards(self.at, self.newest, self.glide * elapsed as f32);
+        self.glide_on(elapsed);
         let age = frame.time - self.lit;
         // A pickup first: another grenade can go off beside a caught one. But
         // a gun picked up beside the blast makes the same sound.
@@ -447,6 +525,7 @@ impl Ride {
             // Any blast heard until now was another grenade's.
             self.blast = None;
             self.at = self.newest;
+            self.glide = 0.0;
             let before = Left {
                 index,
                 owner: thrower,
@@ -462,7 +541,6 @@ impl Ride {
                 before,
             };
         } else if blew {
-            self.at = self.newest;
             self.end(News::WentOff { age, heard: true });
         } else if self.fuse_out(since) {
             // Its blast can still come, even past the longest fuse.
@@ -472,6 +550,11 @@ impl Ride {
         } else if age > LONGEST_FUSE_SECONDS {
             self.end(News::Lost { age });
         }
+    }
+
+    /// The view's way on to where the newest update had the grenade.
+    fn glide_on(&mut self, elapsed: f64) {
+        self.at = towards(self.at, self.newest, self.glide * elapsed as f32);
     }
 
     /// How fast it was last drawn flying, and at least fast enough to be where

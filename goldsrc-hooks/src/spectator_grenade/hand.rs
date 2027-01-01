@@ -9,9 +9,9 @@
 //!
 //! The draw comes after the frame's view is worked out. What is kept is how
 //! far the grenade is from its holder, and which way, as they face; the next
-//! frame adds that to where they are then. The engine skips a player who is
-//! out of the view, which this one's own view can put its holder; the last
-//! distance then stands until they are drawn again.
+//! frame adds that to where they are then. The renderer skips a player who is
+//! out of the view, which this one's own view can put its holder, so for them
+//! `studio_draw` answers its check with yes.
 //!
 //! The holder is posed but not drawn: the view is inside their hand, and a
 //! throw swings it behind their head.
@@ -89,33 +89,56 @@ pub fn follow(player: Option<i32>) {
     HOLDER.store(player.unwrap_or(0), Ordering::Relaxed);
 }
 
+/// Whether an entity the renderer draws is the holder, or something they
+/// carry. What a player carries is drawn with their number but isn't a player
+/// (`cl_entity_t::player` 0): the weapon in the hand, and one on the back.
+pub fn is_of_the_holder(entity: &ClEntityS) -> bool {
+    let holder = HOLDER.load(Ordering::Relaxed);
+    holder != 0 && entity.index == holder
+}
+
+/// Whether anyone's hand is followed.
+#[inline]
+pub fn followed() -> bool {
+    HOLDER.load(Ordering::Relaxed) != 0
+}
+
+/// Whose hand is followed.
+pub fn holder() -> Option<i32> {
+    Some(HOLDER.load(Ordering::Relaxed)).filter(|holder| *holder != 0)
+}
+
 /// Called for each part of a model the renderer is about to draw, with the
-/// header it belongs to: whether the part is the holder's or in their hand,
-/// and so stays undrawn. Notes the grenade's place in `hand` on the way.
+/// header it belongs to: whether the part is the holder's or in their hand.
+/// Notes the grenade's place in `hand` on the way.
 ///
 /// # Safety
 ///
 /// On the engine's thread, inside the renderer's `StudioDrawPoints` call;
-/// `entity` is the entity being drawn or null, `header` the `studiohdr_t`
-/// last handed to the engine or null.
+/// `entity` is the entity being drawn or null, `player` gives the engine's
+/// entity of a player's number or null, `header` is the `studiohdr_t` last
+/// handed to the engine or null.
 pub unsafe fn part_drawn(
     studio: &EngineStudioApiPartial,
     entity: *const ClEntityS,
+    player: impl FnOnce(i32) -> *const ClEntityS,
     header: *const u8,
     hand: &mut Hand,
 ) -> bool {
-    let holder = HOLDER.load(Ordering::Relaxed);
-    if holder == 0 || entity.is_null() {
-        return false;
-    }
     // Safety: the caller's.
-    let entity = unsafe { &*entity };
-    if entity.player == 0 || entity.index != holder {
+    let Some(entity) = (unsafe { entity.as_ref() }).filter(|entity| is_of_the_holder(entity))
+    else {
         return false;
-    }
+    };
+    let holder = entity.index;
+    // What they hold and where they stand is only on the player's own entity.
+    // Safety: the caller's.
+    let Some(player) = (unsafe { player(holder).as_ref() }) else {
+        return true;
+    };
     // Safety: the engine's own accessors, with the index the demo sent.
     let held = unsafe {
-        let model = (studio.get_model_by_index)(entity.curstate.weaponmodel);
+        let model = (studio.get_model_by_index)(player.curstate.weaponmodel);
         if model.is_null() || !is_held_grenade(&(*model).name_str()) {
             return true;
         }
@@ -141,8 +164,8 @@ pub unsafe fn part_drawn(
         )
     };
     if let Some(at) = middle {
-        let origin = [entity.origin.x, entity.origin.y, entity.origin.z];
-        *hand = Hand::seen(holder, at, origin, entity.angles.y);
+        let origin = [player.origin.x, player.origin.y, player.origin.z];
+        *hand = Hand::seen(holder, at, origin, player.angles.y);
     }
     true
 }
@@ -194,6 +217,8 @@ fn middle(file: &[u8], bones: &[Bone]) -> Option<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::ModelSPartial;
+    use std::sync::atomic::AtomicUsize;
 
     /// A model of two points on bones 1 and 2.
     fn model() -> Vec<u8> {
@@ -213,7 +238,7 @@ mod tests {
         file
     }
 
-    fn at(x: f32, y: f32, z: f32) -> Bone {
+    const fn at(x: f32, y: f32, z: f32) -> Bone {
         [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]]
     }
 
@@ -228,6 +253,74 @@ mod tests {
             [0.0, 0.0, 1.0, 0.0],
         ];
         assert_eq!(middle(&model(), &[turned; 3]), Some([-1.0, 0.5, 0.0]));
+    }
+
+    static BONES: [Bone; MAX_BONES] = [at(5.0, 6.0, 7.0); MAX_BONES];
+    static HELD_FILE: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn held_model(_: i32) -> *mut ModelSPartial {
+        static NAME: [u8; 256] = {
+            let mut name = [0; 256];
+            let text = b"models/p_grenade.mdl";
+            let mut i = 0;
+            while i < text.len() {
+                name[i] = text[i];
+                i += 1;
+            }
+            name
+        };
+        NAME.as_ptr().cast_mut().cast()
+    }
+    unsafe extern "C" fn held_file(_: *mut ModelSPartial) -> *mut c_void {
+        HELD_FILE.load(Ordering::Relaxed) as *mut c_void
+    }
+    unsafe extern "C" fn bones() -> *const Bone {
+        BONES.as_ptr()
+    }
+
+    /// The renderer draws a held weapon with its player's number but not as a
+    /// player.
+    #[test]
+    fn the_grenade_is_found_though_it_is_not_drawn_as_a_player() {
+        let mut file = model();
+        let length = file.len() as i32;
+        file[LENGTH_AT..LENGTH_AT + 4].copy_from_slice(&length.to_le_bytes());
+        HELD_FILE.store(file.as_ptr() as usize, Ordering::Relaxed);
+        let mut slots = [0usize; 17];
+        slots[4] = held_file as *const () as usize;
+        slots[5] = held_model as *const () as usize;
+        slots[16] = bones as *const () as usize;
+        // The fields `part_drawn` reads are slots 4, 5 and 16; the others must
+        // only not be null.
+        slots.iter_mut().filter(|s| **s == 0).for_each(|s| *s = 1);
+        // Safety: a table of function pointers, as the engine's is.
+        let studio = unsafe { &*slots.as_ptr().cast::<EngineStudioApiPartial>() };
+        // Safety: plain numbers and null pointers.
+        let mut entities: Vec<ClEntityS> = (0..3).map(|_| unsafe { std::mem::zeroed() }).collect();
+        let [player, weapon, other] = &mut entities[..] else {
+            unreachable!()
+        };
+        (player.index, player.player) = (13, 1);
+        player.origin.z = 1.0;
+        weapon.index = 13;
+        (other.index, other.player) = (4, 1);
+        let mut hand = Hand::NONE;
+        let mut draw = |entity: &ClEntityS, file: *const u8| {
+            let theirs =
+                unsafe { part_drawn(studio, entity, |_| &raw const *player, file, &mut hand) };
+            (theirs, hand.place(13, [0.0; 3], 0.0))
+        };
+        follow(Some(13));
+        let another = [0u8; 4];
+        assert_eq!(draw(player, another.as_ptr()), (true, None), "the body");
+        assert_eq!(draw(weapon, another.as_ptr()), (true, None), "on the back");
+        assert_eq!(draw(other, file.as_ptr()), (false, None), "someone else");
+        let (theirs, place) = draw(weapon, file.as_ptr());
+        assert!(theirs);
+        // The middle of the two points, above the player's own origin.
+        assert_eq!(place, Some([5.5, 7.0, 6.0]));
+        follow(None);
+        assert!(!draw(weapon, file.as_ptr()).0);
     }
 
     #[test]

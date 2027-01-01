@@ -49,6 +49,7 @@ pub fn news_line(news: &News) -> Option<&'static str> {
             "the demo doesn't show what became of this grenade after it was picked up, so the view stays here",
         ),
         News::Taken { .. }
+        | News::TakenInHand { .. }
         | News::PickedUp { .. }
         | News::NotPickedUp { .. }
         | News::ThrownAgain { .. }

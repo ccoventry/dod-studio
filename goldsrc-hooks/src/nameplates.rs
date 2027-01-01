@@ -98,6 +98,15 @@ pub(crate) unsafe fn note_added(entity: *const crate::engine::ClEntityS) {
     }
 }
 
+/// `added` less the players whose bodies are not in the picture.
+fn without(added: u32, undrawn: [Option<i32>; 3]) -> u32 {
+    undrawn
+        .into_iter()
+        .flatten()
+        .filter_map(player_bit)
+        .fold(added, |added, bit| added & !bit)
+}
+
 /// The [`ADDED`] bit of entity `index`, for the 32 player slots.
 fn player_bit(index: i32) -> Option<u32> {
     (1..=32).contains(&index).then(|| 1u32 << (index - 1))
@@ -217,13 +226,13 @@ pub(crate) unsafe fn draw(intermission: i32) {
     let show = Show::from_value(CVAR.value().unwrap_or(0.0));
     ENABLED.store(show.names || show.health, Ordering::Relaxed);
     let mut added = ADDED.swap(0, Ordering::Relaxed);
-    // `spectator_grenade` can have let the in-eye player through for a frame
-    // that turned out to be seen through their eyes.
-    if added != 0
-        && !crate::spectator_grenade::away()
-        && let Some(bit) = crate::spectator_target::in_eye_target().and_then(player_bit)
-    {
-        added &= !bit;
+    if added != 0 {
+        // `spectator_grenade` can have let the in-eye player through for a
+        // frame that turned out to be seen through their eyes.
+        let in_eye =
+            crate::spectator_target::in_eye_target().filter(|_| !crate::spectator_grenade::away());
+        let [holder, viewer] = crate::spectator_grenade::undrawn_players();
+        added = without(added, [in_eye, holder, viewer]);
     }
     let wanted = (show.names || show.health) && added != 0 && intermission == 0;
     #[cfg(target_arch = "x86")]
@@ -401,6 +410,15 @@ mod tests {
         assert_eq!(Show::from_value(4.0), show(false, false));
         assert_eq!(Show::from_value(-1.0), show(false, false));
         assert_eq!(Show::from_value(f32::NAN), show(false, false));
+    }
+
+    #[test]
+    fn a_player_who_is_not_drawn_has_no_plate() {
+        let bit = |index| player_bit(index).expect("a player");
+        let added = bit(3) | bit(7) | bit(13);
+        assert_eq!(without(added, [None; 3]), added);
+        assert_eq!(without(added, [Some(3), None, Some(13)]), bit(7));
+        assert_eq!(without(added, [Some(0), Some(40), Some(9)]), added);
     }
 
     #[test]

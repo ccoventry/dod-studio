@@ -29,8 +29,11 @@
 //!   can't be heard, who stands there with a grenade in hand.
 //! - **A first throw**: `weapons/grenthrow.wav` on the thrower, which a live
 //!   grenade thrown again doesn't make.
+//! - **A first throw caught at once**, which the demo then never shows in the
+//!   air: that throw's sound and the pickup's on the same player.
 //! - **The blast**: the `events/effects/explosion.sc` event's own sound,
-//!   where the grenade was ([`on_event_sound`]).
+//!   where the grenade was ([`on_event_sound`]). The client gives it no
+//!   entity number.
 //! - **The hand**: [`hand`]. With no grenade model drawn in it, the holder's
 //!   own eyes.
 //!
@@ -248,6 +251,31 @@ fn has_it(grenade_in_hand: bool, dead: Option<bool>, health: Option<i32>) -> boo
         && !(dead == Some(true) && health.is_none_or(crate::forcehltv_camera::dead_by_health))
 }
 
+/// The player in the viewer's own slot. A real HLTV demo has nobody there, but
+/// a POV demo played as HLTV puts the viewer in the last slot, which can be
+/// someone's, the recorder's too (`docs/goldsrc_forcehltv_pov.md`). They
+/// are then drawn where the last frame's view was, not where they are.
+fn viewer() -> Option<i32> {
+    engine::local_player().map(|entity| entity.index)
+}
+
+/// The place of a player's entity, when it is theirs: not for one at the map's
+/// origin, as a POV demo's file has its recorder should the demo player not
+/// have put them in their place, nor for one in the viewer's slot.
+fn own_place(index: i32, origin: V, viewer: Option<i32>) -> Option<V> {
+    (origin != [0.0; 3] && viewer != Some(index)).then_some(origin)
+}
+
+/// The players left undrawn while the view is on a grenade, who get no name
+/// plate either.
+pub fn undrawn_players() -> [Option<i32>; 2] {
+    if away() {
+        [hand::holder(), viewer()]
+    } else {
+        [None; 2]
+    }
+}
+
 /// A player as the rules want them, and where their eyes are.
 fn person(entity: &ClEntityS) -> (Person, V) {
     let in_hand = engine::engine_studio().is_some_and(|studio| {
@@ -264,9 +292,7 @@ fn person(entity: &ClEntityS) -> (Person, V) {
     (
         Person {
             index: entity.index,
-            // Where a POV demo's file has its recorder, should the demo
-            // player not have put them in their place.
-            origin: (origin != [0.0; 3]).then_some(origin),
+            origin: own_place(entity.index, origin, viewer()),
             // As the in-eye camera reads them.
             looking: [
                 crate::spectator_eye::prone_pitch::view_degrees(entity.angles.x),
@@ -347,7 +373,24 @@ pub unsafe fn on_event_sound(entity: i32, sample: &[u8], origin: *const f32) {
 /// Whether [`leaves_out_part`] has anything to say this frame.
 #[inline]
 pub fn leaves_any_out() -> bool {
-    away() || HIDE_AGAIN.load(Ordering::Relaxed) >= 0
+    away() || follows_a_hand() || HIDE_AGAIN.load(Ordering::Relaxed) >= 0
+}
+
+/// Whether the grenade is in a hand, whose place comes from drawing it.
+#[inline]
+pub fn follows_a_hand() -> bool {
+    hand::followed()
+}
+
+/// Whether a model has to be posed though it is out of the view: the holder,
+/// and what they hold.
+///
+/// # Safety
+///
+/// `entity` is the entity being drawn, or null.
+pub unsafe fn needs_posed(entity: *const ClEntityS) -> bool {
+    // Safety: the caller's.
+    unsafe { entity.as_ref() }.is_some_and(hand::is_of_the_holder)
 }
 
 /// A part of a model the renderer is about to draw: whether it stays
@@ -368,15 +411,24 @@ pub unsafe fn leaves_out_part(entity: *const ClEntityS, header: *const u8) -> bo
         INSIDE.load(Ordering::Relaxed),
         HIDE_AGAIN.load(Ordering::Relaxed),
     );
-    if left_out(index, is_player, away(), inside, hide_again) {
+    if left_out((index, is_player), away(), inside, hide_again, viewer()) {
         return true;
     }
-    let Some(studio) = engine::engine_studio().filter(|_| away()) else {
+    let Some(studio) = engine::engine_studio().filter(|_| follows_a_hand()) else {
         return false;
     };
+    let player = |number| {
+        engine::engfuncs().map_or(std::ptr::null(), |engfuncs| {
+            // Safety: the engine's own entity table; null for a bad index.
+            unsafe { (engfuncs.get_entity_by_index)(number) }.cast_const()
+        })
+    };
     // Safety: the caller's.
-    with_state(|state| unsafe { hand::part_drawn(studio, entity, header, &mut state.hand) })
-        .unwrap_or(false)
+    let theirs = with_state(|state| unsafe {
+        hand::part_drawn(studio, entity, player, header, &mut state.hand)
+    });
+    // On the frame before the view is there they are drawn, and already noted.
+    away() && theirs == Some(true)
 }
 
 /// Runs after `client.dll`'s own `V_CalcRefdef` and everything else that
@@ -457,9 +509,16 @@ impl State {
         }
         let clock = PlaybackClock::now();
         if let Some(why) = jumped(&self.clock, &clock) {
-            report(&format!("the next grenade again -- {why}"));
+            // A seek is many small ones.
+            if !self.ride.waits() {
+                report(&format!("the next grenade again -- {why}"));
+            }
             self.restart();
             self.recorder = recorder();
+            // A seek is a jump a frame until it is there. What is out on the
+            // way is not what the viewer went for.
+            self.clock = clock;
+            return None;
         } else if went_back(&self.clock, &clock) {
             report("the next grenade again -- the demo went back a little");
             self.restart();
@@ -592,10 +651,10 @@ impl State {
         if let Some((person, eyes)) = holder.filter(|(p, _)| p.holds_grenade)
             && let Some(origin) = person.origin
         {
-            let place = self
-                .hand
-                .place(by, origin, person.looking[1])
-                .or_else(|| (time - since > HAND_SECONDS).then_some(*eyes));
+            let place = self.hand.place(by, origin, person.looking[1]).or_else(|| {
+                let at_once = self.ride.only_seen_in_hand();
+                (at_once || time - since > HAND_SECONDS).then_some(*eyes)
+            });
             if let Some(at) = place {
                 self.ride.held_at(at, person.looking);
             }
@@ -638,6 +697,10 @@ fn tell(news: &News) {
         News::Taken { index, owner } => {
             report(&format!("on {}'s grenade, entity {index}", called(*owner)))
         }
+        News::TakenInHand { by } => report(&format!(
+            "on {}'s grenade, caught before the demo showed it",
+            called(*by)
+        )),
         News::PickedUp { by, age } => report(&format!("{age:.2} s: picked up by {}", called(*by))),
         News::NotPickedUp { age } => {
             report(&format!("{age:.2} s: still in the air, that was a gun"))
@@ -683,6 +746,16 @@ pub fn status_line() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_player_in_the_viewers_slot_has_no_place_of_their_own() {
+        let at = [-46.0, 1085.0, -369.0];
+        assert_eq!(own_place(13, at, Some(14)), Some(at));
+        assert_eq!(own_place(13, at, None), Some(at));
+        // The engine has them where the view was, which would follow itself.
+        assert_eq!(own_place(13, at, Some(13)), None);
+        assert_eq!(own_place(13, [0.0; 3], None), None, "the recorder's");
+    }
 
     #[test]
     fn a_stale_death_does_not_empty_the_hand() {

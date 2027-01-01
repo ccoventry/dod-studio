@@ -971,7 +971,8 @@ What does follow it, over 494 demos (56 HLTV, 438 POV):
   Only a grenade with the throw sound as it appears is known to be seen from
   its first throw; the others were already out.
 - **The blast** is `events/effects/explosion.sc`, with the grenade's own
-  entity number and place.
+  entity number and place. The client passes only the place on: the sound it
+  starts has entity 0 (pre-Anniversary, two explosions).
 
 The probe is `analysis/examples/live_grenade_probe.rs`. It also puts the ride's
 own rules on every grenade a demo shows from its first throw: in the two
@@ -988,6 +989,11 @@ never throwing it again.
   60% of the gunshots in one, `goldsrc_hltv_missing_gunshots.md`), and the
   blast with them: of 13,250 grenades in the 56 HLTV demos 45% go just as
   their fuse runs out (5.16 s in the middle) with no blast in the demo.
+- **A first throw caught at once.** One caught within about 0.1 s can be back
+  in the hand before any update has shown it: three of nine primed grenades in
+  `wsod25_ply2_m3_h2_hltv`. The throw's sound and the pickup's are both there,
+  on the same player, so those two within 0.25 s, and a grenade in their hand,
+  start the ride in the hand.
 - **The whole grenade**, in some HLTV demos (`goldsrc_projectile_kills.md`).
 
 ### How a ride ends
@@ -996,8 +1002,9 @@ So a grenade that is gone is waited for, with the view where it was last seen,
 until its fuse is out (5.4 s after the view took it). It can come back, under
 the same number and owner. But the engine gives a number out again after half
 a second, often to the same player's next grenade: one that comes back later
-than that beside its thrower is a new one, and a blast under its number counts
-only within 400 units of where it was last seen. The ride ends with:
+than that beside its thrower is a new one, and a blast under its number, or
+with no number once its fuse is out, counts only within 400 units of where it
+was last seen. The ride ends with:
 
 - **The blast**: the sound of an explosion, for the grenade's own number or
   where it was. One before a pickup was another grenade's; a gun picked up
@@ -1017,7 +1024,16 @@ only within 400 units of where it was last seen. The ride ends with:
 While it is missing the view flies on to where the newest update had it, at the
 speed it was drawn flying, and waits there: the game draws a grenade about
 0.1 s behind that, and in the two POV demos 3 of 5 gaps in flight last only
-0.01 to 0.03 s, where going straight there was a leap and a step back.
+0.01 to 0.03 s, where going straight there was a leap and a step back. After a
+blast it flies that last piece too.
+
+A longer gap is not filled in. Where the grenade comes back is only known once
+it is back, and a straight line to there is not its way: over 0.13 s it can be
+some 40 units out at a bounce, over 0.87 s (the longest seen) it says nothing
+of the fall and the bounces in between. So the view waits at the last known
+place. When the grenade is back within 0.25 s and 64 units, the view makes the
+rest good over 0.1 s, on a line between two places that are both in the open,
+which a flat wall or floor never crosses. Otherwise it cuts to the grenade.
 
 A gun makes the pickup's sound too. When someone picks one up beside a grenade
 the demo leaves out for a moment, the ride takes them for its holder, and goes
@@ -1036,21 +1052,31 @@ times logged count from there.
 
 The demo says who holds it, not where. The place is read from the draw: when
 the renderer hands the engine the held grenade's model, every bone is posed,
-and the middle of the model's points is where the grenade is. That is after
+and the middle of the model's points is where the grenade is. That model is
+drawn with its holder's entity number but not as a player
+(`cl_entity_t::player` is 0), and so is a weapon on their back. That is after
 the frame's view has been worked out, so the distance from the holder is kept,
 turned with the way they face, and added to where they are on the next frame.
 Until the first draw (one frame) the view stays where the grenade was picked
 up, and with none for 0.1 s it goes to the holder's eyes (standing, crouched or
-lying down, `spectator_eye.rs`). Once drawn, the last
-distance stands until the next draw: the engine skips a player outside the
-view, and this view looks away from its holder. The holder is posed but not
+lying down, `spectator_eye.rs`). One caught before the
+demo showed it has no such place, so there the eyes come first. The renderer
+skips a player outside the view, and this view looks away from its holder, so
+`studio_draw.rs` answers its check (`StudioCheckBBox`, studio API slot 21) with
+yes for the holder and what they carry. The holder is posed but not
 drawn, as a throw swings the hand behind their head.
 
 A POV demo's file has its recorder at the map's origin, with what they hold but
 no place, and some demos leave them out altogether. Played with
 `dem_forcehltv 1` the demo player most likely puts them where the recorded view
-was (ReHLDS's does), and then their hand is followed like anyone's. If it
-didn't, the view waits where they picked the grenade up.
+was (ReHLDS's does), and then their hand is followed like anyone's. One case is
+different: a recorder, or any other player, in the last slot, which is the
+viewer's own there (`goldsrc_forcehltv_pov.md`). That player is
+drawn where the last frame's view was, most likely from `cl.simorg`. Followed, the view was at their
+eyes, 22 units over its own last place, on every frame: it climbed 6,900 units
+in 1.1 s (`dodstudio_benchmark_anzio`, recorder in slot 12 of 13). So they
+count as having no place, the view waits where they picked the grenade up, and
+their body, which would be in front of the view, is left out.
 
 ### What it takes from the player who was watched
 

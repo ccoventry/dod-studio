@@ -172,8 +172,10 @@ fn it_stays_at_the_blast_and_takes_no_other_grenade() {
     let mut play = Play::of(Whose::Player(Some(3)));
     play.pass(2.0, &[grenade(210, 3, [500.0, 0.0, 0.0])]);
     play.blast([530.0, 0.0, 10.0]);
-    // Where the newest update had it, not the older place it was drawn at.
-    assert_eq!(place(play.frame(&[])), [530.0, 0.0, 0.0]);
+    // On to where the newest update had it, from the older place it was drawn
+    // at, and not in one frame.
+    assert!(place(play.frame(&[]))[0] < 510.0);
+    assert_eq!(place(play.pass(GAP_SECONDS, &[])), [530.0, 0.0, 0.0]);
     let news = play.ride.take_news();
     assert!(
         matches!(news[..], [News::Taken { .. }, News::WentOff { .. }]),
@@ -738,4 +740,121 @@ fn however_late_in_its_fuse_it_goes_it_went_off() {
             "{gone}, in the hand: {news:?}"
         );
     }
+}
+
+/// Out for 0.13 s, as in `dodstudio_benchmark_anzio`, and no further ahead
+/// than the view can make good.
+#[test]
+fn back_from_a_short_gap_the_view_catches_up_without_a_leap() {
+    let mut play = Play::of(Whose::Player(Some(3)));
+    let mut frames: Vec<Option<Grenade>> = (0..60).map(|i| Some(flying(i as f32 * 8.0))).collect();
+    play.frame(&[flying(-8.0)]);
+    frames[20..33].fill(None);
+    for step in steps(&mut play, &frames) {
+        assert!((-0.1..20.0).contains(&step), "{step}");
+    }
+    assert_eq!(play.ride.last().0, [59.0 * 8.0, 0.0, 0.0], "on it again");
+}
+
+/// What it did meanwhile is not known, so nothing is made up.
+#[test]
+fn back_from_a_long_gap_or_from_far_off_the_view_goes_there_at_once() {
+    for (gone, at) in [(0.13, 700.0), (0.4, 120.0)] {
+        let mut play = Play::of(Whose::Player(Some(3)));
+        play.pass(0.5, &[flying(0.0)]);
+        play.pass(gone, &[]);
+        assert_eq!(place(play.frame(&[flying(at)])), [at, 0.0, 0.0], "{gone}");
+    }
+}
+
+#[test]
+fn a_grenade_caught_before_it_was_shown_is_followed_from_the_hand() {
+    for whose in [Whose::Anyone, Whose::Player(Some(3))] {
+        let mut play = Play::of(whose);
+        play.ride.note_throw(3);
+        assert_eq!(play.pass(0.1, &[]), None);
+        // The server can say it more than once.
+        play.picks_up(3);
+        play.picks_up(3);
+        assert_eq!(play.frame(&[]), Some(View::InHand(3)));
+        assert!(play.ride.only_seen_in_hand());
+        play.pass(3.0, &[]);
+        play.frame(&[grenade(222, 3, [12.0, 0.0, 50.0])]);
+        assert_eq!(play.ride.rides(), Some(222));
+        assert!(!play.ride.only_seen_in_hand());
+        play.pass(1.95, &[grenade(222, 3, [700.0, 0.0, 0.0])]);
+        play.pass(0.4, &[]);
+        let news = play.ride.take_news();
+        assert!(
+            matches!(
+                news[..],
+                [
+                    News::TakenInHand { by: 3 },
+                    News::ThrownAgain { by: 3, .. },
+                    News::WentOff { heard: false, age },
+                ] if age > 5.1
+            ),
+            "{news:?}"
+        );
+    }
+}
+
+/// Everything short of a throw and a catch by the same player asked for.
+#[test]
+fn a_throw_alone_or_a_gun_picked_up_later_is_no_catch() {
+    let never = |sounds: &dyn Fn(&mut Play)| {
+        let mut play = Play::of(Whose::Player(Some(3)));
+        sounds(&mut play);
+        assert_eq!(play.pass(0.5, &[]), None);
+    };
+    never(&|play| play.ride.note_throw(3));
+    never(&|play| play.picks_up(3));
+    never(&|play| {
+        play.ride.note_throw(3);
+        play.picks_up(7);
+    });
+    never(&|play| {
+        play.ride.note_throw(7);
+        play.picks_up(7);
+    });
+    never(&|play| {
+        play.ride.note_throw(3);
+        play.pass(0.3, &[]);
+        play.picks_up(3);
+    });
+    never(&|play| {
+        play.people[0].holds_grenade = false;
+        play.ride.note_throw(3);
+        play.picks_up(3);
+    });
+}
+
+/// The grenade shows after all: what they picked up was a gun.
+#[test]
+fn a_grenade_that_shows_late_is_followed_through_the_air() {
+    let mut play = Play::of(Whose::Player(Some(3)));
+    play.ride.note_throw(3);
+    play.picks_up(3);
+    assert_eq!(play.frame(&[]), Some(View::InHand(3)));
+    play.frame(&[grenade(210, 3, [20.0, 0.0, 0.0])]);
+    assert_eq!(play.ride.rides(), Some(210));
+}
+
+/// The client gives no number, so a place a little way off has to do once its
+/// time is up.
+#[test]
+fn a_blast_with_no_number_counts_further_off_only_when_it_is_due() {
+    let heard = |out: f64| {
+        let mut play = Play::of(Whose::Player(Some(3)));
+        play.pass(out, &[grenade(210, 3, [500.0, 0.0, 0.0])]);
+        play.pass(0.3, &[]);
+        play.blast([700.0, 0.0, 0.0]);
+        play.frame(&[]);
+        matches!(
+            play.ride.take_news()[..],
+            [_, News::WentOff { heard: true, .. }]
+        )
+    };
+    assert!(heard(4.8));
+    assert!(!heard(3.0), "another one's");
 }

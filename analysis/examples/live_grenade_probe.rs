@@ -168,6 +168,9 @@ struct Read {
     /// Rides under way, and how each one that is over went: from when, and
     /// everything that happened.
     riding: Vec<(f64, ride::Ride, Vec<ride::News>)>,
+    /// First throws the recording hasn't shown in the air yet: from when, by
+    /// whom, and the rules waiting for them.
+    unseen: Vec<(f64, u32, ride::Ride)>,
     rides: Vec<(f64, Vec<ride::News>)>,
 }
 
@@ -252,12 +255,18 @@ fn read(bytes: &[u8]) -> Option<Vec<Read>> {
                             for (_, ride, _) in &mut out.riding {
                                 ride.note_pickup(player as i32);
                             }
+                            for (_, _, ride) in &mut out.unseen {
+                                ride.note_pickup(player as i32);
+                            }
                         }
                         Some(n) if n.contains("grenthrow") => {
                             out.throws.push((clock, player));
                             for (_, ride, _) in &mut out.riding {
                                 ride.note_throw(player as i32);
                             }
+                            let mut ride = ride::Ride::new();
+                            ride.note_throw(player as i32);
+                            out.unseen.push((clock, player, ride));
                         }
                         _ => {}
                     }
@@ -400,7 +409,7 @@ fn ride_on(out: &mut Read, replay: &EntityReplay<Ent>, models: &HashMap<u32, Str
         .map(|(_, index, owner)| (index, owner))
         .collect();
     out.opened.retain(|(opened, ..)| fresh(*opened));
-    if out.riding.is_empty() && new.is_empty() {
+    if out.riding.is_empty() && new.is_empty() && out.unseen.is_empty() {
         return;
     }
     let (mut grenades, mut people) = (Vec::new(), Vec::new());
@@ -437,6 +446,20 @@ fn ride_on(out: &mut Read, replay: &EntityReplay<Ent>, models: &HashMap<u32, Str
         let mut ride = ride::Ride::new();
         ride.step(&frame(clock, whose, &only, &people, recorder));
         out.riding.push((clock, ride, Vec::new()));
+    }
+    // A first throw the recording never shows in the air.
+    for (from, player, mut ride) in std::mem::take(&mut out.unseen) {
+        let whose = ride::Whose::Player(i32::try_from(player).ok());
+        let theirs = |g: &ride::Grenade| whose == ride::Whose::Player(Some(g.owner));
+        if grenades.iter().any(theirs) || clock - from > ride::GAP_SECONDS + SAME_MOMENT {
+            continue;
+        }
+        ride.step(&frame(clock, whose, &[], &people, recorder));
+        if ride.waits() {
+            out.unseen.push((from, player, ride));
+        } else {
+            out.riding.push((from, ride, Vec::new()));
+        }
     }
     for (_, ride, news) in &mut out.riding {
         let whose = ride::Whose::Player(None);
@@ -611,6 +634,11 @@ fn survey(name: &str, r: &Read, list: bool, found: &mut Found) {
             _ => "never thrown again",
         };
         found.tally.add(format!("{kind} ride ends with: {how}"));
+        if matches!(news[..], [ride::News::TakenInHand { .. }, ..]) {
+            found.tally.add(format!(
+                "{kind} ride from a throw never seen ends with: {how}"
+            ));
+        }
         let expected = how == "its blast" || how.starts_with("the fuse");
         if list || !expected {
             println!("{kind} ride {name} {from:.2}: {how} -- {news:?}");
