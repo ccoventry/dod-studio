@@ -7,21 +7,25 @@
 // hand outside Studio is not heard of.
 
 import { listen } from '@tauri-apps/api/event';
+import { logFrontendEvent } from './ipc_bridge.js';
+import { takesNotedLine } from './project_log.js';
 import { isTakeGone, setTakeGone } from './take_record.js';
 
 /**
  * @param {object} app  `getTakeIndex()` the open project's take index,
  *   `markDirty()` to mark the project unsaved. `io` swaps the event listener
- *   out in tests.
+ *   and the activity log out in tests.
  */
-export function createGoneTakes({ getTakeIndex, markDirty, io = { listen } }) {
+export function createGoneTakes({ getTakeIndex, markDirty, io = { listen, log: logFrontendEvent } }) {
   // The takes in the render list, as last heard.
   let listed = new Set();
 
   /** Marks the takes `keys` in the project as gone or there. */
   function mark(keys, gone) {
     const changed = [...keys].filter((key) => setTakeGone(getTakeIndex(), key, gone));
-    if (changed.length > 0) markDirty();
+    if (changed.length === 0) return;
+    io.log(takesNotedLine(changed.length, gone));
+    markDirty();
   }
 
   /** `takes_deleted`: a take's rows leave the list before its folder goes, so one still

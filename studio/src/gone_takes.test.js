@@ -23,14 +23,15 @@ function setUp({ status = 'Captured', keys = ['s/b1', 's/b2'] } = {}) {
   const streak = { uid: 'd#1', kill_count: 2, kills: [], status };
   const markDirty = vi.fn();
   const heard = {};
-  const io = { listen: (name, fn) => { heard[name] = fn; return Promise.resolve(() => {}); } };
+  const log = vi.fn();
+  const io = { listen: (name, fn) => { heard[name] = fn; return Promise.resolve(() => {}); }, log };
   createGoneTakes({ getTakeIndex: () => takeIndex, markDirty, io }).start();
   const say = (name, payload) => heard[name]({ payload });
   const clipOf = () => collectClips([{ path: 'd', name: 'd.dem', streaks: [streak] }], takeIndex)[0];
   const view = (jobs = []) => clipView(clipOf(), {
     takeIndex, byTake: jobsByTake(jobs), warningOf: () => null, running: false, isStarting: () => false,
   });
-  return { takeIndex, markDirty, say, clipOf, view };
+  return { takeIndex, markDirty, log, say, clipOf, view };
 }
 
 describe("a clip whose newest take Studio deleted", () => {
@@ -61,6 +62,17 @@ describe("a clip whose newest take Studio deleted", () => {
     expect(view([job('s/b1'), job('s/b2')]).take.key).toBe('s/b2');
     expect(view([job('s/b1')]).take.key).toBe('s/b2');
     expect(markDirty).toHaveBeenCalledTimes(2);
+  });
+
+  it('is logged, as its return is, and nothing else is', () => {
+    const { say, log } = setUp();
+    say('takes_deleted', [deleted('s/b1'), deleted('s/b2'), deleted('another/b1')]);
+    say('takes_deleted', [deleted('s/b2')]);
+    say('render_jobs_snapshot', [job('s/b2')]);
+    say('render_jobs_snapshot', [job('s/b2')]);
+    expect(log.mock.calls.map(([line]) => line)).toEqual([
+      '[project] noted 2 takes as deleted', '[project] noted 1 take as there again',
+    ]);
   });
 
   it('a take captured since the last scan is not one: it stays the newest', () => {

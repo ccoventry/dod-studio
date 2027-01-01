@@ -84,6 +84,11 @@ export function rendersPickedUpLine(takes, added, elapsedMs) {
   return `[project] read the render history of ${takes} take ${plural(takes, 'folder', 'folders')}: ${counted(added, 'video', 'videos')} new to the project (${elapsedMs} ms)`;
 }
 
+/** Takes of the project that Studio deleted, or that are back, were noted in it. */
+export function takesNotedLine(takes, gone) {
+  return `[project] noted ${counted(takes, 'take', 'takes')} as ${gone ? 'deleted' : 'there again'}`;
+}
+
 /** The renders opening found were the only change, so they were saved with
  *  the open (#1345). */
 export function rendersSavedOnOpenLine(path, added, marked) {
