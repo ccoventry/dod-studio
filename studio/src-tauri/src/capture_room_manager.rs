@@ -755,6 +755,7 @@ impl CaptureRoom {
             state.settling += 1;
             (index, block)
         };
+        crate::takes_recording::clip_settling(&block.folder);
         let room = Arc::clone(self);
         std::thread::spawn(move || {
             let settled = settle(&block.folder, SETTLE_LIMIT);

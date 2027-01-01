@@ -271,10 +271,10 @@ impl InFlight {
     }
 }
 
-/// Runs `op` until it succeeds or `RETRY_FOR` has passed, returning its last
+/// Runs `op` until it succeeds or [`RETRY_FOR`] has passed, returning its last
 /// error then. For a file a process that just ended may still hold. A file
-/// that isn't there fails at once: waiting won't bring it back.
-fn retrying(mut op: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+/// that isn't there fails at once: waiting won't bring it back. Blocking.
+pub(super) fn retrying(mut op: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
     let began = Instant::now();
     loop {
         match op() {

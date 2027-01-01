@@ -530,7 +530,7 @@ export const RENDER_STRINGS = {
       return `Deleted ${takes} for good (${size}).`;
     },
     failedToast: (n, error) =>
-      `Couldn't delete ${n === 1 ? 'a finished take' : `${n} finished takes`}: ${error}. Scan for Takes to list it again.`,
+      `Couldn't delete ${n === 1 ? 'a finished take' : `${n} finished takes`}: ${error}. Scan for Takes to list ${plural(n, 'it', 'them')} again.`,
     shortToast: (reason, needed, available, movedTakes = 0) =>
       `${reason === 'capture' ? 'The capture needs' : 'The renders need'} ${needed} free on one drive, and deleting every finished take would leave at most ${available} on any one drive.${
         movedTakes === 1 ? ' 1 finished take stays because its clip isn\'t where it was rendered (moved or renamed).'

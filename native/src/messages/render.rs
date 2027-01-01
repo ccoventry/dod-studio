@@ -192,11 +192,22 @@ pub fn ffmpeg_did_not_answer(limit: std::time::Duration) -> String {
 }
 
 /// Why a render is refused when no export folder has room for it: `needed`
-/// is the job's estimate plus the usual safety margin; `note` is added after
-/// (the Windows-drive note, #1430, or nothing).
-pub fn no_export_folder_with_room(folders: usize, needed: u64, note: impl Display) -> String {
+/// is the job's estimate plus the usual safety margin; `unconnected` is how
+/// many more folders were passed over as their drive isn't connected; `note` is
+/// added after (the Windows-drive note, #1430, or nothing).
+pub fn no_export_folder_with_room(
+    folders: usize,
+    unconnected: usize,
+    needed: u64,
+    note: impl Display,
+) -> String {
+    let and_unconnected = match unconnected {
+        0 => String::new(),
+        1 => ", and 1 more isn't connected".to_string(),
+        n => format!(", and {n} more aren't connected"),
+    };
     format!(
-        "Not rendered: every export folder ({folders}) has less than {:.1} GB free once the other renders running now are counted, or isn't connected. Free some space or add another export folder in Configuration → Render Settings.{note}",
+        "Not rendered: every export folder ({folders}) has less than {:.1} GB free once the other renders running now are counted{and_unconnected}. Free some space or add another export folder in Configuration → Render Settings.{note}",
         needed as f64 / GB
     )
 }
@@ -737,6 +748,16 @@ pub fn custom_codec_needs_arguments() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder that isn't connected is only spoken of when there is one.
+    #[test]
+    fn a_full_export_folder_isnt_said_to_be_unplugged() {
+        let refusal = |unconnected| no_export_folder_with_room(1, unconnected, GB as u64, "");
+        assert!(refusal(0).contains("(1) has less than 1.0 GB free"));
+        assert!(!refusal(0).contains("connected"), "{}", refusal(0));
+        assert!(refusal(1).contains("counted, and 1 more isn't connected. Free"));
+        assert!(refusal(2).contains("counted, and 2 more aren't connected. Free"));
+    }
 
     #[test]
     fn render_lines_keep_their_wording() {

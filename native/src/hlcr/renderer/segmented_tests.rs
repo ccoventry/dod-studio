@@ -374,6 +374,23 @@ fn removing_a_folder_counts_its_finished_segments_and_drops_an_empty_root() {
     assert!(!root.join(SEGMENTS_DIR).exists());
 }
 
+/// A virus scan or a thumbnail reader has a segment open for a moment (#2273).
+#[cfg(windows)]
+#[test]
+fn a_folder_with_a_segment_in_use_for_a_moment_still_goes() {
+    let root = Scratch::new("segmented_in_use");
+    let dir = root.join(SEGMENTS_DIR).join("take_settings");
+    std::fs::create_dir_all(&dir).unwrap();
+    let open = crate::hlcr::renderer::tests::held_open(&dir.join(segment_name(0)));
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        drop(open);
+    });
+    remove_segment_dir(&dir);
+    assert!(!root.join(SEGMENTS_DIR).exists());
+    reader.join().unwrap();
+}
+
 #[test]
 fn segment_numbers_run_together_counted_from_one() {
     assert_eq!(segment_ranges(&[]), "");

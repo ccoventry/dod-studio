@@ -531,12 +531,18 @@ fn available_threads() -> Option<usize> {
 /// on the drive for a moment, so it asks for room for both, on the drive its
 /// stopped segments are on first. With room for the clip only, it renders
 /// in one piece as before, and this take's segments are removed. `None`,
-/// with the job refused, when no drive has room even for that.
+/// with the job ended, when no drive has room even for that or it was cancelled.
 async fn reserve_room(
     job: &RenderJob,
     reservations: &Arc<Mutex<HashMap<PathBuf, u64>>>,
 ) -> Option<(PathBuf, ReservationGuard, Option<segmented::Prepared>)> {
-    let export_dirs = unplugged::folders_for(job).await;
+    let export_dirs = match unplugged::folders_for(job, connected_export_folders).await {
+        Ok(dirs) => dirs,
+        Err(given_up) => {
+            job.give_up(given_up);
+            return None;
+        }
+    };
     let mut prepared = segmented::prepare(job, job.fps_used, &export_dirs);
     let one_piece_bytes = reservation_at_rate(
         &job.clip,
@@ -891,11 +897,14 @@ fn reserve_export_dir(
         ));
     }
     let (Some(fitted), Some((dir, already_reserved, live_free))) = (fitted, reserved.picked) else {
+        // The last ask is for every folder that is connected.
+        let connected = asks.last().map_or(0, |ask| ask.dirs.len());
         let note = held_back
             .map(|_| crate::messages::windows_drive::kept_free_note(keep_free))
             .unwrap_or_default();
         return Err(crate::messages::render::no_export_folder_with_room(
-            config.export_directories.len(),
+            connected,
+            config.export_directories.len() - connected,
             reservation_estimate + EXPORT_SAFETY_MARGIN_BYTES,
             note,
         ));

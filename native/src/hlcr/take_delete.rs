@@ -23,6 +23,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::hlcr::take_frames::PREVIEW_DIR;
 use crate::hlcr::take_meta::{self, SessionMeta};
 use crate::hlcr::{scanner, take_record};
 use crate::shared::paths::take_key;
@@ -42,6 +43,8 @@ pub struct TakeDeletion {
     pub recycle: Vec<PathBuf>,
     /// The size on disk of everything in `recycle`.
     pub size_bytes: u64,
+    /// How much of `size_bytes` is Studio's own pictures of the take.
+    pub preview_bytes: u64,
     /// Whether the whole block folder goes (#1527).
     pub removes_block: bool,
     /// The block folder and what its `dodstudio_take.json` says, kept in app
@@ -102,6 +105,7 @@ pub fn plan_take_deletion(
         take_key: key,
         recycle: removal.recycle,
         size_bytes,
+        preview_bytes: preview_bytes_of(take_folder),
         removes_block: removal.removes_block,
         record: removal.record,
         session_folder: removal.session_folder,
@@ -331,12 +335,24 @@ pub fn recycle_take(deletion: &TakeDeletion) -> Result<(), String> {
     }
 }
 
-/// Whether a take whose delete failed still has all of itself: everything that
-/// was to go is there and it can be rendered, or its drive can't be asked now.
+/// The size on disk of the pictures Studio keeps in the take.
+fn preview_bytes_of(take_folder: &Path) -> u64 {
+    size_on_disk(&take_folder.join(PREVIEW_DIR))
+}
+
+/// Whether a take whose delete failed still has all of itself: it can be
+/// rendered and holds no less than it did, Studio's own pictures of it aside
+/// (a few frames and the sound alone can be rendered too), or its drive can't
+/// be asked now. Measures the take. Blocking.
 pub fn lost_nothing(deletion: &TakeDeletion) -> bool {
-    FilePresence::new().look_at_folder(&deletion.take_folder) == FolderLook::OutOfReach
-        || (deletion.recycle.iter().all(|path| path.exists())
-            && scanner::is_renderable_take(&deletion.take_folder))
+    let take = &deletion.take_folder;
+    let captured = || {
+        let left: u64 = deletion.recycle.iter().map(|p| size_on_disk(p)).sum();
+        left.saturating_sub(preview_bytes_of(take))
+    };
+    FilePresence::new().look_at_folder(take) == FolderLook::OutOfReach
+        || (scanner::is_renderable_take(take)
+            && captured() >= deletion.size_bytes.saturating_sub(deletion.preview_bytes))
 }
 
 /// Keeps the take's record in app data before its folder goes. A record that
@@ -639,6 +655,31 @@ mod tests {
         std::fs::remove_dir_all(take.join("hudcolor")).unwrap();
         assert!(scanner::is_renderable_take(&take));
         assert!(!lost_nothing(&plan));
+    }
+
+    /// The delete stopped partway through a stream: the first frame and the
+    /// sound can still be rendered, as a shorter clip.
+    #[test]
+    fn a_take_that_lost_frames_is_not_whole() {
+        let (capture, take) = capture_with_take("lost_frames");
+        let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        assert!(lost_nothing(&plan));
+        std::fs::remove_file(take.join("all").join("00001.bmp")).unwrap();
+        assert!(scanner::is_renderable_take(&take));
+        assert!(!lost_nothing(&plan));
+    }
+
+    #[test]
+    fn a_take_that_lost_only_studios_pictures_is_whole() {
+        let (capture, take) = capture_with_take("lost_pictures");
+        add_user_file(take.parent().unwrap());
+        take_meta::write(&take, &take_meta::SessionMeta::new("s", 120)).unwrap();
+        let pictures = take.join(PREVIEW_DIR).join("all");
+        std::fs::create_dir_all(&pictures).unwrap();
+        std::fs::write(pictures.join("0.jpg"), b"picture").unwrap();
+        let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        std::fs::remove_dir_all(take.join(PREVIEW_DIR)).unwrap();
+        assert!(lost_nothing(&plan));
     }
 
     #[test]

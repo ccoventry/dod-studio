@@ -1184,7 +1184,7 @@ async fn remove_partial_output_removes_the_jobs_partial_file() {
 
 /// Makes `file` and holds it open so that it can't be deleted.
 #[cfg(windows)]
-fn held_open(file: &Path) -> std::fs::File {
+pub(super) fn held_open(file: &Path) -> std::fs::File {
     use std::os::windows::fs::OpenOptionsExt;
     let mut alone = std::fs::OpenOptions::new();
     alone.write(true).create_new(true).share_mode(0);
@@ -1403,7 +1403,7 @@ async fn a_job_too_big_for_every_export_folder_is_refused_with_the_space_it_need
     only_refusal(
         &updates,
         &format!(
-            "Not rendered: every export folder (1) has less than {:.1} GB free once the other renders running now are counted, or isn't connected. Free some space or add another export folder in Configuration → Render Settings.",
+            "Not rendered: every export folder (1) has less than {:.1} GB free once the other renders running now are counted. Free some space or add another export folder in Configuration → Render Settings.",
             needed as f64 / (1024.0 * 1024.0 * 1024.0)
         ),
     );
@@ -2279,6 +2279,31 @@ async fn cancel_ends_the_wait_for_a_slow_look_for_the_ffmpeg() {
     let waited = started.elapsed();
     CANCEL_SEEN.store(true, Ordering::SeqCst);
     assert!(there.is_err());
+    assert!(waited < std::time::Duration::from_secs(3), "{waited:?}");
+}
+
+/// The same for an export folder on a share that doesn't answer.
+#[tokio::test]
+async fn cancel_ends_the_wait_for_a_slow_look_at_the_export_folders() {
+    static CANCEL_SEEN: AtomicBool = AtomicBool::new(false);
+    let look = |dirs: &[PathBuf]| {
+        for _ in 0..500 {
+            if CANCEL_SEEN.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        dirs.to_vec()
+    };
+    let root = scratch("cancelled_folder_look");
+    let job = job_for(take_clip(&root), &root.join("export"), RenderCodec::ProRes);
+    let started = std::time::Instant::now();
+    let (folders, ()) = tokio::join!(unplugged::folders_for(&job, look), async {
+        job.cancel.store(true, Ordering::Relaxed);
+    });
+    let waited = started.elapsed();
+    CANCEL_SEEN.store(true, Ordering::SeqCst);
+    assert!(folders.is_err());
     assert!(waited < std::time::Duration::from_secs(3), "{waited:?}");
 }
 

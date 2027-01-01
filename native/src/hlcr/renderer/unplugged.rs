@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::RenderJob;
+use super::ffmpeg_run::{GivenUp, cancelled};
 use crate::sys::file_presence::{FilePresence, FolderLook};
 
 /// The ones of `dirs` a render can go to now: without those whose drive, or
@@ -24,13 +25,19 @@ fn connected_of(dirs: &[PathBuf], mut connected: impl FnMut(&Path) -> bool) -> V
     there
 }
 
-/// [`connected_export_folders`] of `job`'s, with a log line for each one
-/// passed over.
-pub(super) async fn folders_for(job: &RenderJob) -> Vec<PathBuf> {
+/// What `look` ([`connected_export_folders`]) gives of `job`'s, with a log line
+/// for each one passed over. Cancel doesn't wait for a share that doesn't
+/// answer.
+pub(super) async fn folders_for(
+    job: &RenderJob,
+    look: fn(&[PathBuf]) -> Vec<PathBuf>,
+) -> Result<Vec<PathBuf>, GivenUp> {
     let all = job.config.export_directories.clone();
-    let connected = tokio::task::spawn_blocking(move || connected_export_folders(&all))
-        .await
-        .unwrap_or_else(|_| job.config.export_directories.clone());
+    let connected = tokio::select! {
+        connected = tokio::task::spawn_blocking(move || look(&all)) => connected,
+        () = cancelled(&job.cancel) => return Err(GivenUp),
+    }
+    .unwrap_or_else(|_| job.config.export_directories.clone());
     for dir in &job.config.export_directories {
         if !connected.contains(dir) {
             crate::log_markdown(&crate::messages::render::export_folder_not_connected(
@@ -39,7 +46,7 @@ pub(super) async fn folders_for(job: &RenderJob) -> Vec<PathBuf> {
             ));
         }
     }
-    connected
+    Ok(connected)
 }
 
 #[cfg(test)]

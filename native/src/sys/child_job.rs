@@ -84,7 +84,8 @@ impl ChildJob {
     /// most, so Windows lets go of the files they had open. The job's list can
     /// be empty while one still has files open (#2273), so each is waited for
     /// itself: it counts as ended only once they are closed.
-    pub async fn end_all_and_wait(&self, within: std::time::Duration) -> std::io::Result<()> {
+    /// Returns whether they all ended in that time.
+    pub async fn end_all_and_wait(&self, within: std::time::Duration) -> std::io::Result<bool> {
         /// How often to look whether they are gone.
         const LOOK_EVERY: std::time::Duration = std::time::Duration::from_millis(20);
         #[cfg(windows)]
@@ -99,10 +100,15 @@ impl ChildJob {
             // All there is to go by for one started after the list was read.
             !self.process_ids().is_empty()
         };
-        while going() && started.elapsed() < within {
+        loop {
+            if !going() {
+                return Ok(true);
+            }
+            if started.elapsed() >= within {
+                return Ok(false);
+            }
             tokio::time::sleep(LOOK_EVERY).await;
         }
-        Ok(())
     }
 }
 
@@ -121,7 +127,9 @@ pub struct FfmpegFamily(Option<ChildJob>);
 
 impl FfmpegFamily {
     /// The family of `child`, just started. `who` names it in the activity log
-    /// if Windows refuses the job: then only the child itself can be ended.
+    /// if Windows refuses the job: then only the child itself can be ended. A
+    /// program the child started before it joined the job, within moments of its
+    /// own start, isn't in it.
     pub fn of(child: &tokio::process::Child, who: impl std::fmt::Display) -> Self {
         let job = ChildJob::new().and_then(|job| job.assign(child).map(|()| job));
         Self(
@@ -133,12 +141,16 @@ impl FfmpegFamily {
     }
 
     /// Ends them all and waits until Windows let go of the files they had open,
-    /// 2 seconds at most.
-    pub async fn end(&self) {
+    /// 2 seconds at most. Whether they are gone; true too without a job to ask.
+    pub async fn end(&self) -> bool {
         const FILES_FREE_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
-        if let Some(job) = &self.0 {
+        match &self.0 {
             // A refusal leaves the child to the caller, who ends it anyway.
-            let _ = job.end_all_and_wait(FILES_FREE_WITHIN).await;
+            Some(job) => job
+                .end_all_and_wait(FILES_FREE_WITHIN)
+                .await
+                .unwrap_or(false),
+            None => true,
         }
     }
 }
@@ -486,7 +498,7 @@ mod tests {
             let job = ChildJob::new().unwrap();
             let mut child = long_child();
             job.assign(&child).unwrap();
-            job.end_all_and_wait(Duration::from_secs(5)).await.unwrap();
+            assert!(job.end_all_and_wait(Duration::from_secs(5)).await.unwrap());
             assert!(child.try_wait().unwrap().is_some(), "turn {turn}");
         }
     }

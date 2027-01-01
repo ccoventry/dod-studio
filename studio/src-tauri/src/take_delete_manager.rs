@@ -11,6 +11,7 @@
 
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
+use crate::take_leaving::Leaving;
 use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::lock_or_recover;
 use native::hlcr::take_delete::{
@@ -403,14 +404,7 @@ pub async fn delete_take_folders(
         let back = app
             .state::<RenderManager>()
             .put_back_take_rows(&app, taken, &whole);
-        // Off the leaving list only now that the rows are back, so a scan in
-        // between adds no second row.
-        for (failure, leaving) in result.failed.iter_mut().zip(still_leaving) {
-            failure.listed = back.contains(&failure.take_folder);
-            if failure.listed {
-                leaving.stays();
-            }
-        }
+        note_listed(&mut result.failed, still_leaving, &back);
         progress.report(plans.len());
         send_takes_deleted(&app, gone);
         if tidied.folders_removed > 0 {
@@ -425,10 +419,40 @@ pub async fn delete_take_folders(
     .await
 }
 
+/// Says which of the takes in `failed` are listed again: those in `back`. Called
+/// once their rows are back: only then are they off the leaving list
+/// (`leaving`, in the same order), so a scan in between adds no second row.
+fn note_listed(failed: &mut [TakeDeleteFailure], leaving: Vec<Leaving>, back: &[String]) {
+    for (failure, leaving) in failed.iter_mut().zip(leaving) {
+        failure.listed = back.contains(&failure.take_folder);
+        if failure.listed {
+            leaving.stays();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::take_leaving::{leaving, scan_window};
     use crate::test_support::Scratch;
+
+    /// A scan that was open all along: the take whose row is back counts as
+    /// one that never left, the other as one that did.
+    #[test]
+    fn only_a_take_whose_row_is_back_counts_as_staying() {
+        let folders = ["dod_test_note_listed/a", "dod_test_note_listed/b"];
+        let scan = scan_window();
+        let marks = folders.map(|f| leaving(Path::new(f))).into();
+        let mut failed = folders.map(|f| TakeDeleteFailure {
+            take_folder: f.to_string(),
+            error: "locked".to_string(),
+            listed: false,
+        });
+        note_listed(&mut failed, marks, &[folders[0].to_string()]);
+        assert_eq!(failed.map(|f| f.listed), [true, false]);
+        assert_eq!(folders.map(|f| scan.leaves_out(f)), [false, true]);
+    }
 
     #[test]
     fn a_take_is_refused_while_either_of_its_jobs_is_rendering() {
@@ -504,6 +528,7 @@ mod tests {
             take_key: "s1/clip_b0".to_string(),
             recycle: Vec::new(),
             size_bytes: 0,
+            preview_bytes: 0,
             removes_block: false,
             record: None,
             session_folder: None,

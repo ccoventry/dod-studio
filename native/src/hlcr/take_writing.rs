@@ -55,22 +55,14 @@ const OPEN_VIDEO_LOOKS: u32 = 10;
 /// it is let go.
 const SETTLE_MARGIN: Duration = Duration::from_secs(5);
 
-/// Who notices that a stopped clip's files are closed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClosedBy {
-    /// Nobody: it counts as closed after [`CLOSES_WITHIN`].
-    Time,
-    /// Render While Capturing, which looks at them for as long as it takes and
-    /// calls [`WatchedBlocks::settled`] or [`WatchedBlocks::never_settled`].
-    Settling,
-}
-
 /// How far a watched clip is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Recording,
-    /// Stopped, and Render While Capturing looks at its files.
+    /// Stopped, and Render While Capturing looks at its files for as long as
+    /// that takes ([`WatchedBlocks::settling`]).
     Settling,
+    /// Stopped, and nobody looks at its files: it counts as closed then.
     ClosesAt(Instant),
 }
 
@@ -107,34 +99,42 @@ impl WatchedBlocks {
         });
     }
 
-    /// The clip recording stopped at `now`. One before it whose own stop was
-    /// never heard is over too, and nobody looks at its files.
-    pub fn stopped(&self, closed_by: ClosedBy, now: Instant) {
+    /// The clip recording stopped at `now`, and with it one before it whose own
+    /// stop was never heard.
+    pub fn stopped(&self, now: Instant) {
         let mut list = lock_or_recover(&self.0);
         list.retain(|w| w.is_written_at(now));
-        let mut recording = list
-            .iter_mut()
-            .rev()
-            .filter(|w| w.stage == Stage::Recording);
-        if closed_by == ClosedBy::Settling
-            && let Some(newest) = recording.next()
-        {
-            newest.stage = Stage::Settling;
-        }
-        for watched in recording {
+        for watched in list.iter_mut().filter(|w| w.stage == Stage::Recording) {
             watched.stage = Stage::ClosesAt(now + CLOSES_WITHIN);
         }
+    }
+
+    /// Render While Capturing starts to look at the take in `block_folder`,
+    /// which just stopped: it calls [`Self::settled`] or
+    /// [`Self::never_settled`] with the same folder when it is done. Only the
+    /// folder it looks at waits for that, or a stopped clip that it took for
+    /// another would count as being written until the batch ends.
+    pub fn settling(&self, block_folder: &Path) {
+        self.restage(block_folder, Stage::Settling, |stage| {
+            matches!(stage, Stage::ClosesAt(_))
+        });
     }
 
     /// Render While Capturing gave up on the take in `block_folder` at `now`:
     /// it was still changing.
     pub fn never_settled(&self, block_folder: &Path, now: Instant) {
+        let closes = Stage::ClosesAt(now + SETTLE_MARGIN);
+        self.restage(block_folder, closes, |stage| stage == Stage::Settling);
+    }
+
+    /// Puts the clips in `block_folder` that are at a stage `from` picks at `to`.
+    fn restage(&self, block_folder: &Path, to: Stage, from: impl Fn(Stage) -> bool) {
         let key = key_of(block_folder);
         for watched in lock_or_recover(&self.0)
             .iter_mut()
-            .filter(|w| key_of(&w.block) == key)
+            .filter(|w| from(w.stage) && key_of(&w.block) == key)
         {
-            watched.stage = Stage::ClosesAt(now + SETTLE_MARGIN);
+            watched.stage = to;
         }
     }
 

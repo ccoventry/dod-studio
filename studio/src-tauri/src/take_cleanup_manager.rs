@@ -1060,6 +1060,7 @@ mod tests {
                 take_key: String::new(),
                 recycle: vec![],
                 size_bytes: 1,
+                preview_bytes: 0,
                 removes_block: false,
                 record: None,
                 session_folder: None,

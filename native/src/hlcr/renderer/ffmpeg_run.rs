@@ -275,8 +275,8 @@ async fn run_once(
         Polled::StoodStill(still) => return Once::StoodStill(still.end(&mut child).await),
         Polled::Cancelled => {
             // The child is ended here, its exit says nothing more.
-            family.end().await;
-            if !end(&mut child).await {
+            let all_gone = family.end().await;
+            if !end(&mut child).await || !all_gone {
                 crate::log_markdown(&stall_msg::cancelled_not_ended(&run.who));
             }
             return Once::Ended(RunEnd::Cancelled);

@@ -169,7 +169,8 @@ impl SegmentFolder {
 }
 
 /// Removes segment folder `dir` and everything in it, and the segments root
-/// when that leaves it empty. Returns how many finished segments went.
+/// when that leaves it empty, trying for a moment while another program has
+/// one of them open. Returns how many finished segments went. Blocking.
 fn remove_segment_dir(dir: &Path) -> usize {
     let finished = std::fs::read_dir(dir)
         .map(|entries| {
@@ -179,7 +180,7 @@ fn remove_segment_dir(dir: &Path) -> usize {
                 .count()
         })
         .unwrap_or(0);
-    if let Err(e) = std::fs::remove_dir_all(dir)
+    if let Err(e) = partial_output::retrying(|| std::fs::remove_dir_all(dir))
         && e.kind() != std::io::ErrorKind::NotFound
     {
         crate::log_markdown(&msg::segments_left(dir.display(), e));
