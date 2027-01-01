@@ -271,10 +271,10 @@ impl InFlight {
     }
 }
 
-/// Runs `op` until it succeeds or `RETRY_FOR` has passed, returning its last
+/// Runs `op` until it succeeds or [`RETRY_FOR`] has passed, returning its last
 /// error then. For a file a process that just ended may still hold. A file
-/// that isn't there fails at once: waiting won't bring it back.
-fn retrying(mut op: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+/// that isn't there fails at once: waiting won't bring it back. Blocking.
+pub(super) fn retrying(mut op: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
     let began = Instant::now();
     loop {
         match op() {
@@ -284,6 +284,27 @@ fn retrying(mut op: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> 
             Err(_) => std::thread::sleep(RETRY_EVERY),
         }
     }
+}
+
+/// Removes what a stopped or failed render wrote of its partial file, trying
+/// for a moment while another program (a virus scan, a thumbnail reader) has it
+/// open. The name is the job's own reservation, so whatever is there is this
+/// job's, or a leftover of a render that never finished. One that stays is
+/// logged; the next render of that clip writes over it.
+pub(super) async fn remove_partial_output(partial: &Path) {
+    let file = partial.to_path_buf();
+    let removed =
+        tokio::task::spawn_blocking(move || retrying(|| std::fs::remove_file(&file))).await;
+    let why = match removed {
+        Ok(Ok(())) => return,
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Ok(Err(e)) => e.to_string(),
+        Err(e) => e.to_string(),
+    };
+    crate::log_markdown(&crate::messages::render::partial_not_removed(
+        partial.display(),
+        why,
+    ));
 }
 
 /// The renders running in this Studio.

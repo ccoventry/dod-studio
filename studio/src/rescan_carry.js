@@ -10,15 +10,18 @@
 // So: a highlight whose uid is still there and has as many kills keeps its
 // work as it was (free, and the usual case). The rest go through the split's
 // kill matcher (split_carry.js): same player, same kills in order, same gaps
-// between them, never guessed.
+// between them, never guessed. One that gained a kill between its own is found
+// by their ticks. And none goes to another recording put at the demo's path
+// (withinRecording).
 //
 // Whatever finds no single match is named in the activity log and set aside
 // with the demo (set_aside.js): a file damaged on disk can scan with fewer
 // highlights, or none, and putting the whole file back has to bring the work
 // back too (#1972). Every later rescan looks for those again.
 
-import { followedWithoutWork, hasWork, matchByKills, workLossLines } from './split_carry.js';
+import { UNCARRIED_REASON, followedWithoutWork, hasWork, matchByKills, matchHighlights, workLossLines } from './split_carry.js';
 import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside, withinRecording } from './set_aside.js';
+import { KILL_TIME_TOLERANCE_SECONDS, hasKillClock } from './kill_clock.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { fileNameOf } from './path_display.js';
 import { STRINGS } from './strings.js';
@@ -30,7 +33,7 @@ function idIn(streak) {
   return `${streak.player_index}#${kills[0]?.[0] ?? streak.start_tick}#${kills.at(-1)?.[0] ?? streak.end_tick}`;
 }
 
-/** Finds each of `worked` in `fresh`: by its id, then by its kills. `all` has
+/** Finds each of `worked` in `fresh`: by its id, then by its kills (matchHighlights). `all` has
  *  every highlight of the scans before, and `taken` is matchByKills'. What it
  *  found stays in `worked`'s order: of work set aside, the newest is first. */
 function findIn(all, fresh, worked, taken) {
@@ -52,26 +55,74 @@ function findIn(all, fresh, worked, taken) {
       rest.push(from);
     }
   });
-  if (rest.length > 0) matchByKills(all, [fresh], rest, taken, result);
+  matchHighlights(all, [fresh], rest, { taken, result });
   const place = new Map(worked.map((s, i) => [s, i]));
   result.carried.sort((a, b) => place.get(a.from) - place.get(b.from));
+  return result;
+}
+
+/** Whether `fresh` is the recording `previous` listed, moved as a whole (its start
+ *  cut off): two or more lives of two or more kills moved by the very same time
+ *  (a cut moves every kill alike), on a clock that runs, say so. The
+ *  lives with no work on them say it too, but not the ones set aside, which can
+ *  be another recording's. */
+function isMovedAsAWhole(previous, fresh) {
+  if (!hasKillClock(fresh)) return false;
+  const own = { streaks: previous?.streaks || [] };
+  const lives = { carried: [], uncarried: [] };
+  matchByKills(own, [fresh], own.streaks.filter((s) => (s.kills || []).length > 1), null, lives);
+  const moved = lives.carried.map((c) => c.offset).sort((a, b) => a - b);
+  return moved.some((offset, i) => i > 0 && offset - moved[i - 1] <= KILL_TIME_TOLERANCE_SECONDS);
+}
+
+/** withinRecording for the demo's own work. Whether the file moved as a whole is
+ *  only looked at, once, when a match is turned down: it takes every highlight. */
+function ownWithin(previous, fresh) {
+  let isMoved = null;
+  return (matches) => {
+    const kept = withinRecording(matches, fresh?.file_key);
+    if (kept.carried.length === matches.carried.length) return kept;
+    isMoved ??= isMovedAsAWhole(previous, fresh);
+    return isMoved ? matches : kept;
+  };
+}
+
+/** findIn for the demo's own work, each highlight taken once, with only what
+ *  `isWithin` lets through. Work that found its place taken by a match turned
+ *  down looks again, until a look turns none down. */
+function findOwn(all, fresh, own, isWithin) {
+  const result = { carried: [], uncarried: [] };
+  const taken = new Set();
+  for (let looking = own; looking.length > 0;) {
+    const matches = findIn(all, fresh, looking, new Set(taken));
+    const found = isWithin(matches);
+    found.carried.forEach((c) => taken.add(c.to));
+    result.carried.push(...found.carried);
+    const isLate = ({ reason }) => found.carried.length < matches.carried.length && reason === UNCARRIED_REASON.TAKEN;
+    result.uncarried.push(...found.uncarried.filter((u) => !isLate(u)));
+    looking = found.uncarried.filter(isLate).map((u) => u.from);
+  }
   return result;
 }
 
 /**
  * Matches `previous`'s worked-on highlights, and the ones earlier rescans set
  * aside with it, to `fresh`'s (the same demo, scanned again). The demo's own
- * go first, as work done since wins. Pure: changes nothing. Same shape as
+ * go first, as work done since wins. Another recording can have been put at the
+ * demo's path, so both go by withinRecording. Pure: changes nothing. Same shape as
  * matchSplitHighlights, with `exact: true` on the matches by id; `pick` is where
  * those a running batch was sent with went when they have no work on them.
  */
 export function matchRescanHighlights(previous, fresh) {
   const own = (previous?.streaks || []).filter(hasWork);
   const all = { streaks: allHighlights(previous) };
-  const taken = new Set();
-  const result = { ...findIn(all, fresh, own, taken), holder: fresh };
+  const isWithin = ownWithin(previous, fresh);
+  const found = findOwn(all, fresh, own, isWithin);
+  const uncarried = found.uncarried.map((u) => ({ reason: UNCARRIED_REASON.OTHER_MOMENT, ...u }));
+  const result = { carried: found.carried, uncarried, holder: fresh };
+  const taken = new Set(found.carried.map((c) => c.to));
   const aside = withinRecording(findIn(all, fresh, highlightsSetAside(previous), null), fresh?.file_key);
-  const pick = findIn(all, fresh, followedWithoutWork(previous?.streaks), null).carried;
+  const pick = isWithin(findIn(all, fresh, followedWithoutWork(previous?.streaks), null)).carried;
   return Object.assign(addSetAside(result, aside, taken), { pick });
 }
 

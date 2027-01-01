@@ -110,9 +110,16 @@ describe('the result', () => {
   });
 
   it('reports a failure with the first error', () => {
-    const t = resultToast({ deleted: [{ size_bytes: 7 }], failed: [{ take_folder: TAKE_B, error: 'locked' }] }, fmt);
+    const t = resultToast({ deleted: [{ size_bytes: 7 }], failed: [{ take_folder: TAKE_B, error: 'locked', listed: true }] }, fmt);
     expect(t.level).toBe('error');
-    expect(t.message).toBe('1 take not deleted (1 moved to the Recycle Bin): locked. Scan for Takes to list it again.');
+    expect(t.message).toBe('1 take not deleted (1 moved to the Recycle Bin): locked.');
+  });
+
+  it('points to Scan for Takes only for a take that is off the list', () => {
+    const failed = [{ take_folder: TAKE_A, error: 'locked', listed: true }, { take_folder: TAKE_B, error: 'denied', listed: false }];
+    expect(resultToast({ deleted: [], failed }, fmt).message).toBe('2 takes not deleted: locked. Scan for Takes to list it again.');
+    expect(resultToast({ deleted: [], failed: failed.map((f) => ({ ...f, listed: false })) }, fmt).message)
+      .toBe('2 takes not deleted: locked. Scan for Takes to list them again.');
   });
 
   it('says which step is running', () => {

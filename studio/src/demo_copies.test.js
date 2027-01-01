@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { splitIdenticalCopies, splitKeptOriginals } from './demo_copies.js';
+import { splitIdenticalCopies, splitKeptOriginals, withoutRemoved } from './demo_copies.js';
 
 const demo = (path, file_key) => ({ path, file_key });
 
@@ -11,6 +11,12 @@ describe('splitIdenticalCopies', () => {
     const { keep, copies } = splitIdenticalCopies(queued, [copy, other]);
     expect(keep).toEqual([other]);
     expect(copies).toEqual([{ demo: copy, sameAs: queued[0] }]);
+  });
+
+  it('takes a queued path written another way for that demo, not a copy of it', () => {
+    const queued = [demo('D:\\Demos\\A.dem', '10-aa')];
+    const again = demo('d:/demos/a.dem', '10-aa');
+    expect(splitIdenticalCopies(queued, [again])).toEqual({ keep: [again], copies: [] });
   });
 
   it('keeps the first of two copies found in one scan', () => {
@@ -118,5 +124,13 @@ describe('splitKeptOriginals', () => {
     const copy = { path: 'D:/d/y copy.dem', same_as: 'D:/d/y.dem', queued: true, kept_original: false };
     expect(splitKeptOriginals([kept, copy])).toEqual({ kept: [kept], rest: [copy] });
     expect(splitKeptOriginals(undefined)).toEqual({ kept: [], rest: [] });
+  });
+});
+
+describe('withoutRemoved', () => {
+  it('leaves out a demo that lost its row while it was scanned, and keeps the rest', () => {
+    const asked = [demo('D:\\a.dem', '1'), demo('D:\\b.dem', '2')];
+    const scanned = [demo('D:\\a.dem', '1'), demo('d:/B.dem', '2'), demo('D:\\new.dem', '3')];
+    expect(withoutRemoved(scanned, asked, [asked[1]])).toEqual(scanned.slice(1));
   });
 });

@@ -11,13 +11,14 @@
 
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
+use crate::take_leaving::Leaving;
 use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::lock_or_recover;
 use native::hlcr::render_locate::own_video_in_place;
 use native::hlcr::take_cleanup::has_finished_video;
 use native::hlcr::take_contents::other_file_in;
 use native::hlcr::take_delete::{
-    TakeDeletion, Tidied, plan_take_deletion, recycle_take, remove_emptied_session,
+    TakeDeletion, Tidied, lost_nothing, plan_take_deletion, recycle_take, remove_emptied_session,
 };
 use native::log_markdown;
 use native::sys::cloud_file::CloudCheck;
@@ -91,6 +92,9 @@ fn measured(
 pub struct TakeDeleteFailure {
     pub take_folder: String,
     pub error: String,
+    /// Its rows are back in the list. Not when part of the take went, or
+    /// Clear Queue emptied the list meanwhile.
+    pub listed: bool,
 }
 
 /// One take Studio deleted, as the `takes_deleted` event names it (#2272).
@@ -324,7 +328,8 @@ pub async fn measure_take_folders(
 
 /// Checks every take again (the disk may have changed since the confirm),
 /// takes their rows out of the list, then sends each folder to the Recycle
-/// Bin. One take failing doesn't stop the others; the result lists both.
+/// Bin. One take failing doesn't stop the others; the result lists both, and
+/// the rows of one that is still whole go back into the list (#2273).
 #[tauri::command]
 pub async fn delete_take_folders(
     app: AppHandle,
@@ -362,7 +367,7 @@ pub async fn delete_take_folders(
     // Marked leaving before the rows go, so a scan in between doesn't list a
     // take again that is about to go (#2022); each comes off once its own
     // move returns.
-    let (leaving, ()) =
+    let (leaving, taken) =
         crate::take_leaving::leave_then(plans.iter().map(|(folder, _)| Path::new(folder)), || {
             render.remove_take_rows(&app, &folders)
         })?;
@@ -375,8 +380,10 @@ pub async fn delete_take_folders(
         };
         let mut tidied = Tidied::default();
         let mut gone = Vec::new();
+        let mut still_leaving = Vec::new();
+        let mut whole = Vec::new();
         let readers = app.state::<TakeReaders>();
-        for (i, (((folder, plan), _leaving), rendered)) in
+        for (i, (((folder, plan), leaving), rendered)) in
             plans.iter().zip(leaving).zip(rendered).enumerate()
         {
             progress.report(i);
@@ -420,10 +427,19 @@ pub async fn delete_take_folders(
                     result.failed.push(TakeDeleteFailure {
                         take_folder: folder.clone(),
                         error,
+                        listed: false,
                     });
+                    still_leaving.push(leaving);
+                    if lost_nothing(plan) {
+                        whole.push(folder.clone());
+                    }
                 }
             }
         }
+        let back = app
+            .state::<RenderManager>()
+            .put_back_take_rows(&app, taken, &whole);
+        note_listed(&mut result.failed, still_leaving, &back);
         progress.report(plans.len());
         send_takes_deleted(&app, gone);
         if tidied.folders_removed > 0 {
@@ -438,10 +454,40 @@ pub async fn delete_take_folders(
     .await
 }
 
+/// Says which of the takes in `failed` are listed again: those in `back`. Called
+/// once their rows are back: only then are they off the leaving list
+/// (`leaving`, in the same order), so a scan in between adds no second row.
+fn note_listed(failed: &mut [TakeDeleteFailure], leaving: Vec<Leaving>, back: &[String]) {
+    for (failure, leaving) in failed.iter_mut().zip(leaving) {
+        failure.listed = back.contains(&failure.take_folder);
+        if failure.listed {
+            leaving.stays();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::take_leaving::{leaving, scan_window};
     use crate::test_support::Scratch;
+
+    /// A scan that was open all along: the take whose row is back counts as
+    /// one that never left, the other as one that did.
+    #[test]
+    fn only_a_take_whose_row_is_back_counts_as_staying() {
+        let folders = ["dod_test_note_listed/a", "dod_test_note_listed/b"];
+        let scan = scan_window();
+        let marks = folders.map(|f| leaving(Path::new(f))).into();
+        let mut failed = folders.map(|f| TakeDeleteFailure {
+            take_folder: f.to_string(),
+            error: "locked".to_string(),
+            listed: false,
+        });
+        note_listed(&mut failed, marks, &[folders[0].to_string()]);
+        assert_eq!(failed.map(|f| f.listed), [true, false]);
+        assert_eq!(folders.map(|f| scan.leaves_out(f)), [false, true]);
+    }
 
     #[test]
     fn a_take_is_refused_while_either_of_its_jobs_is_rendering() {
@@ -579,6 +625,7 @@ mod tests {
             take_key: "s1/clip_b0".to_string(),
             recycle: Vec::new(),
             size_bytes: 0,
+            preview_bytes: 0,
             removes_block: false,
             record: None,
             session_folder: None,

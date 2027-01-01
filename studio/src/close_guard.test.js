@@ -344,6 +344,22 @@ describe('close guard (#1747)', () => {
     expect(destroy).not.toHaveBeenCalled();
   });
 
+  it('a close that went on unsaved and whose window stayed quits at the next close too (#2206)', async () => {
+    vi.useFakeTimers();
+    guard({ persistAppSettings: vi.fn(async () => ({ failed: true, error: 'disk full' })) });
+    destroy.mockClear();
+    await closeHandler({ preventDefault: () => {} });
+    expect(destroy).not.toHaveBeenCalled();
+    destroy.mockRejectedValueOnce(new Error('window gone wrong'));
+    await expect(closeHandler({ preventDefault: () => {} })).rejects.toThrow('window gone wrong');
+    vi.advanceTimersByTime(10000);
+    destroy.mockClear();
+    closingFlag.showToast.mockClear();
+    await closeHandler({ preventDefault: () => {} });
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(closingFlag.showToast).not.toHaveBeenCalled();
+  });
+
   it('a destroy that rejects keeps Studio marked as closing, so its error shows no toast (#2012)', async () => {
     vi.useFakeTimers();
     closingFlag.setClosing.mockClear();

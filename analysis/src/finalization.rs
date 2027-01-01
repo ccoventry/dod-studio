@@ -118,7 +118,15 @@ pub fn use_general_finalization(state: &mut AnalyzerState, event: &AnalyzerEvent
             false
         } else if let Some(last_round) = state.rounds.last() {
             match last_round {
-                Round::Completed { winner_stats, .. } => winner_stats.is_none(),
+                // Open when the demo ended: closed on its last frame, with no
+                // winner. A draw has none either, but ended before that.
+                Round::Completed {
+                    winner_stats,
+                    end_time,
+                    ..
+                } => {
+                    winner_stats.is_none() && end_time.frame_index == state.current_time.frame_index
+                }
                 _ => true,
             }
         } else {

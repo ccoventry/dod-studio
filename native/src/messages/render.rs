@@ -32,8 +32,8 @@ pub fn reservation_released(
 pub const NO_EXPORT_FOLDER: &str =
     "Not rendered: there is no export folder. Add one in Configuration → Render Settings.";
 
-pub fn output_folder_not_made(err: impl Display) -> String {
-    format!("Failed to create output folder: {err}")
+pub fn output_folder_not_made(dir: impl Display, err: impl Display) -> String {
+    format!("Failed to create output folder {dir}: {err}")
 }
 
 pub const CANCELLED: &str = "Cancelled by user";
@@ -52,6 +52,13 @@ pub fn live_free(free: Option<u64>) -> String {
     free.map_or("unknown".to_string(), |free| {
         format!("{:.2} GB", free as f64 / GB)
     })
+}
+
+/// A job goes past an export folder that can't be reached.
+pub fn export_folder_not_connected(job_id: impl Display, dir: impl Display) -> String {
+    format!(
+        "[render] job {job_id}: {dir} can't be reached (its drive may not be connected), so it is passed over"
+    )
 }
 
 /// A job claimed room on an export drive.
@@ -185,11 +192,22 @@ pub fn ffmpeg_did_not_answer(limit: std::time::Duration) -> String {
 }
 
 /// Why a render is refused when no export folder has room for it: `needed`
-/// is the job's estimate plus the usual safety margin; `note` is added after
-/// (the Windows-drive note, #1430, or nothing).
-pub fn no_export_folder_with_room(folders: usize, needed: u64, note: impl Display) -> String {
+/// is the job's estimate plus the usual safety margin; `unconnected` is how
+/// many more folders were passed over as their drive isn't connected; `note` is
+/// added after (the Windows-drive note, #1430, or nothing).
+pub fn no_export_folder_with_room(
+    folders: usize,
+    unconnected: usize,
+    needed: u64,
+    note: impl Display,
+) -> String {
+    let and_unconnected = match unconnected {
+        0 => String::new(),
+        1 => ", and 1 more isn't connected".to_string(),
+        n => format!(", and {n} more aren't connected"),
+    };
     format!(
-        "Not rendered: every export folder ({folders}) has less than {:.1} GB free once the other renders running now are counted. Free some space or add another export folder in Configuration → Render Settings.{note}",
+        "Not rendered: every export folder ({folders}) has less than {:.1} GB free once the other renders running now are counted{and_unconnected}. Free some space or add another export folder in Configuration → Render Settings.{note}",
         needed as f64 / GB
     )
 }
@@ -253,6 +271,11 @@ pub fn exit_renders_stopped(
 /// left behind (#1439): it is written over.
 pub fn leftover_partial_replaced(partial: impl Display) -> String {
     format!("[render] {partial} was left by a render that never finished: writing over it")
+}
+
+/// A render was cancelled or failed, and its unfinished file is still there.
+pub fn partial_not_removed(partial: impl Display, err: impl Display) -> String {
+    format!("[render] could not remove the unfinished file {partial}: {err}")
 }
 
 /// An unfinished render or combine file Studio's way out could not remove.
@@ -739,6 +762,16 @@ pub fn custom_codec_needs_arguments() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder that isn't connected is only spoken of when there is one.
+    #[test]
+    fn a_full_export_folder_isnt_said_to_be_unplugged() {
+        let refusal = |unconnected| no_export_folder_with_room(1, unconnected, GB as u64, "");
+        assert!(refusal(0).contains("(1) has less than 1.0 GB free"));
+        assert!(!refusal(0).contains("connected"), "{}", refusal(0));
+        assert!(refusal(1).contains("counted, and 1 more isn't connected. Free"));
+        assert!(refusal(2).contains("counted, and 2 more aren't connected. Free"));
+    }
 
     #[test]
     fn render_lines_keep_their_wording() {
