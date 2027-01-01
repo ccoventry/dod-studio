@@ -137,6 +137,16 @@ describe('carrying work across a rescan', () => {
     expect(three.uncarried.map((u) => [u.from, u.reason])).toEqual([[early, UNCARRIED_REASON.OTHER_MOMENT], [one, UNCARRIED_REASON.OTHER_MOMENT]]);
   });
 
+  it('a place already given isn\'t given again on a later look', () => {
+    const KEY = '100-old';
+    const worked = (tick, weapon) => hl([[tick, tick / 100, weapon]], { notes: weapon, source_key: KEY });
+    const [x, y, z] = [worked(1000, 'K98'), worked(1200, 'BAR'), worked(3000, 'Colt')];
+    const fresh = demo([hl([[1000, 10, 'K98'], [1200, 12, 'BAR']]), hl([[9000, 90, 'Colt']])]);
+    const result = matchRescanHighlights({ ...demo([x, y, z]), file_key: KEY }, { ...fresh, file_key: '200-new' });
+    expect(result.carried.map((c) => c.from)).toEqual([x]);
+    expect(result.uncarried.map((u) => [u.from, u.reason])).toEqual(expect.arrayContaining([[y, UNCARRIED_REASON.TAKEN], [z, UNCARRIED_REASON.OTHER_MOMENT]]));
+  });
+
   it('work made on another recording isn\'t put on the first file when it comes back', () => {
     const livesOfA = [[[5000, 50, 'K98'], [5400, 54, 'BAR']], [[9000, 90, 'Colt'], [9700, 97, 'K98']], [[15000, 150, 'Garand']]];
     const asideOfA = livesOfA.map((kills) => hl(kills, { notes: 'on A', source_key: '100-a' }));
