@@ -10,8 +10,10 @@ use crate::render_manager::{HistoryEntry, clip_history_for};
 use crate::settings_manager::SettingsManager;
 use lock_recover::lock_or_recover;
 use native::hlcr::render_locate::{RecordedVideo, locate_videos};
+use native::hlcr::take_record;
 use native::log_markdown;
 use native::sys::cloud_file::CloudCheck;
+use native::sys::file_presence::{FilePresence, FolderLook};
 use serde::Serialize;
 use std::path::Path;
 use std::time::Instant;
@@ -22,15 +24,27 @@ use tauri::{AppHandle, Manager};
 pub struct TakeCaptureState {
     /// The take folder is there.
     exists: bool,
+    /// Studio deleted the take: it kept a record of it, which it does as it
+    /// deletes one or tidies away what is left of one, and the folder is gone,
+    /// not out of reach.
+    deleted: bool,
     /// Its renders, oldest first. Of a take that is gone, those in the record
     /// Studio kept of it; empty when it kept none.
     renders: Vec<HistoryEntry>,
 }
 
-fn state_of(take_folder: &str, cloud: &mut CloudCheck) -> TakeCaptureState {
-    let exists = !take_folder.is_empty() && Path::new(take_folder).is_dir();
+fn state_of(
+    take_folder: &str,
+    cloud: &mut CloudCheck,
+    presence: &mut FilePresence,
+) -> TakeCaptureState {
+    let folder = Path::new(take_folder);
+    let exists = !take_folder.is_empty() && folder.is_dir();
     TakeCaptureState {
         exists,
+        deleted: !exists
+            && take_record::read_for_take(folder).is_some()
+            && presence.look_at_folder(folder) == FolderLook::Gone,
         renders: clip_history_for(take_folder, cloud),
     }
 }
@@ -40,9 +54,10 @@ fn state_of(take_folder: &str, cloud: &mut CloudCheck) -> TakeCaptureState {
 #[tauri::command(async)]
 pub fn take_capture_states(take_folders: Vec<String>) -> Vec<TakeCaptureState> {
     let mut cloud = CloudCheck::new();
+    let mut presence = FilePresence::new();
     take_folders
         .iter()
-        .map(|f| state_of(f, &mut cloud))
+        .map(|f| state_of(f, &mut cloud, &mut presence))
         .collect()
 }
 
@@ -86,18 +101,26 @@ pub fn locate_rendered_videos(app: AppHandle, videos: Vec<RecordedVideo>) -> Vec
 mod tests {
     use super::*;
 
+    fn state(take_folder: &str) -> TakeCaptureState {
+        state_of(
+            take_folder,
+            &mut CloudCheck::new(),
+            &mut FilePresence::new(),
+        )
+    }
+
     #[test]
     fn a_missing_or_unrecorded_folder_is_gone_with_no_renders() {
-        let gone = state_of("C:/made-up/session/chain_00_b0", &mut CloudCheck::new());
+        let gone = state("C:/made-up/session/chain_00_b0");
         assert!(!gone.exists && gone.renders.is_empty());
-        assert!(!state_of("", &mut CloudCheck::new()).exists);
+        assert!(!state("").exists);
     }
 
     #[test]
     fn a_folder_that_is_there_exists_even_without_history() {
         let dir = std::env::temp_dir().join("dod_capture_history_state_test");
         std::fs::create_dir_all(&dir).unwrap();
-        let state = state_of(&dir.to_string_lossy(), &mut CloudCheck::new());
+        let state = state(&dir.to_string_lossy());
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(state.exists && state.renders.is_empty());
     }
@@ -120,7 +143,7 @@ mod tests {
         }]))
         .unwrap();
         take_record::keep(&block, &meta).unwrap();
-        let state = state_of(&block.to_string_lossy(), &mut CloudCheck::new());
+        let state = state(&block.to_string_lossy());
         let records = take_record::store_folder().unwrap().join(session);
         let _ = std::fs::remove_dir_all(records);
         assert!(!state.exists);
@@ -146,8 +169,36 @@ mod tests {
         }]))
         .unwrap();
         take_meta::write(destination.path(), &meta).unwrap();
-        let state = state_of(&block.to_string_lossy(), &mut CloudCheck::new());
+        let state = state(&block.to_string_lossy());
         assert!(state.exists && state.renders.is_empty());
+    }
+
+    /// A record is kept as the take is deleted. It stays when the take is put
+    /// back from the Recycle Bin, so the disk has its say too: a take on a
+    /// drive that isn't connected, here the target of a link, is not deleted.
+    #[test]
+    fn only_a_take_studio_deleted_says_so_never_one_on_an_unplugged_drive() {
+        use native::hlcr::take_meta::SessionMeta;
+        use native::hlcr::take_record;
+        let root = crate::test_support::Scratch::new("history_deleted");
+        let (drive, captures) = (root.path().join("drive"), root.path().join("captures"));
+        let session = format!("dstest_deleted_{}", std::process::id());
+        let block = |name: &str| captures.join(&session).join(name);
+        std::fs::create_dir_all(drive.join(&session).join("b1")).unwrap();
+        native::sys::junction::create(&captures, &drive).unwrap();
+        for name in ["b0", "b1"] {
+            take_record::keep(&block(name), &SessionMeta::new("s", 120)).unwrap();
+        }
+        let deleted =
+            || ["b0", "b1", "never_kept"].map(|name| state(&block(name).to_string_lossy()).deleted);
+        let plugged_in = deleted();
+        std::fs::rename(&drive, root.path().join("unplugged")).unwrap();
+        let unplugged = deleted();
+        let records = take_record::store_folder().unwrap().join(&session);
+        let _ = std::fs::remove_dir_all(records);
+        let _ = native::sys::junction::remove(&captures);
+        assert_eq!(plugged_in, [true, false, false]);
+        assert_eq!(unplugged, [false; 3]);
     }
 
     /// A project knows a clip by its block folder, and the game puts the
@@ -183,7 +234,7 @@ mod tests {
         .unwrap();
         take_meta::write(&block, &meta).unwrap();
         let may_be_its = || -> Vec<bool> {
-            let state = state_of(&block.to_string_lossy(), &mut CloudCheck::new());
+            let state = state(&block.to_string_lossy());
             let sent = serde_json::to_value(&state).unwrap();
             let renders = sent["renders"].as_array().unwrap();
             renders

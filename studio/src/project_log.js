@@ -95,6 +95,12 @@ export function rendersSavedOnOpenLine(path, added, marked) {
   return `[project] saved ${path} with the ${counted(added, 'video', 'videos')} found in its take folders; ${counted(marked, 'highlight', 'highlights')} now Rendered`;
 }
 
+/** The takes opening found deleted were the only change, so they were saved
+ *  with the open. */
+export function goneSavedOnOpenLine(path, gone) {
+  return `[project] saved ${path} with the ${counted(gone, 'take', 'takes')} noted as deleted`;
+}
+
 /** The take folders' render histories could not be read. */
 export function rendersPickUpFailedLine(takes) {
   return `[project] could not read the render history of ${takes} take ${plural(takes, 'folder', 'folders')}`;

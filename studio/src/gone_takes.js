@@ -3,8 +3,9 @@
 // Keeps the project's record of its takes (take_record.js) up to date with what
 // Studio deletes: a take that went is marked, so the Clips page renders, opens and
 // deletes the clip's newest take that is there. One put back from the Recycle Bin
-// counts again once the render list has it, as a scan of it does. A take deleted by
-// hand outside Studio, or while its project wasn't open, is not heard of.
+// counts again once the render list has it, as a scan of it does. One deleted while its
+// project wasn't open is noted as it opens (project_renders.js asks the disk). A take
+// deleted by hand outside Studio is not heard of.
 
 import { listen } from '@tauri-apps/api/event';
 import { logFrontendEvent } from './ipc_bridge.js';
@@ -20,12 +21,17 @@ export function createGoneTakes({ getTakeIndex, markDirty, io = { listen, log: l
   // The takes in the render list, as last heard.
   let listed = new Set();
 
-  /** Marks the takes `keys` in the project as gone or there. */
-  function mark(keys, gone) {
+  /** Notes the takes `keys` in the project as gone or there. Returns how many that was
+   *  news of, for the caller to mark the project unsaved. */
+  function note(keys, gone) {
     const changed = [...keys].filter((key) => setTakeGone(getTakeIndex(), key, gone));
-    if (changed.length === 0) return;
-    io.log(takesNotedLine(changed.length, gone));
-    markDirty();
+    if (changed.length > 0) io.log(takesNotedLine(changed.length, gone));
+    return changed.length;
+  }
+
+  /** note(), and the project is unsaved when there was news. */
+  function mark(keys, gone) {
+    if (note(keys, gone) > 0) markDirty();
   }
 
   /** `takes_deleted`: a take's rows leave the list before its folder goes, so one still
@@ -46,6 +52,9 @@ export function createGoneTakes({ getTakeIndex, markDirty, io = { listen, log: l
   }
 
   return {
+    /** Notes the takes `keys`, found deleted on disk, but for one the render list has a
+     *  copy of. Returns how many were news; the caller marks the project unsaved. */
+    noteFoundGone: (keys) => note(keys.filter((key) => !listed.has(key)), true),
     /** Starts following what Studio deletes and lists. */
     start() {
       hear('takes_deleted', noteDeleted);

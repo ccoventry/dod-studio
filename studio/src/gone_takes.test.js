@@ -3,6 +3,7 @@ import { clipView } from './clip_view.js';
 import { isRendered } from './clip_takes.js';
 import { clipsOfJobs, collectClips, jobsByTake, sortClips } from './clips_page_logic.js';
 import { createGoneTakes } from './gone_takes.js';
+import { createProjectRenders } from './project_renders.js';
 import { finishedTakeFolders } from './render_selection.js';
 import { attachCaptures, capturesToSave } from './take_record.js';
 import { recordTake } from './take_index.js';
@@ -25,13 +26,19 @@ function setUp({ status = 'Captured', keys = ['s/b1', 's/b2'] } = {}) {
   const heard = {};
   const log = vi.fn();
   const io = { listen: (name, fn) => { heard[name] = fn; return Promise.resolve(() => {}); }, log };
-  createGoneTakes({ getTakeIndex: () => takeIndex, markDirty, io }).start();
+  const goneTakes = createGoneTakes({ getTakeIndex: () => takeIndex, markDirty, io });
+  goneTakes.start();
   const say = (name, payload) => heard[name]({ payload });
   const clipOf = () => collectClips([{ path: 'd', name: 'd.dem', streaks: [streak] }], takeIndex)[0];
   const view = (jobs = []) => clipView(clipOf(), {
     takeIndex, byTake: jobsByTake(jobs), warningOf: () => null, running: false, isStarting: () => false,
   });
-  return { takeIndex, markDirty, log, say, clipOf, view };
+  /** Opens the project over what the disk says of its takes. */
+  const open = (states) => createProjectRenders({
+    getTakeIndex: () => takeIndex, markDirty, noteGone: goneTakes.noteFoundGone,
+    io: { listen: io.listen, fetchStates: async () => states, log, now: () => 0 },
+  }).pickUpTakeFolderRenders();
+  return { takeIndex, markDirty, log, say, clipOf, view, open };
 }
 
 describe("a clip whose newest take Studio deleted", () => {
@@ -165,5 +172,37 @@ describe("a clip whose newest take Studio deleted", () => {
     attachCaptures(opened, JSON.parse(JSON.stringify(capturesToSave(takeIndex))));
     const [clip] = collectClips([{ path: 'd', streaks: [{ uid: 'd#1', kills: [], status: 'Captured' }] }], opened);
     expect(clip.keys).toEqual(['s/b1', 's/b2']);
+  });
+});
+
+describe('a take Studio deleted before, or with its project closed', () => {
+  const there = { exists: true, deleted: false, renders: [] };
+  const gone = { exists: false, deleted: true, renders: [] };
+  const outOfReach = { exists: false, deleted: false, renders: [] };
+
+  it('is noted as the project opens, so the clip falls back to the older one', async () => {
+    const { open, view, markDirty, log } = setUp();
+    expect(await open([there, gone])).toEqual({ added: 0, takeKeys: [], gone: 1 });
+    expect(view().take.key).toBe('s/b1');
+    expect(markDirty).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls.flat()).toContain('[project] noted 1 take as deleted');
+    expect(await open([there, gone])).toEqual({ added: 0, takeKeys: [], gone: 0 });
+    expect(markDirty).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks the project once with its video too', async () => {
+    const { open, markDirty } = setUp();
+    const render = { ...video(9), outcome: 'finished' };
+    expect(await open([there, { ...gone, renders: [render] }])).toEqual({ added: 1, takeKeys: ['s/b2'], gone: 1 });
+    expect(markDirty).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not one on a drive that is unplugged, or with a copy in the render list', async () => {
+    const away = setUp();
+    expect((await away.open([there, outOfReach])).gone).toBe(0);
+    expect(away.markDirty).not.toHaveBeenCalled();
+    const copied = setUp();
+    copied.say('render_jobs_snapshot', [job('s/b2', 'Queued', { take_folder: 'F:/copy/s/b2' })]);
+    expect((await copied.open([there, gone])).gone).toBe(0);
   });
 });

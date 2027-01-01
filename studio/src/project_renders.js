@@ -4,7 +4,8 @@
 // up to date: a render that finishes is recorded at once, and opening a
 // project picks up what the take folders' own histories (#438) hold for the
 // takes it knows, so renders made while no project was open, or by a build
-// from before the record, join it. There is no temporary session: the take
+// from before the record, join it, and so does word of the takes Studio deleted
+// meanwhile (gone_takes.js). There is no temporary session: the take
 // folder's file already is the record while no project is loaded.
 
 import { listen } from '@tauri-apps/api/event';
@@ -32,10 +33,11 @@ const canBeOfTake = (render, began) => render.may_be_its_render !== false
 
 /**
  * @param {object} app  `getTakeIndex()` the open project's take index,
- *   `markDirty()` to mark the project unsaved. `io` swaps the event
- *   listener, the disk check and the activity log out in tests.
+ *   `markDirty()` to mark the project unsaved, `noteGone(takeKeys)` gone_takes.js's
+ *   noteFoundGone. `io` swaps the event listener, the disk check and the activity
+ *   log out in tests.
  */
-export function createProjectRenders({ getTakeIndex, markDirty, io = defaultIo }) {
+export function createProjectRenders({ getTakeIndex, markDirty, noteGone, io = defaultIo }) {
   /** Records the render `render_take_finished` reports, for a take the
    *  project knows. */
   function noteFinished(payload) {
@@ -56,14 +58,16 @@ export function createProjectRenders({ getTakeIndex, markDirty, io = defaultIo }
 
   /**
    * Reads the render history of every take folder the open project knows and
-   * records the finished renders it doesn't have yet. Runs after a project
+   * records the finished renders it doesn't have yet, and which takes Studio
+   * deleted. Runs after a project
    * opens, in the background: the project is usable while it reads, and its
    * answer is dropped if another project opened meanwhile. Resolves to
-   * `{ added, takeKeys }`: how many renders were added, and the takes whose
-   * picture was rendered (a HUD's own video alone doesn't render its clips).
+   * `{ added, takeKeys, gone }`: how many renders were added, the takes whose
+   * picture was rendered (a HUD's own video alone doesn't render its clips),
+   * and how many takes were noted as deleted.
    */
   async function pickUpTakeFolderRenders() {
-    const none = { added: 0, takeKeys: [] };
+    const none = { added: 0, takeKeys: [], gone: 0 };
     const takeIndex = getTakeIndex();
     const takes = knownTakeFolders(takeIndex);
     if (takes.length === 0) return none;
@@ -84,9 +88,10 @@ export function createProjectRenders({ getTakeIndex, markDirty, io = defaultIo }
       added += pictures + recordTakeFolderRenders(takeIndex, take.takeKey, history.filter(isHudRender));
     });
     io.log(rendersPickedUpLine(takes.length, added, io.now() - started));
+    const gone = noteGone(takes.filter((_take, i) => states[i]?.deleted).map((take) => take.takeKey));
     // The project now holds more than its file: saving keeps it.
-    if (added > 0) markDirty();
-    return { added, takeKeys };
+    if (added > 0 || gone > 0) markDirty();
+    return { added, takeKeys, gone };
   }
 
   return { startRecording, noteFinished, pickUpTakeFolderRenders };
