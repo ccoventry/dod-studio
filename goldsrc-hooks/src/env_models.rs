@@ -46,12 +46,13 @@
 //! banisters missing from a POV demo played as HLTV are a fault nobody would
 //! choose, not a look (#2042, docs/hook_setting_rules.md "Stock look by default").
 //! Turned on mid-demo, the models appear on the next frame. Turned off, the
-//! carrier already made stays until the next map load (the game's `InitHUD`
-//! drops it), so the models go only then. `GOLDSRC_HOOKS_ENV_MODELS=0` turns
+//! carrier already made stays until the next map load empties the engine's
+//! list, so the models go only then. `GOLDSRC_HOOKS_ENV_MODELS=0` turns
 //! it off for the session, whatever the cvar says.
 //!
-//! [`forgotten`] ends the carriers the game leaves behind when a demo starts
-//! over (#2481), on or off with that variable alone, not with the cvar.
+//! [`forgotten`] ends the carriers the game leaves behind when `InitHUD`
+//! comes again on the same level (#2481), on or off with that variable alone,
+//! not with the cvar.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
@@ -179,6 +180,38 @@ fn scan_client(base: usize) -> Result<Code, String> {
     Ok(Code { object, think })
 }
 
+impl Code {
+    /// The carrier the client knows of, 0 with none.
+    ///
+    /// # Safety
+    /// `object` is the game's own, on the engine's thread.
+    unsafe fn carrier(&self) -> usize {
+        // Safety: the caller's promise; plain `.data` inside `client.dll`.
+        unsafe { *((self.object + CARRIER_OFFSET) as *const usize) }
+    }
+}
+
+/// The carrier the client knows of, or `None` with none, or while
+/// `env_models` is off for the session.
+///
+/// # Safety
+/// On the engine's thread.
+unsafe fn carrier() -> Option<usize> {
+    // Safety: `locate`'s object lies inside `client.dll`'s image.
+    unsafe { carrier_if(ENABLED.load(Ordering::Relaxed), locate) }
+}
+
+/// [`carrier`] for a given switch; off, the client isn't even looked at.
+///
+/// # Safety
+/// As [`Code::carrier`], for what `find` gives.
+unsafe fn carrier_if(enabled: bool, find: impl FnOnce() -> Option<Code>) -> Option<usize> {
+    let code = enabled.then(find)??;
+    // Safety: the caller's promise.
+    let carrier = unsafe { code.carrier() };
+    (carrier != 0).then_some(carrier)
+}
+
 /// The object and `Think`, scanning once per `client.dll`.
 fn locate() -> Option<Code> {
     let base = engine::client_module_base()?;
@@ -216,31 +249,18 @@ fn locate() -> Option<Code> {
 /// `Think` itself also replaces a non-NULL carrier whose `die` is below 0;
 /// this deliberately does not. The only writer of such a `die` is
 /// `RemoveAllModels` (at `InitHUD`), which NULLs the pointer in the same
-/// breath (the entity was measured to stay on the list all the same, which
-/// [`forgotten`] is for), and a pointer left from an earlier level points into the engine's
+/// breath. (The entity stays on the list all the same: see [`forgotten`].)
+/// And a pointer left from an earlier level points into the engine's
 /// temp-entity pool, which the new level has already cleared: calling
 /// `Think` there before the new `InitHUD` would make a carrier `InitHUD`
 /// then orphans, a second one drawing every model twice until [`forgotten`]
-/// ends it. Waiting for the
-/// NULL costs nothing, since `InitHUD` always comes.
+/// ends it. Waiting for the NULL costs nothing, since `InitHUD` always comes.
 fn needs_carrier(count: i32, carrier: usize) -> bool {
     carrier == 0 && (1..=MAX_MODELS).contains(&count)
 }
 
 #[cfg(target_arch = "x86")]
 type ThinkFn = unsafe extern "thiscall" fn(*mut u8);
-
-/// The carrier the client knows of, or `None` with none, or while
-/// `env_models` is off for the session.
-fn carrier() -> Option<usize> {
-    if !ENABLED.load(Ordering::Relaxed) {
-        return None;
-    }
-    let code = locate()?;
-    // Safety: as in `poll`.
-    let carrier = unsafe { *((code.object + CARRIER_OFFSET) as *const usize) };
-    (carrier != 0).then_some(carrier)
-}
 
 /// Calls the game's `Think` on its object.
 ///
@@ -277,7 +297,7 @@ pub fn poll() {
     let (count, carrier) = unsafe {
         (
             *((code.object + COUNT_OFFSET) as *const i32),
-            *((code.object + CARRIER_OFFSET) as *const usize),
+            code.carrier(),
         )
     };
     if !needs_carrier(count, carrier) {
@@ -285,7 +305,8 @@ pub fn poll() {
     }
     // Safety: as `call_think` asks; `poll` runs on the engine's thread.
     unsafe { call_think(code) };
-    let made = unsafe { *((code.object + CARRIER_OFFSET) as *const usize) } != 0;
+    // Safety: as above.
+    let made = unsafe { code.carrier() } != 0;
     if !made {
         // Asked again next frame, as `CHud::Think` would; logged once.
         if !NO_FREE_LOGGED.swap(true, Ordering::Relaxed) {
@@ -364,6 +385,25 @@ mod tests {
                 "map models fix: the map's models drawn again in a demo played as HLTV, 1 time this session; 2 carriers the game had forgotten ended"
             )
         );
+    }
+
+    #[test]
+    fn off_for_the_session_knows_no_carrier() {
+        let mut object = [0usize; CARRIER_OFFSET / size_of::<usize>() + 2];
+        let at = object.as_mut_ptr().cast::<u8>();
+        let code = Code {
+            object: at as usize,
+            think: 0,
+        };
+        // Safety: a place inside the test's own object, here and below.
+        let set = |to: usize| unsafe { at.add(CARRIER_OFFSET).cast::<usize>().write_unaligned(to) };
+        set(0);
+        assert_eq!(unsafe { carrier_if(true, || Some(code)) }, None);
+        set(0x1234);
+        assert_eq!(unsafe { carrier_if(true, || Some(code)) }, Some(0x1234));
+        assert_eq!(unsafe { carrier_if(true, || None) }, None);
+        let looked = || panic!("off, yet it looked for the client");
+        assert_eq!(unsafe { carrier_if(false, looked) }, None);
     }
 
     #[test]

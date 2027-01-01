@@ -708,7 +708,7 @@ saved `0` (the Settings tab's `settings.cfg`, or a config) still turns it off.
 | `src/sprite_blend.rs` | `ds_view_fix_dark_sprites` | No dark, dotted crosshair and sprites after `gl_spriteblend 0` at the first sprite load (#467). Both builds; reaches sprites loaded after it is set, so it is read at start-up from `settings.cfg`. | `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` |
 | `src/strafe_twitch.rs` | `ds_player_fix_model_flicker` | An HLTV demo's strafing players' models no longer flicker round for a frame (#927). | none |
 | `src/spectator_chase_pvs.rs` | `ds_spec_fix_chase_culling` | An HLTV demo's chase cameras draw the players and models the engine culled from the map's origin (#918). | `GOLDSRC_HOOKS_CHASE_PVS=0` |
-| `src/env_models.rs` | `ds_map_fix_forcehltv_models` | A POV demo played as HLTV draws the map's own models. Whatever the cvar says, `env_models/forgotten.rs` ends the copies of them a jump back leaves, which slowed the game down (#2481). | `GOLDSRC_HOOKS_ENV_MODELS=0` |
+| `src/env_models.rs` | `ds_map_fix_forcehltv_models` | A POV demo played as HLTV draws the map's own models. | `GOLDSRC_HOOKS_ENV_MODELS=0` |
 | `src/map_old_build.rs` | `ds_map_fix_old_build` | A demo recorded on an older build of its map draws each piece it spawned, and hides what today's map no longer has (#1540). | none |
 | `src/lightmap_rebuild.rs` | `ds_map_relight_on_gamma` | PRE: a gamma change relights the map (#662). | `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` |
 | `src/anim_fix/recorded_resets.rs` | `ds_spec_skip_recorded_gun_resets` | With `ds_spec_match_pov` driving the view, the gun resets a spectator's recording holds are dropped (#1768). Read only then, so match POV switches it; `0` is for a diagnosis. | none |
@@ -725,7 +725,7 @@ No setting. The hook log names the desktop and every module it holds back.
 ### Always-on crash and load guards
 
 Each is on by default, because it only acts where the game would otherwise
-crash or load nothing. Set the variable to `0` to turn it off, where the row
+crash, load nothing or get slower. Set the variable to `0` to turn it off, where the row
 names one.
 
 | Module | Stops | Off switch |
@@ -742,6 +742,7 @@ names one.
 | `src/restart_guard.rs` | A change of video mode (Options > Video) crashing the 25th Anniversary game (#2353), or leaving the pre-Anniversary one without DoD Studio and HLAE (#2354): the engine restarts itself inside the same `hl.exe`. Its `_restart` command does nothing, and a line in the console, which is brought up to show it, says where the size is set (Studio's Configuration > Output Format) and to start the game again for anything else. | none |
 | `src/map_model_guard.rs` | `client.dll+0x4a3f0` crash as a demo's map appears: DoD draws the map's own models from the player's copy of the map, and reads the header of one that isn't loaded, as when the demo never names it (#1495). That model is left out. The hook log and `ds_debug_status` name it. | `GOLDSRC_HOOKS_MAP_MODEL_GUARD=0` |
 | `src/map_name_guard.rs` | `client.dll+0x888a9` crash when a demo ends by itself, seen in capture batches: the spectator panel asks for the map's name with no map loaded, and the client's `COM_FileBase` can write past the stack on an empty one (#1965). The panel gets an empty name instead and the batch goes on with the next demo; no code is patched (`tools/verify_map_name_guard.py`). `ds_debug_status` shows how many it answered. | `GOLDSRC_HOOKS_MAP_NAME_GUARD=0` |
+| `src/env_models/forgotten.rs` | The game getting slower with each jump back: when `InitHUD` comes again on the same level, DoD leaves the hidden entity that draws the map's own models on the engine's list and makes another, and each one draws them all (#2481). Every one but the client's own is ended, whatever `ds_map_fix_forcehltv_models` says. `ds_debug_status` shows how many. | `GOLDSRC_HOOKS_ENV_MODELS=0`, which turns the map models fix off too |
 | `src/spec_mode_guard.rs` | The same crash from a typed `spec_mode` with no map loaded (#1965). The command does nothing then and says why in the console and the hook log. | none |
 
 A crash inside the game leaves no dump, WER record or event-log entry, because

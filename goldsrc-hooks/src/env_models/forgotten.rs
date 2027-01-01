@@ -2,13 +2,19 @@
 //! over of a demo slowed the game down a little more.
 //!
 //! DoD draws a map's own models through one temp entity, the carrier (see
-//! [`super`]). `InitHUD` empties the client's pointer to it but leaves the
-//! entity on the engine's list, where it stays until the next level (measured:
-//! one more reference to its model each time), and `Think` makes a new one. A
-//! demo that goes back to its start, by a jump back or the game's own
-//! `dem_jump`, brings `InitHUD` again, so from then on every carrier draws
-//! every map model. Measured on an HLTV half (PRE): five jumps back took 519
-//! fps to 381 and the model polygons from 3864 to 16549, 2537 a jump.
+//! [`super`]). `InitHUD` empties the client's pointer to it and sets its `die`,
+//! but the entity stays on the engine's list until the next level: the loop of
+//! `HUD_TempEntUpdate` (`client+0x32282`) skips its `die` check for an effect
+//! with flag `0x100000`, which every carrier has. `Think` then makes a new one,
+//! and from then on every carrier draws every map model (measured: one more
+//! reference to the carrier's model each time).
+//!
+//! That happens whenever `InitHUD` comes again on the same level. A demo that
+//! goes back to its start, by a jump back or the game's own `dem_jump`, brings
+//! it again. A POV demo can also hold it twice, in its loading part and in its
+//! first second, as both in `test-fixtures/` do, so one may end there without
+//! any jump. Measured on an HLTV half (PRE): five jumps back took 519 fps to
+//! 381 and the model polygons from 3864 to 16549, 2537 a jump.
 //!
 //! So once the client has a new carrier, every other one on the list goes, as
 //! the client ends an effect itself: `die` -1, off the active list and onto the
@@ -40,6 +46,7 @@ struct Seen {
 
 static SEEN: Seen = Seen::new();
 static ENDED: AtomicU32 = AtomicU32::new(0);
+static LOGGED: AtomicU32 = AtomicU32::new(0);
 /// Lines written to the log before it only counts.
 const LOG_LINES: u32 = 4;
 
@@ -85,7 +92,8 @@ impl Seen {
 /// # Safety
 /// `free` and `active` are the engine's own list heads, on its thread.
 pub(crate) unsafe fn before_update(free: *mut *mut TempEntS, active: *mut *mut TempEntS) {
-    let Some(carrier) = super::carrier() else {
+    // Safety: the caller's promise.
+    let Some(carrier) = (unsafe { super::carrier() }) else {
         return;
     };
     let level = crate::hud_sprites::hud_generation();
@@ -94,8 +102,8 @@ pub(crate) unsafe fn before_update(free: *mut *mut TempEntS, active: *mut *mut T
     if ended == 0 {
         return;
     }
-    let before = ENDED.fetch_add(ended, Ordering::Relaxed);
-    if before < LOG_LINES {
+    ENDED.fetch_add(ended, Ordering::Relaxed);
+    if LOGGED.fetch_add(1, Ordering::Relaxed) < LOG_LINES {
         // Safety: a plain log line.
         unsafe {
             crate::debug::report(&format!(
