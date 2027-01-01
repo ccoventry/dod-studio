@@ -47,7 +47,7 @@ use tauri::{AppHandle, Emitter};
 #[path = "render_scan_merge.rs"]
 mod scan_merge;
 pub use scan_merge::ScanMergeSummary;
-use scan_merge::{NewJobSettings, read_scanned, take_rate};
+use scan_merge::{NewJobSettings, read_scanned, source_folder, take_rate};
 
 #[path = "render_autosave.rs"]
 mod autosave;
@@ -557,11 +557,13 @@ impl RenderManager {
 
     /// The statuses of the jobs rendering from `take_folder`: two for a take
     /// with a HUD pair, none for a take not in the list. Delete Take (#644)
-    /// refuses on these.
+    /// refuses on these. The folder can be spelled any way `folder_key` takes
+    /// for one, here and where rows are taken out.
     pub(crate) fn take_statuses(&self, take_folder: &str) -> Vec<String> {
+        let key = folder_key(take_folder);
         lock_or_recover(&self.jobs)
             .iter()
-            .filter(|j| j.clip.take_folder == take_folder)
+            .filter(|j| j.is_of_take(&key))
             .map(|j| j.settled_status().to_string())
             .collect()
     }
@@ -575,17 +577,18 @@ impl RenderManager {
         take_folder: &str,
     ) -> Result<(), String> {
         {
+            let key = folder_key(take_folder);
             let mut jobs = lock_or_recover(&self.jobs);
             let statuses: Vec<&str> = jobs
                 .iter()
-                .filter(|j| j.clip.take_folder == take_folder)
+                .filter(|j| j.is_of_take(&key))
                 .map(RenderJobRuntime::settled_status)
                 .collect();
             if let Some(refusal) = crate::take_cleanup_manager::busy_refusal(take_folder, &statuses)
             {
                 return Err(refusal);
             }
-            jobs.retain(|j| j.clip.take_folder != take_folder);
+            jobs.retain(|j| !j.is_of_take(&key));
         }
         settle_batch_state(self);
         emit_jobs_snapshot(app, &self.jobs);
@@ -603,8 +606,7 @@ impl RenderManager {
     }
 
     /// The Render tab's own spelling of a take folder, found by `folder_key`:
-    /// the scanner and the list can spell one folder differently, and the
-    /// rows are matched by their exact text.
+    /// take cleanup's own walk and the list can spell one folder differently.
     pub(crate) fn listed_take_folder(&self, key: &str) -> Option<String> {
         lock_or_recover(&self.jobs)
             .iter()
@@ -639,17 +641,18 @@ impl RenderManager {
     ) -> Result<(), String> {
         {
             let mut jobs = lock_or_recover(&self.jobs);
-            for folder in take_folders {
+            let keys: Vec<String> = take_folders.iter().map(|f| folder_key(f)).collect();
+            for (folder, key) in take_folders.iter().zip(&keys) {
                 let statuses: Vec<&str> = jobs
                     .iter()
-                    .filter(|j| &j.clip.take_folder == folder)
+                    .filter(|j| j.is_of_take(key))
                     .map(RenderJobRuntime::settled_status)
                     .collect();
                 if let Some(refusal) = crate::take_delete_manager::refusal(folder, &statuses) {
                     return Err(refusal);
                 }
             }
-            self.remove_rows(&mut jobs, |j| take_folders.contains(&j.clip.take_folder));
+            self.remove_rows(&mut jobs, |j| keys.iter().any(|key| j.is_of_take(key)));
         }
         settle_batch_state(self);
         emit_jobs_snapshot(app, &self.jobs);
@@ -828,6 +831,11 @@ fn note_frames(jobs: &Mutex<Vec<RenderJobRuntime>>, id: &str, frames: usize) {
 }
 
 impl RenderJobRuntime {
+    /// Whether its take is the one `key` (a `folder_key`) names.
+    fn is_of_take(&self, key: &str) -> bool {
+        folder_key(&self.clip.take_folder) == key
+    }
+
     /// Whether a render of this row runs, or has ended with its end not
     /// recorded yet: a render sends its last status a moment before the update
     /// that records its video, so the row reads Finished in between (#2273).
@@ -1535,7 +1543,7 @@ async fn scan_and_merge(
         crate::messages::spawn_blocking_result(tokio::task::spawn_blocking({
             let dirs = payload.render_directories.clone();
             move || {
-                let source_folders: Vec<PathBuf> = dirs.into_iter().map(PathBuf::from).collect();
+                let source_folders: Vec<PathBuf> = dirs.into_iter().map(source_folder).collect();
                 let (clip_tx, clip_rx) = std::sync::mpsc::channel();
                 let (status_tx, status_rx) = std::sync::mpsc::channel::<String>();
                 let capture_before = crate::takes_recording::look(&scan_app);

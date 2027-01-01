@@ -656,6 +656,38 @@ fn a_row_whose_render_is_still_ending_is_not_taken_out() {
     assert_eq!(row_count(&manager), 0);
 }
 
+/// Delete Take refuses a take that renders whatever way its folder is
+/// spelled: a Destination can be typed `D:/Captures`.
+#[test]
+fn a_takes_rows_are_found_by_any_spelling_of_its_folder() {
+    let (manager, _dir, _path) = recovered_manager("rm_spelling");
+    let take = r"D:\Captures\s\b\take0000";
+    {
+        let mut jobs = lock_or_recover(&manager.jobs);
+        jobs[1].clip.take_folder = take.to_string();
+        jobs[1].status = "Rendering".to_string();
+    }
+    for spelled in [
+        take,
+        r"D:/captures\s\b\take0000",
+        "D:/Captures/s/b/take0000/",
+    ] {
+        assert_eq!(manager.take_statuses(spelled), ["Rendering"], "{spelled}");
+    }
+}
+
+/// A row a scan spelled another way still finds its entry in the recovery
+/// file, or its render would be offered again after a crash.
+#[test]
+fn a_rows_recovery_entry_is_found_by_any_spelling_of_its_folder() {
+    let (manager, _dir, _path) = recovered_manager("rm_spelling_entry");
+    let mut clip = lock_or_recover(&manager.jobs)[1].clip.clone();
+    clip.take_folder = clip.take_folder.to_uppercase() + "/";
+    let mut held = lock_or_recover(&manager.render_session);
+    let session = held.as_mut().unwrap();
+    assert!(autosave::autosave_entry(session, &clip).is_some());
+}
+
 /// In that same moment the capture beside it and take cleanup still see a
 /// render: the video's size, which the room for the next clip is worked out
 /// from, isn't known yet (#2273).

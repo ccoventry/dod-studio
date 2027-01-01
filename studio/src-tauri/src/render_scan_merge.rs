@@ -17,6 +17,7 @@ use crate::take_leaving::ScanWindow;
 use lock_recover::lock_or_recover;
 use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::scanner::ClipData;
+use native::hlcr::take_cleanup::folder_key;
 use native::hlcr::take_meta::{RenderAttempt, RenderOutcome};
 use native::hlcr::take_recorded::{may_be_its_render, recorded_unix_ms};
 use native::log_markdown;
@@ -25,7 +26,7 @@ use native::sys::cloud_file::CloudCheck;
 use native::sys::file_presence::{FilePresence, FolderLook};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -46,6 +47,13 @@ pub(super) struct ScannedTake {
     /// When the scan read `history`, ms since 1970: a render started since is
     /// not in it, nor may one started just before be.
     pub history_read_unix_ms: u64,
+}
+
+/// A folder to scan, spelled as a batch spells the Destination it captures
+/// into (`patch::builder`), so its takes have the spelling their batch gave
+/// them: Destinations is a text box, and `D:/Captures` works there.
+pub(super) fn source_folder(dir: String) -> PathBuf {
+    std::path::absolute(&dir).unwrap_or_else(|_| PathBuf::from(dir))
 }
 
 /// The rate a take was captured at: its own file's, else the batch's when the
@@ -75,7 +83,7 @@ pub(super) fn read_scanned(
     clip_names: &HashMap<String, String>,
     batch_capture_fps: Option<u32>,
 ) -> (Vec<ScannedTake>, MissingFolders) {
-    let listed: HashSet<&str> = known_folders.iter().map(String::as_str).collect();
+    let listed: HashSet<String> = known_folders.iter().map(|f| folder_key(f)).collect();
     let mut cloud = CloudCheck::new();
     let scanned: Vec<ScannedTake> = clips
         .into_iter()
@@ -93,7 +101,7 @@ pub(super) fn read_scanned(
                 batch_capture_fps,
             );
             let recorded_unix_ms = listed
-                .contains(clip.take_folder.as_str())
+                .contains(&folder_key(&clip.take_folder))
                 .then(|| recorded_unix_ms(Path::new(&clip.take_folder)))
                 .flatten();
             ScannedTake {
@@ -141,10 +149,12 @@ fn still_on_disk(
         .partition(|take| Path::new(&take.clip.take_folder).is_dir());
     let mut presence = FilePresence::new();
     for take in dropped {
-        if known_folders.contains(&take.clip.take_folder)
-            && presence.look_at_folder(Path::new(&take.clip.take_folder)) == FolderLook::Gone
+        let key = folder_key(&take.clip.take_folder);
+        let listed = known_folders.iter().find(|f| folder_key(f) == key);
+        if let Some(listed) = listed
+            && presence.look_at_folder(Path::new(listed)) == FolderLook::Gone
         {
-            gone.insert(take.clip.take_folder);
+            gone.insert(listed.clone());
         }
     }
     kept
@@ -206,10 +216,16 @@ pub struct ScanMergeSummary {
     pub cancels: usize,
 }
 
-/// A row's identity across scans: its take folder and the stream of that
-/// take it renders (a take with a HUD pair is two rows).
+/// A row's identity across scans: its take folder, however it is spelled
+/// (a Destination can be typed `D:/Captures`), and the stream of that take it
+/// renders (a take with a HUD pair is two rows).
 fn identity(clip: &ClipData) -> (String, String) {
-    (clip.take_folder.clone(), attempt_stream(clip))
+    (folder_key(&clip.take_folder), attempt_stream(clip))
+}
+
+/// Whether two clips are in one take folder, however each spells it.
+fn is_same_folder(a: &ClipData, b: &ClipData) -> bool {
+    folder_key(&a.take_folder) == folder_key(&b.take_folder)
 }
 
 /// What a take keeps when its drive comes back under another letter: its take
@@ -401,11 +417,11 @@ pub(super) fn merge_scan(
     let stubs: HashSet<String> = existing
         .iter()
         .filter(|j| is_stub(&j.clip))
-        .map(|j| j.clip.take_folder.clone())
+        .map(|j| folder_key(&j.clip.take_folder))
         .collect();
     let listed = |clip: &ClipData| {
         rows.contains(&identity(clip))
-            || stubs.contains(&clip.take_folder)
+            || stubs.contains(&folder_key(&clip.take_folder))
             || leaves_out(&clip.take_folder)
     };
 
@@ -422,7 +438,7 @@ pub(super) fn merge_scan(
                     .then(|| {
                         slots.iter().position(|s| {
                             s.as_ref()
-                                .is_some_and(|s| s.clip.take_folder == job.clip.take_folder)
+                                .is_some_and(|s| is_same_folder(&s.clip, &job.clip))
                         })
                     })
                     .flatten()
@@ -437,7 +453,7 @@ pub(super) fn merge_scan(
         let moved = !job.render_in_progress()
             && found
                 .as_ref()
-                .is_some_and(|take| take.clip.take_folder != job.clip.take_folder);
+                .is_some_and(|take| !is_same_folder(&take.clip, &job.clip));
         if moved {
             summary.moved += 1;
         } else if out_of_reach {
@@ -769,6 +785,47 @@ mod tests {
         .collect();
         let (_, summary) = merge(existing, scan, &[]);
         assert_eq!(summary.pending, 3, "queued, rendering and the new row");
+    }
+
+    /// A scan walks a Destination under the name its batches capture into.
+    #[cfg(windows)]
+    #[test]
+    fn a_destination_is_scanned_as_its_batches_spell_it() {
+        for typed in [
+            r"D:\Captures",
+            "D:/Captures",
+            r"D:\\Captures",
+            r"D:\x\..\Captures",
+        ] {
+            assert_eq!(
+                source_folder(typed.to_string()).as_os_str(),
+                r"D:\Captures",
+                "{typed}"
+            );
+        }
+    }
+
+    /// A Destination typed `D:/Captures` beside takes queued by their batch's
+    /// own folder, which Windows spelled `D:\Captures`.
+    #[test]
+    fn a_take_spelled_another_way_is_the_same_row() {
+        let listed = r"D:\Captures\s\b\take0000";
+        let typed = r"D:/captures\s\b\take0000";
+        for status in ["Rendering", "Queued", "Finished"] {
+            let (rows, summary) = merge(
+                vec![row("0", listed, status)],
+                vec![scanned(typed, 120)],
+                &[],
+            );
+            assert_eq!(rows.len(), 1, "{status}");
+            assert_eq!((summary.added, summary.moved), (0, 0), "{status}");
+        }
+        let (rows, _) = merge(
+            Vec::new(),
+            vec![scanned(listed, 120), scanned(typed, 120)],
+            &[],
+        );
+        assert_eq!(rows.len(), 1, "found under both");
     }
 
     #[test]
@@ -1328,6 +1385,18 @@ mod tests {
         let known = rows.iter().map(|r| r.clip.take_folder.clone()).collect();
         let (found, missing) = read_scanned(clips, known, &HashMap::new(), None);
         merge_missing(rows, found, &missing)
+    }
+
+    /// The list's row goes whichever way the scan spelled its folder.
+    #[test]
+    fn a_take_deleted_mid_scan_is_gone_under_the_lists_spelling() {
+        let dir = crate::test_support::Scratch::new("still_on_disk_spelled");
+        let folder = dir.join("take0000").display().to_string();
+        let known = vec![format!("{folder}/")];
+        let mut gone = HashSet::new();
+        let left = still_on_disk(vec![scanned(&folder, 300)], &known, &mut gone);
+        assert!(left.is_empty());
+        assert_eq!(gone, HashSet::from([known[0].clone()]));
     }
 
     /// A scan while the take's drive is unplugged keeps its row as it is; one
