@@ -9,7 +9,7 @@ use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress
 
 use super::chain::{counted_from, in_flight, stepped_seek, steps};
 use super::rewind::{
-    FEED_CLEAR_FRAMES, feed_clear_at, recording_start, rewind_base, rewind_step, rewinds,
+    FEED_CLEAR_FRAMES, feed_clear_at, recording_start, rewind_base, rewind_step, rewinds, shortened,
 };
 use super::*;
 
@@ -227,6 +227,7 @@ pub(super) fn step(seek: &mut Pending) -> Result<bool, String> {
             Some(from) => rewound(last_frame_time, from),
             None => sent(last_frame_time, seek.last_set),
         };
+        let ready = ready && bodies::ready_to_step();
         if !ready && seek.waited < MAX_WAIT_FRAMES {
             seek.waited += 1;
             return Ok(false);
@@ -239,7 +240,9 @@ pub(super) fn step(seek: &mut Pending) -> Result<bool, String> {
         let get_now: TimeFn = slot(player, SLOT_GET_WORLD_TIME);
         let set_world_time: SetWorldTimeFn = slot(player, SLOT_SET_WORLD_TIME);
         let cleared = seek.feed.cleared >= FEED_CLEAR_FRAMES;
-        let t = match rewind_step(get_now(player), seek.target, seek.feed.at, cleared) {
+        let now = get_now(player);
+        let next = rewind_step(now, seek.target, seek.feed.at, cleared);
+        let t = match shortened(next, now, bodies::short_steps_from(seek.target)) {
             Step::To(t) => t,
             Step::ClearFeed => {
                 // The kills the steps replayed too early to still be up
@@ -258,6 +261,7 @@ pub(super) fn step(seek: &mut Pending) -> Result<bool, String> {
             }
         };
         crate::deathmsg::seek_restamp::step_to(t);
+        bodies::step_to(t);
         set_world_time(player, t, 0);
         seek.last_set = t;
     }
@@ -345,6 +349,7 @@ pub(super) fn seek(
             let mut seek = Pending::new(to, then, base);
             seek.rewind_from = Some(from);
             seek.feed.at = Some(feed_clear_at(to, crate::deathmsg::notice_lifetime()));
+            bodies::rewind(base);
             *pending = Some(seek);
             let from_where = if recording.is_some() {
                 "the first recorded frame"
@@ -375,11 +380,13 @@ pub(super) fn seek(
             // Each frame from here moves the clock one step (`step`).
             let lifetime = crate::deathmsg::notice_lifetime();
             *pending = Some(stepped_seek(to, then, now, chain, lifetime));
+            bodies::forward(now);
             return Ok(format!(
                 "{now:.2} -> {to:.2} s in steps of {STEP_SECONDS} s, emptying the kill feed on the way (demo runs {start:.2} to {end:.2})"
             ));
         }
         set_world_time(player, to, 0);
+        bodies::jump(to);
         // A follow-up still waits a frame, for the landing frame to reach
         // the client; a seek that was stepping is replaced by this one.
         *pending = then.map(|then| {
