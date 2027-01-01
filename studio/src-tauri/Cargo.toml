@@ -32,6 +32,8 @@ tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-updater = "2"
+# The `Version` that plugin's comparator gets, which it doesn't re-export (#2163).
+semver = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 url = "2"

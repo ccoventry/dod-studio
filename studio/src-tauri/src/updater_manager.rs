@@ -1,5 +1,6 @@
 use crate::download_progress::DownloadMeter;
 use lock_recover::lock_or_recover;
+use semver::Version;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -17,13 +18,81 @@ const STABLE_ENDPOINT: &str =
 const EXPERIMENTAL_ENDPOINT: &str =
     "https://github.com/ccoventry/dod-studio/releases/download/experimental-latest/latest.json";
 
-fn endpoint_for_channel(channel: &str) -> Result<url::Url, String> {
+/// An update channel, parsed once from the IPC string the check is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Channel {
+    Stable,
+    Experimental,
+}
+
+impl Channel {
+    fn parse(channel: &str) -> Result<Self, String> {
+        match channel {
+            "experimental" => Ok(Self::Experimental),
+            "stable" => Ok(Self::Stable),
+            other => Err(crate::messages::unknown_update_channel(other)),
+        }
+    }
+
+    /// The channel's name as the settings and the activity log spell it.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Experimental => "experimental",
+            Self::Stable => "stable",
+        }
+    }
+}
+
+fn endpoint_for_channel(channel: Channel) -> Result<url::Url, String> {
     let raw = match channel {
-        "experimental" => EXPERIMENTAL_ENDPOINT,
-        "stable" => STABLE_ENDPOINT,
-        other => return Err(crate::messages::unknown_update_channel(other)),
+        Channel::Experimental => EXPERIMENTAL_ENDPOINT,
+        Channel::Stable => STABLE_ENDPOINT,
     };
     url::Url::parse(raw).map_err(crate::messages::invalid_updater_endpoint_url)
+}
+
+/// What a check makes of the release a channel's manifest names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Offer {
+    /// Offered as an update.
+    Offered,
+    /// The running version, so there is nothing to offer.
+    UpToDate,
+    /// Lower than the running version: refused, so an older signed release's
+    /// manifest can't roll a user back (#2163).
+    OlderRefused,
+}
+
+/// What `remote` is to the running `current`, checked on `channel`. Only a
+/// higher version is offered (#2163), but for one way back: an experimental
+/// build checking Stable gets the stable release, whose number is usually the
+/// lower one. Experimental builds carry a `-<run number>` suffix
+/// (release_experimental.yml) and stable ones never do (release_stable.yml
+/// refuses a suffix), so the running build's own channel shows in its version.
+fn update_offer(channel: Channel, current: &Version, remote: &Version) -> Offer {
+    let back_to_stable = channel == Channel::Stable && !current.pre.is_empty();
+    if remote == current {
+        Offer::UpToDate
+    } else if back_to_stable || remote > current {
+        Offer::Offered
+    } else {
+        Offer::OlderRefused
+    }
+}
+
+/// Whether the check takes `remote` as an update ([`update_offer`]).
+fn is_offered(channel: Channel, current: &Version, remote: &Version) -> bool {
+    let offer = update_offer(channel, current, remote);
+    if offer == Offer::OlderRefused {
+        // The check then reports "up to date"; this line keeps the refused
+        // manifest, the sign of an attempted rollback.
+        native::log_markdown(&crate::messages::update::older_update_refused(
+            channel.name(),
+            remote,
+            current,
+        ));
+    }
+    offer == Offer::Offered
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -62,7 +131,8 @@ pub async fn check_for_update(
     state: tauri::State<'_, UpdaterState>,
     channel: String,
 ) -> Result<Option<UpdateInfo>, String> {
-    let endpoint = endpoint_for_channel(&channel)?;
+    let channel = Channel::parse(&channel)?;
+    let endpoint = endpoint_for_channel(channel)?;
     let quitting = app.clone();
     let updater = app
         .updater_builder()
@@ -79,21 +149,23 @@ pub async fn check_for_update(
         })
         .endpoints(vec![endpoint])
         .map_err(crate::messages::failed_to_set_updater_endpoint)?
-        // Default semver comparison only offers upgrades, but a channel is a
-        // deliberate choice, not a version target — switching from
-        // experimental back to stable is a legitimate "downgrade"
-        // (experimental's version number is always ahead) that should still
-        // be offered, not silently blocked.
-        .version_comparator(|current, remote| remote.version != current)
+        // A debug build only reports what is published (`refuse_debug_build`),
+        // whatever its own placeholder version is.
+        .version_comparator(move |current, remote| {
+            cfg!(debug_assertions) || is_offered(channel, &current, &remote.version)
+        })
         .build()
         .map_err(crate::messages::failed_to_build_updater)?;
 
     let update = updater.check().await.map_err(|e| {
-        native::log_markdown(&crate::messages::update::update_check_failed(&channel, &e));
+        native::log_markdown(&crate::messages::update::update_check_failed(
+            channel.name(),
+            &e,
+        ));
         e.to_string()
     })?;
     native::log_markdown(&crate::messages::update::update_check_result(
-        &channel,
+        channel.name(),
         update
             .as_ref()
             .map(|u| (u.current_version.as_str(), u.version.as_str())),
@@ -421,6 +493,110 @@ mod pending_update_tests {
         assert_eq!(pending_update(&slot), Some("v0.3.0"));
         assert_eq!(pending_update(&slot), Some("v0.3.0"));
         assert_eq!(pending_update(&Mutex::new(None::<&str>)), None);
+    }
+}
+
+#[cfg(test)]
+mod update_offer_tests {
+    use super::{Channel, Offer, is_offered, update_offer};
+    use semver::Version;
+
+    /// What a check on `channel` makes of `remote` while `current` runs, from
+    /// real version strings; `is_offered`, which the check calls, must agree.
+    fn offer(channel: Channel, current: &str, remote: &str) -> Offer {
+        let current = Version::parse(current).unwrap();
+        let remote = Version::parse(remote).unwrap();
+        let offer = update_offer(channel, &current, &remote);
+        assert_eq!(
+            is_offered(channel, &current, &remote),
+            offer == Offer::Offered
+        );
+        offer
+    }
+
+    #[test]
+    fn a_later_experimental_build_is_offered_on_experimental() {
+        assert_eq!(
+            offer(Channel::Experimental, "0.2.2-23", "0.2.2-24"),
+            Offer::Offered
+        );
+    }
+
+    #[test]
+    fn an_earlier_experimental_build_is_refused_on_experimental() {
+        assert_eq!(
+            offer(Channel::Experimental, "0.2.2-23", "0.2.2-22"),
+            Offer::OlderRefused
+        );
+        assert_eq!(
+            offer(Channel::Experimental, "0.2.2-23", "0.2.1-40"),
+            Offer::OlderRefused
+        );
+    }
+
+    #[test]
+    fn a_higher_stable_release_is_offered_on_stable() {
+        assert_eq!(offer(Channel::Stable, "0.2.0", "0.2.1"), Offer::Offered);
+    }
+
+    #[test]
+    fn an_older_stable_release_is_refused_on_stable() {
+        assert_eq!(
+            offer(Channel::Stable, "0.2.1", "0.2.0"),
+            Offer::OlderRefused
+        );
+    }
+
+    #[test]
+    fn the_running_version_is_up_to_date_on_either_channel() {
+        assert_eq!(offer(Channel::Stable, "0.2.1", "0.2.1"), Offer::UpToDate);
+        assert_eq!(
+            offer(Channel::Experimental, "0.2.2-23", "0.2.2-23"),
+            Offer::UpToDate
+        );
+    }
+
+    /// Experimental's number is ahead of stable's, so going back to stable
+    /// is a lower version, offered because the channel changed.
+    #[test]
+    fn an_experimental_build_checking_stable_is_offered_the_lower_release() {
+        assert_eq!(offer(Channel::Stable, "0.2.2-23", "0.2.1"), Offer::Offered);
+    }
+
+    /// Stable 0.3.0 was newer than the experimental 0.3.0-27 out with it:
+    /// picking Experimental waits for a build above the running version.
+    #[test]
+    fn a_stable_build_checking_experimental_is_offered_only_a_newer_build() {
+        assert_eq!(
+            offer(Channel::Experimental, "0.3.0", "0.3.1-28"),
+            Offer::Offered
+        );
+        for older in ["0.3.0-27", "0.2.2-40"] {
+            assert_eq!(
+                offer(Channel::Experimental, "0.3.0", older),
+                Offer::OlderRefused,
+                "{older}"
+            );
+        }
+    }
+
+    /// A pre-release sorts below its plain version, and run numbers compare
+    /// as numbers: the order the experimental rule relies on.
+    #[test]
+    fn semver_puts_a_run_number_below_its_plain_version_and_in_order() {
+        let v = |s: &str| Version::parse(s).unwrap();
+        assert!(v("0.2.2-23") < v("0.2.2-24"));
+        assert!(v("0.2.2-24") < v("0.2.2"));
+        assert!(v("0.2.2-9") < v("0.2.2-10"));
+    }
+
+    #[test]
+    fn only_the_two_channels_parse() {
+        assert_eq!(Channel::parse("stable"), Ok(Channel::Stable));
+        assert_eq!(Channel::parse("experimental"), Ok(Channel::Experimental));
+        assert!(Channel::parse("beta").is_err());
+        assert_eq!(Channel::Experimental.name(), "experimental");
+        assert_eq!(Channel::Stable.name(), "stable");
     }
 }
 

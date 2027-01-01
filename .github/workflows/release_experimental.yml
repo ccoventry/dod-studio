@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version this build is heading toward (e.g. 0.11.0 — no leading 'v'); the actual build gets '-<run number>' appended so it always compares as newer than the last experimental build and never collides with a stable release of the same number."
+        description: "Version this build is heading toward (e.g. 0.11.0 — no leading 'v'); never lower than the last experimental build's; the actual build gets '-<run number>' appended so it compares as newer than that build and never collides with a stable release of the same number."
         required: true
       branch:
         description: "Branch to build: dev, or that version's release branch (e.g. release/0.11.0)."
@@ -23,6 +23,12 @@ permissions:
   contents: write
   pull-requests: read # release_notes.py reads the merged PRs' bodies
   checks: read # require_ci_passed.py reads CI's check runs
+
+# One run at a time: a second run compares its version with the release only
+# once the first has published, so the lower one can't replace the higher (#2163).
+concurrency:
+  group: release-experimental
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -89,6 +95,67 @@ jobs:
         run: |
           if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Version '${RELEASE_VERSION}' is not X.Y.Z (digits only, no leading 'v')"
+            exit 1
+          fi
+          # A number typed too high (0.31.0 for 0.3.1) can't be taken back:
+          # Studio then refuses every release up to it (#2163). So only the X.Y
+          # the branch's Cargo.toml sets, or the next minor, for a build of dev
+          # before its bump.
+          LINE=$(grep -m1 '^version = ' studio/src-tauri/Cargo.toml | sed -E 's/version = "([0-9]+\.[0-9]+)\..*/\1/')
+          NEXT_LINE="${LINE%.*}.$(( ${LINE#*.} + 1 ))"
+          TYPED="${RELEASE_VERSION%.*}"
+          if [ "$TYPED" != "$LINE" ] && [ "$TYPED" != "$NEXT_LINE" ]; then
+            echo "::error::Version ${RELEASE_VERSION} is neither ${LINE}.Z, the line studio/src-tauri/Cargo.toml sets on this branch, nor ${NEXT_LINE}.Z. Check the number, or bump Cargo.toml first."
+            exit 1
+          fi
+
+      # Studio offers only a higher version on the build's own channel (#2163),
+      # so a build below the one experimental users run would never reach them:
+      # it must be above the current experimental release's version, when there
+      # is one. That is in its latest.json; a run that died while uploading may
+      # have left none, so its name, which says it too, stands in. Before
+      # anything is built.
+      - name: Check the version is above the current experimental release
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ github.event.inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          EXPERIMENTAL_VERSION="${RELEASE_VERSION}-${GITHUB_RUN_NUMBER}"
+          # Asked of the REST API, since `gh release view` can say "release not
+          # found" for a lookup that failed; only a 404 means there is none.
+          # No slash before `repos`: Git Bash would rewrite it to a path.
+          if FOUND=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/experimental-latest" \
+              --jq '.name' 2>&1); then
+            MANIFEST=$(gh release download experimental-latest --pattern latest.json --output -) || MANIFEST=""
+            # Both are X.Y.Z-N with a numeric N, where semver's order is the
+            # order of the four numbers.
+            NEXT="$EXPERIMENTAL_VERSION" NAME="$FOUND" node -e "
+              const parts = (v) => /^(\d+)\.(\d+)\.(\d+)-(\d+)$/.exec(v)?.slice(1).map(Number);
+              let version = '';
+              try { version = String(JSON.parse(require('fs').readFileSync(0, 'utf8')).version); } catch {}
+              if (!parts(version)) version = /^DoD Studio (\S+) \(experimental\)$/.exec(process.env.NAME)?.[1] ?? '';
+              const next = parts(process.env.NEXT);
+              const current = parts(version);
+              if (!current) {
+                console.log('::error::Could not read which version experimental-latest is, from its latest.json or its name (' + process.env.NAME + '). Run this again; if it stays, delete that release and its tag, and enter a version at least as high as it had.');
+                process.exit(1);
+              }
+              const i = next.findIndex((n, k) => n !== current[k]);
+              if (i < 0) {
+                console.log('::error::' + version + ' is published already, by this run: start a new run instead of re-running this one.');
+                process.exit(1);
+              }
+              if (next[i] < current[i]) {
+                console.log('::error::' + process.env.NEXT + ' is not above the current experimental release, ' + version + ': Studio would never offer it to experimental users. Enter a version at least as high as the current one.');
+                process.exit(1);
+              }
+            " <<< "$MANIFEST"
+          elif [[ "$FOUND" == *"(HTTP 404)"* ]]; then
+            # A run that failed after the delete step below leaves none either.
+            echo "::warning::No experimental-latest release to compare ${EXPERIMENTAL_VERSION} with. If one was published before and a later run failed, this version must be at least as high as that one's, or its users are never offered this build."
+          else
+            echo "::error::Could not look up experimental-latest: ${FOUND}"
             exit 1
           fi
 
