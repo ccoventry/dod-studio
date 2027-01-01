@@ -767,9 +767,9 @@ fn pinned_review_done_in(text: &str) -> bool {
 impl AppSettings {
     pub fn load_or_default() -> Self {
         let path = settings_path();
-        use crate::settings_load::{Loaded, fresh_after_unreadable, read_file};
+        use crate::settings_load::{Loaded, fresh_after_unreadable, fresh_without_file, read_file};
         let mut settings = match read_file(&path) {
-            Loaded::Missing => return Self::default(),
+            Loaded::Missing => return fresh_without_file(),
             Loaded::Unreadable(line) => {
                 native::log_markdown(&line);
                 return fresh_after_unreadable();
@@ -813,7 +813,12 @@ impl AppSettings {
         // A failed copy is logged and the save goes ahead: losing the copy
         // is better than losing the change.
         let set_aside = if self.kept.reset_copy_is_due() {
-            backup::set_aside_before_reset(path, version)
+            let theirs = if self.kept.wrote(&on_disk) {
+                &[]
+            } else {
+                on_disk.as_slice()
+            };
+            backup::keep_from_reset(path, theirs, version)
         } else {
             backup::set_aside_if_dropped(path, &on_disk, version)
         };

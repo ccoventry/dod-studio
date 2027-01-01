@@ -22,6 +22,35 @@ const VERSION: u32 = 1;
 /// One writer at a time: each update reads, changes and rewrites the file.
 static LOCK: Mutex<()> = Mutex::new(());
 
+/// [`LOCK`] for another Studio's updates: the lock file beside the library at
+/// `path`, held until dropped, or the later of two would write over a mark the
+/// other just made. `None` when it can't be had: this update goes on, as the
+/// marks matter more than a second window.
+fn hold_from_other_studios(path: &Path) -> Option<std::fs::File> {
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_extension("lock"));
+    let locked = file.and_then(|file| file.lock().map(|()| file));
+    locked
+        .inspect_err(|e| native::log_markdown(&crate::messages::review_library_not_locked(path, e)))
+        .ok()
+}
+
+/// Reads the library at `path`, lets `change` change it and, when that answers
+/// true, writes it.
+fn update(path: &Path, change: impl FnOnce(&mut Library) -> bool) -> Result<(), String> {
+    let _guard = lock_or_recover(&LOCK);
+    let _others = hold_from_other_studios(path);
+    let mut library = read(path)?;
+    if change(&mut library) {
+        write(path, &library)?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Library {
     #[serde(default)]
@@ -135,11 +164,10 @@ pub async fn review_library_update(
     changes: BTreeMap<String, Option<Value>>,
 ) -> Result<(), String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let _guard = lock_or_recover(&LOCK);
-        let path = library_path();
-        let mut library = read(&path)?;
-        apply_update(&mut library, &key, &name, changes);
-        write(&path, &library)
+        update(&library_path(), |library| {
+            apply_update(library, &key, &name, changes);
+            true
+        })
     }))
     .await
 }
@@ -177,17 +205,11 @@ pub fn carry_marks(pairs: &[(String, String)]) -> Result<(), String> {
     if pairs.is_empty() {
         return Ok(());
     }
-    let _guard = lock_or_recover(&LOCK);
-    let path = library_path();
-    let mut library = read(&path)?;
-    let mut changed = false;
-    for (from, to) in pairs {
-        changed |= carry_marks_in(&mut library, from, to);
-    }
-    if changed {
-        write(&path, &library)?;
-    }
-    Ok(())
+    update(&library_path(), |library| {
+        pairs.iter().fold(false, |changed, (from, to)| {
+            carry_marks_in(library, from, to) || changed
+        })
+    })
 }
 
 #[cfg(test)]
@@ -275,8 +297,36 @@ mod tests {
         assert_eq!(got.keys().collect::<Vec<_>>(), ["k2"]);
     }
 
-    /// [`LOCK`] doesn't hold another Studio's save: this one's must not
-    /// write into it, or whichever ends first puts half of each in place.
+    #[test]
+    fn an_update_waits_for_another_studios() {
+        let dir = Scratch::new("review_library_other_studio");
+        let path = dir.path().join(FILE);
+        let mark = |library: &mut Library, demo: &str| {
+            apply_update(
+                library,
+                demo,
+                "a.dem",
+                changes(&[("0#1#2", Some(json!({"curation": "Keep"})))]),
+            );
+            true
+        };
+        // The other Studio has read the library and not written it yet.
+        let theirs = hold_from_other_studios(&path).unwrap();
+        let mut their_library = read(&path).unwrap();
+        std::thread::scope(|s| {
+            let ours = s.spawn(|| update(&path, |library| mark(library, "ours")));
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            mark(&mut their_library, "theirs");
+            write(&path, &their_library).unwrap();
+            drop(theirs);
+            ours.join().unwrap().unwrap();
+        });
+        let keys: Vec<String> = read(&path).unwrap().demos.into_keys().collect();
+        assert_eq!(keys, ["ours", "theirs"]);
+    }
+
+    /// Two saves at once, where the lock couldn't be had: this one's must not
+    /// write into the other's, or whichever ends first puts half of each in place.
     #[test]
     fn a_save_leaves_another_studios_half_written_one_alone() {
         let dir = Scratch::new("review_library_two_studios");

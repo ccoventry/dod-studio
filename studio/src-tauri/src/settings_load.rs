@@ -47,10 +47,10 @@ fn read_patiently(
 pub(crate) fn read_file(path: &Path) -> Loaded {
     let bytes = match read_patiently(|| fs::read(path), || std::thread::sleep(READ_GAP)) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Loaded::Missing,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Loaded::Missing,
         // Not readable at all: the save's copy reads the file the same way,
         // so it makes none.
-        Err(e) => return Loaded::Unreadable(msg::file_unreadable_reset(path, e, None)),
+        Err(e) => return Loaded::Unreadable(unreadable(path, e, None)),
     };
     if let Some(settings) = std::str::from_utf8(&bytes)
         .ok()
@@ -60,11 +60,19 @@ pub(crate) fn read_file(path: &Path) -> Loaded {
     }
     let copy = crate::settings_backup::copied_as_unreadable(&bytes)
         .then(|| crate::settings_backup::unreadable_copy(path));
-    Loaded::Unreadable(msg::file_unreadable_reset(
+    Loaded::Unreadable(unreadable(
         path,
         msg::NOT_A_SETTINGS_OBJECT,
         copy.as_deref(),
     ))
+}
+
+/// The log line for a file that can't be read, with the copy that still holds
+/// the user's settings.
+fn unreadable(path: &Path, why: impl std::fmt::Display, copy: Option<&Path>) -> String {
+    use crate::settings_backup::{last_good_copy, this_version};
+    let last_good = last_good_copy(path, &this_version()).ok().flatten();
+    msg::file_unreadable_reset(path, why, copy, last_good.as_deref())
 }
 
 /// What stands in for saved settings that can't be read: a fresh install's,
@@ -86,6 +94,15 @@ pub(crate) fn defaults_for_existing_install() -> AppSettings {
 pub(crate) fn fresh_after_unreadable() -> AppSettings {
     let mut settings = defaults_for_existing_install();
     settings.kept.mark_reset();
+    settings
+}
+
+/// A fresh install's settings, for a start with no settings file. Studio may
+/// have run here before all the same (a virus scanner took the file, or the
+/// user removed it), so a copy beside it is kept from the first save.
+pub(crate) fn fresh_without_file() -> AppSettings {
+    let mut settings = AppSettings::default();
+    settings.kept.mark_copy_due();
     settings
 }
 
@@ -120,6 +137,26 @@ mod tests {
         let (answer, waits) = read_with(&[held(), held(), held(), held(), held()]);
         assert_eq!(answer.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(waits, READ_TRIES - 1);
+    }
+
+    /// A real hold: Windows refuses the read while the file is open with no
+    /// sharing, which is no `PermissionDenied`.
+    #[cfg(windows)]
+    #[test]
+    fn a_settings_file_held_for_a_moment_is_read() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = crate::test_support::Scratch::new("settings_held_for_a_moment");
+        let path = dir.path().join("settings.json");
+        fs::write(&path, r#"{"language": "de"}"#).unwrap();
+        let mut alone = fs::OpenOptions::new();
+        let held = alone.read(true).share_mode(0).open(&path).unwrap();
+        assert!(fs::read(&path).is_err(), "the file is held");
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(READ_GAP * 3 / 2);
+            drop(held);
+        });
+        assert!(matches!(read_file(&path), Loaded::Read(_)));
+        holder.join().unwrap();
     }
 
     #[test]

@@ -57,7 +57,20 @@ impl KeptFields {
     /// Marks these settings as standing in for a file that couldn't be read.
     pub fn mark_reset(&mut self) {
         self.reset = true;
+        self.mark_copy_due();
+    }
+
+    /// Marks these settings as not the user's last ones, which a copy may
+    /// still hold, with nothing to tell the player: there is no settings file,
+    /// as on a new install.
+    pub fn mark_copy_due(&mut self) {
         self.reset_copy_due = true;
+    }
+
+    /// Whether `on_disk` is what these settings were last saved as.
+    pub fn wrote(&self, on_disk: &[u8]) -> bool {
+        !self.raw.is_empty()
+            && serde_json::from_slice::<Map<String, Value>>(on_disk).is_ok_and(|m| m == self.raw)
     }
 
     /// Whether the next save still has this version's copy to keep from these

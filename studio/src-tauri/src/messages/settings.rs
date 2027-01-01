@@ -58,7 +58,13 @@ pub const HINTS_FOLLOW_AH: &str = "[settings] Told the user once: ds_hud_hide_hi
 /// Studio starts with a fresh install's settings (#1820), except that it does
 /// not finish clips by itself (#440). `copy` is where the
 /// next save copies the file first, when it does; else that save replaces it.
-pub fn file_unreadable_reset(path: &Path, why: impl Display, copy: Option<&Path>) -> String {
+/// `last_good` is the copy Studio made of it at an earlier save, if any.
+pub fn file_unreadable_reset(
+    path: &Path,
+    why: impl Display,
+    copy: Option<&Path>,
+    last_good: Option<&Path>,
+) -> String {
     let keep = match copy {
         Some(copy) => format!(
             "it is copied to {} before Studio next saves the settings",
@@ -67,8 +73,14 @@ pub fn file_unreadable_reset(path: &Path, why: impl Display, copy: Option<&Path>
         None => "copy it somewhere now to keep it: Studio's next save of the settings replaces it"
             .to_string(),
     };
+    let last_good = last_good.map_or_else(String::new, |copy| {
+        format!(
+            " Your settings as Studio last saved them are in {}, kept under a `before-reset` name once it saves again.",
+            copy.display()
+        )
+    });
     format!(
-        "⚠️ **Settings** — {} couldn't be read ({why}), so Studio started with a new install's settings, but leaves finishing clips off and render colours as in older versions; {keep}.",
+        "⚠️ **Settings** — {} couldn't be read ({why}), so Studio started with a new install's settings, but leaves finishing clips off and render colours as in older versions; {keep}.{last_good}",
         path.display()
     )
 }
@@ -132,12 +144,25 @@ pub fn copy_set_aside(aside: &Path) -> String {
     )
 }
 
-/// This version's copy, kept from the save of a reset's settings.
+/// The newest copy of the settings, kept from the save of the settings that
+/// stand in for a file that couldn't be read.
 pub fn copy_kept_from_reset(aside: &Path) -> String {
     format!(
-        "[settings] The settings file couldn't be read when Studio started: kept your settings as this version last saved them as {}",
+        "[settings] Studio started without a settings file it could read: its last copy of the settings is kept as {}",
         aside.display()
     )
+}
+
+/// The settings file itself, whole again by the save that replaces it.
+pub fn file_kept_from_reset(aside: &Path) -> String {
+    format!(
+        "[settings] The settings file that couldn't be read when Studio started can be read now: kept as {} before this save replaces it",
+        aside.display()
+    )
+}
+
+pub fn copy_not_read(copy: &Path, err: impl Display) -> String {
+    format!("couldn't look at {}: {err}", copy.display())
 }
 
 pub fn copy_not_written(copy: &Path, err: impl Display) -> String {

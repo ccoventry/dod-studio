@@ -10,10 +10,13 @@
 //!   the save refreshes the copy; `n` counts up, and the last three per
 //!   version stay, so going back down twice keeps the full one. When the
 //!   move fails, that save leaves the copy as it is.
-//! - `settings.<version>.before-reset.<n>.json`: that copy as it was when
-//!   Studio started with a settings file it couldn't read, and so on a new
-//!   install's settings (#1820): moved aside before their first save, or the
-//!   copy would hold them too and nothing would hold the user's.
+//! - `settings.<version>.before-reset.<n>.json`: the user's settings from
+//!   before Studio started with no settings file it could read, and so on a
+//!   new install's settings (#1820), which the first save would put over this
+//!   version's copy too. That copy, or the newest version's when this one has
+//!   none yet; and the file itself when it is whole again by that save and not
+//!   the same. The first of them and the newest two stay: the first is the one
+//!   with the user's settings when resets follow each other.
 //! - `settings.older.json`: the file a build from before the stamp wrote,
 //!   copied before this build first saves over it. Never replaced by a
 //!   later such file that lacks a field it has, so it stays the first one.
@@ -40,14 +43,16 @@ pub const SAVED_BY: &str = "saved_by_version";
 const OLDER: &str = "older";
 /// The copy of a file that isn't a JSON object.
 const UNREADABLE: &str = "unreadable";
-/// What a copy set aside before a reset's first save is named for, where
-/// another version's name goes.
+/// What a copy kept from a reset is named for, where another version's name
+/// goes.
 const RESET: &str = "reset";
 
 /// How many version copies stay.
 const KEEP: usize = 3;
 /// How many set-aside copies stay per version.
 const KEEP_ASIDES: usize = 3;
+/// How many copies kept from resets stay per version beside the first one.
+const KEEP_RESETS: usize = 2;
 
 /// This build's version, as the release workflows set it in Cargo.toml. A
 /// debug build says `-dev`, so a local build and an installed one of the
@@ -99,23 +104,57 @@ pub fn set_aside_if_dropped(path: &Path, on_disk: &[u8], version: &str) -> Resul
     }
     let own = copy_path(path, &file_safe(version));
     if drops_a_field(&map, &own) {
-        let aside = move_aside(path, &own, version, saved_by.unwrap_or(OLDER))?;
-        native::log_markdown(&msg::copy_set_aside(&aside));
+        move_aside(path, &own, version, saved_by.unwrap_or(OLDER))?;
     }
     Ok(())
 }
 
-/// Before `version` first saves the settings that stand in for a file it
-/// couldn't read: sets this version's copy, the last one with the user's own,
-/// aside. An error means the copy wasn't moved, and this save must not
-/// refresh it.
-pub fn set_aside_before_reset(path: &Path, version: &str) -> Result<(), String> {
+/// The copy beside `path` that holds the user's settings when the file can't
+/// be read: `version`'s, else the newest version's.
+pub fn last_good_copy(path: &Path, version: &str) -> Result<Option<PathBuf>, String> {
     let own = copy_path(path, &file_safe(version));
-    if !own.exists() {
-        return Ok(());
+    match own.try_exists() {
+        Ok(true) => Ok(Some(own)),
+        Ok(false) => Ok(version_copies(path).into_iter().next().map(|c| c.path)),
+        Err(e) => Err(msg::copy_not_read(&own, e)),
     }
-    let aside = move_aside(path, &own, version, RESET)?;
-    native::log_markdown(&msg::copy_kept_from_reset(&aside));
+}
+
+/// Before `version` saves the settings that stand in for a file it couldn't
+/// read: keeps the user's own from that save. `on_disk` is the file now, when
+/// it isn't what this Studio saved itself. An error means this version's copy
+/// is still in the way, and this save must not refresh it.
+pub fn keep_from_reset(path: &Path, on_disk: &[u8], version: &str) -> Result<(), String> {
+    let good = last_good_copy(path, version)?;
+    let same = |copy: &PathBuf| fs::read(copy).is_ok_and(|b| as_object(&b) == as_object(on_disk));
+    let keeps_file = as_object(on_disk).is_some() && !good.as_ref().is_some_and(same);
+    if let Some(good) = good {
+        let aside = next_aside(path, version, RESET);
+        // The newest version's copy stays where it is, for that version. This
+        // one's is copied too when a program that reads it stops the move.
+        let moved =
+            good == copy_path(path, &file_safe(version)) && fs::rename(&good, &aside).is_ok();
+        if !moved {
+            fs::copy(&good, &aside).map_err(|e| msg::copy_not_written(&aside, e))?;
+        }
+        native::log_markdown(&msg::copy_kept_from_reset(&aside));
+    }
+    if keeps_file {
+        let aside = next_aside(path, version, RESET);
+        // An object above, so the text is UTF-8. A failure is no reason to
+        // keep this version's copy, already out of the way, from this save.
+        native::log_markdown(
+            &match replace_file(&aside, &String::from_utf8_lossy(on_disk)) {
+                Ok(()) => msg::file_kept_from_reset(&aside),
+                Err(e) => msg::backup_failed(e),
+            },
+        );
+    }
+    let kept = asides(path, version, Aside::Reset);
+    let between = kept.len().saturating_sub(KEEP_RESETS + 1);
+    for (_, old) in kept.into_iter().skip(KEEP_RESETS).take(between) {
+        remove_logged(&old);
+    }
     Ok(())
 }
 
@@ -155,26 +194,47 @@ pub fn before_save(path: &Path, on_disk: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Moves `own` to the version's next set-aside copy, then removes its
-/// set-aside copies beyond the last [`KEEP_ASIDES`]. Returns where it went.
-/// Nothing is removed when the move fails.
-fn move_aside(path: &Path, own: &Path, version: &str, other: &str) -> Result<PathBuf, String> {
-    let next = asides(path, version).first().map_or(1, |(n, _)| n + 1);
-    let aside = path.with_file_name(format!(
+/// Where `version`'s next set-aside copy goes, named for `other`.
+fn next_aside(path: &Path, version: &str, other: &str) -> PathBuf {
+    let next = asides(path, version, Aside::Any)
+        .first()
+        .map_or(1, |(n, _)| n + 1);
+    path.with_file_name(format!(
         "{}{}.{next}.json",
         aside_prefix(version),
         file_safe(other)
-    ));
-    fs::rename(own, &aside).map_err(|e| msg::copy_not_written(&aside, e))?;
-    for (_, old) in asides(path, version).into_iter().skip(KEEP_ASIDES) {
-        remove_logged(&old);
-    }
-    Ok(aside)
+    ))
 }
 
-/// `version`'s set-aside copies beside `settings`, newest (highest `n`)
-/// first. Only files: a folder of that name is no copy.
-fn asides(settings: &Path, version: &str) -> Vec<(u64, PathBuf)> {
+/// Moves `own` to the version's next set-aside copy, then removes its
+/// set-aside copies beyond the last [`KEEP_ASIDES`]. Nothing is removed
+/// when the move fails.
+fn move_aside(path: &Path, own: &Path, version: &str, other: &str) -> Result<(), String> {
+    let aside = next_aside(path, version, other);
+    fs::rename(own, &aside).map_err(|e| msg::copy_not_written(&aside, e))?;
+    native::log_markdown(&msg::copy_set_aside(&aside));
+    for (_, old) in asides(path, version, Aside::OtherVersion)
+        .into_iter()
+        .skip(KEEP_ASIDES)
+    {
+        remove_logged(&old);
+    }
+    Ok(())
+}
+
+/// Which set-aside copies [`asides`] lists.
+#[derive(Clone, Copy, PartialEq)]
+enum Aside {
+    Any,
+    /// Set aside after another version saved the file.
+    OtherVersion,
+    /// Kept from a reset.
+    Reset,
+}
+
+/// `version`'s set-aside copies of a kind beside `settings`, newest (highest
+/// `n`) first. Only files: a folder of that name is no copy.
+fn asides(settings: &Path, version: &str, kind: Aside) -> Vec<(u64, PathBuf)> {
     let Some(dir) = settings.parent() else {
         return Vec::new();
     };
@@ -187,8 +247,11 @@ fn asides(settings: &Path, version: &str) -> Vec<(u64, PathBuf)> {
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
-            let n = aside_number(name.strip_prefix(&prefix)?)?;
-            Some((n, e.path()))
+            let rest = name.strip_prefix(&prefix)?;
+            let n = aside_number(rest)?;
+            let is_reset = rest.strip_prefix(RESET).is_some_and(|r| r.starts_with('.'));
+            let wanted = kind == Aside::Any || is_reset == (kind == Aside::Reset);
+            wanted.then(|| (n, e.path()))
         })
         .collect();
     found.sort_by_key(|f| std::cmp::Reverse(f.0));
@@ -286,7 +349,7 @@ fn written_copy(path: &Path) -> Option<String> {
 
 /// Removes `version`'s set-aside copies but `spare`, logging each.
 fn remove_asides(settings: &Path, version: &str, spare: Option<&Path>) {
-    for (_, aside) in asides(settings, version) {
+    for (_, aside) in asides(settings, version, Aside::Any) {
         if Some(aside.as_path()) != spare {
             remove_logged(&aside);
         }
@@ -300,28 +363,45 @@ fn remove_logged(path: &Path) {
     }
 }
 
+/// A version copy this code wrote.
+struct VersionCopy {
+    saved_at: std::time::SystemTime,
+    path: PathBuf,
+    version: String,
+}
+
+/// The version copies beside `settings`, newest first.
+fn version_copies(settings: &Path) -> Vec<VersionCopy> {
+    let Some(Ok(entries)) = settings.parent().map(fs::read_dir) else {
+        return Vec::new();
+    };
+    let mut copies: Vec<VersionCopy> = entries
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            Some(VersionCopy {
+                version: written_copy(&path)?,
+                saved_at: e.metadata().ok()?.modified().ok()?,
+                path,
+            })
+        })
+        .collect();
+    copies.sort_by_key(|c| std::cmp::Reverse(c.saved_at));
+    copies
+}
+
 /// Keeps the newest [`KEEP`] version copies beside `settings`, each with
 /// its set-aside copies; `just_made` and the newest set-aside copy of all
 /// always stay. Each removal, or a failed
 /// one, is logged.
 fn trim_copies(settings: &Path, just_made: &Path) {
-    let Some(dir) = settings.parent() else { return };
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut copies: Vec<(std::time::SystemTime, PathBuf, String)> = entries
-        .flatten()
-        .filter(|e| e.path() != just_made)
-        .filter_map(|e| {
-            let version = written_copy(&e.path())?;
-            Some((e.metadata().ok()?.modified().ok()?, e.path(), version))
-        })
-        .collect();
-    copies.sort_by_key(|c| std::cmp::Reverse(c.0));
     let newest_aside = newest_aside(settings);
-    for (_, old, version) in copies.into_iter().skip(KEEP - 1) {
-        remove_logged(&old);
-        remove_asides(settings, &version, newest_aside.as_deref());
+    let others = version_copies(settings)
+        .into_iter()
+        .filter(|c| c.path != just_made);
+    for old in others.skip(KEEP - 1) {
+        remove_logged(&old.path);
+        remove_asides(settings, &old.version, newest_aside.as_deref());
     }
 }
 
