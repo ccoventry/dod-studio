@@ -26,6 +26,7 @@ vi.mock('./ipc_bridge.js', () => ({
   isDebugBuild: vi.fn(async () => false),
   localGitBranch: vi.fn(async () => null),
 }));
+vi.mock('./plain_window.js', () => ({ createPlainWindow: () => ({ open: vi.fn() }) }));
 vi.mock('./os_notifications.js', () => ({ notify: vi.fn() }));
 vi.mock('./update_chip.js', () => ({ showUpdateChip: vi.fn(), updateButtonsView: vi.fn(), RECHECK_MS: 60000 }));
 vi.mock('./download_progress.js', () => ({ updateDownloadLine: vi.fn(), showBytes: vi.fn(), showSliding: vi.fn() }));

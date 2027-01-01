@@ -4,6 +4,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
+import { numberField } from './number_field.js';
 import { previewErrorText } from './preview_error.js';
 import { repairError } from './repair_error.js';
 
@@ -71,6 +72,36 @@ export async function takeOpenFiles() {
     .catch((err) => {
       console.error("IPC Execution Error (take_open_files):", err);
       return [];
+    });
+}
+
+/** Whether this window opened beside another Studio window that did not take
+ *  its files (#2080, opened_beside.js); true at most once. */
+export async function takeOpenedBeside() {
+  return invoke("take_opened_beside")
+    .catch((err) => {
+      console.error("IPC Execution Error (take_opened_beside):", err);
+      return false;
+    });
+}
+
+/** Tells the backend Studio is closing, so a file opened from Explorer from
+ *  now on opens in a new window rather than in this one, which is about to
+ *  go (#2080). Best-effort: a failure only leaves that short gap, so it is
+ *  logged to the console and the close goes on. */
+export async function stopTakingOpenFiles() {
+  return invoke("stop_taking_open_files")
+    .catch((err) => {
+      console.error("IPC Execution Error (stop_taking_open_files):", err);
+    });
+}
+
+/** Undoes stopTakingOpenFiles() when a close leaves Studio open after all, so
+ *  files opened from Explorer open in this window again (#2080, #2012). */
+export async function takeOpenFilesAgain() {
+  return invoke("take_open_files_again")
+    .catch((err) => {
+      console.error("IPC Execution Error (take_open_files_again):", err);
     });
 }
 
@@ -162,6 +193,28 @@ export async function scanDirectory(scanId, scanPaths, known = [], workers = und
       console.error("IPC Execution Error (scan_directory):", err);
       showToast(STRINGS.IPC.scanError(err), 'error');
       throw err;
+    });
+}
+
+/** For each of `demos` (outside_copies.js's), in order, the other files of its recording
+ *  that Studio knows of (#1584); null when that couldn't be asked. No toast: only a hint
+ *  goes missing. */
+export async function otherDemoCopies(demos, opened) {
+  return invoke("other_demo_copies", { demos, opened })
+    .catch((err) => {
+      console.error("IPC Execution Error (other_demo_copies):", err);
+      return null;
+    });
+}
+
+/** The demos of the match of the demo at `path` that Studio knows of (#1584): its HLTV
+ *  demos, or for an HLTV demo the POV ones; `loads`: the map loads it goes through. Each `{ path, files }`, `files` all of that
+ *  recording and `path` null for one not to be offered; null when that couldn't be asked. No toast: only a hint goes missing. */
+export async function matchDemosOf(path, isHltv, loads) {
+  return invoke("match_demos_of", { path, isHltv, loads })
+    .catch((err) => {
+      console.error("IPC Execution Error (match_demos_of):", err);
+      return null;
     });
 }
 
@@ -383,12 +436,11 @@ export async function addMapBuild(mapName, sourcePath, gamePath) {
     });
 }
 
-
 // What the pre-roll and post-roll have to cover. Quiet on failure: a timing
 // hint that cannot be computed is not worth interrupting anyone over.
 export async function getRollFloors(preRoll, postRoll, decalFlush, customCommands = []) {
-  const recordStartLead = parseFloat(document.querySelector('#config-record-start-lead')?.value) || 0;
-  const recordStopTrail = parseFloat(document.querySelector('#config-record-stop-trail')?.value) || 0;
+  const recordStartLead = numberField('#config-record-start-lead', 5.0);
+  const recordStopTrail = numberField('#config-record-stop-trail', 5.0);
   return invoke("roll_floors", { preRoll, postRoll, recordStartLead, recordStopTrail, decalFlush, customCommands })
     .catch((err) => {
       console.error("IPC Execution Error (roll_floors):", err);
@@ -408,11 +460,10 @@ export async function scanGameConfigs(
     customCommands,
     captureFps: context.captureFps ?? null,
     decalFlush: context.decalFlush ?? null,
-    hookRunsBatch: context.hookRunsBatch ?? null,
   })
     .catch((err) => {
       console.error("IPC Execution Error (scan_game_configs):", err);
-      return { unseen: [], conflicts: [], asymmetric: [], custom: [], bannedInit: [], bannedScheduled: [], tooLongInit: [], tooLongScheduled: [], decalDefaultRing: null, decalFlushIsNoop: false, noopInit: [], filteredInit: [], filteredScheduled: [], filterApplies: false, missingExec: [], configCfgWritable: false };
+      return { unseen: [], conflicts: [], asymmetric: [], custom: [], bannedInit: [], bannedScheduled: [], tooLongInit: [], tooLongScheduled: [], decalDefaultRing: null, decalFlushIsNoop: false, noopInit: [], filteredInit: [], filteredScheduled: [], filterApplies: false, missingExec: [], configCfgWritable: false, separateHud: false };
     });
 }
 
@@ -428,7 +479,6 @@ export async function settingValues(gamePath, initCommands = [], customCommands 
     customCommands,
     captureFps: context.captureFps ?? null,
     decalFlush: context.decalFlush ?? null,
-    hookRunsBatch: context.hookRunsBatch ?? null,
   }).catch((err) => {
     console.error('IPC Execution Error (setting_values):', err);
     throw err;
@@ -640,12 +690,12 @@ export async function takePovOwnSprayNotice() {
 }
 
 /** The settings values this version couldn't read, as paths into the
- *  settings file: the list once after the load, then empty (#1623). */
-export async function takeUnreadSettingsNotice() {
-  return invoke('take_unread_settings_notice')
+ *  settings file (#1623), or null when it couldn't be asked. */
+export async function unreadSettingsPaths() {
+  return invoke('unread_settings_paths')
     .catch((err) => {
-      console.error("IPC Execution Error (take_unread_settings_notice):", err);
-      return [];
+      console.error("IPC Execution Error (unread_settings_paths):", err);
+      return null;
     });
 }
 
@@ -912,10 +962,54 @@ export async function checkRunningGame(request = null) {
  *  (#725): its pid, or null when the batch needs a fresh game (the activity
  *  log says why). `request` as for checkRunningGame. Resolves null when the
  *  check itself fails, which leaves the usual Force Relaunch question. */
-export async function runningGameForBatch(request, captureMode, hookRunsBatch) {
-  return invoke("running_game_for_batch", { request, captureMode, hookRunsBatch })
+export async function runningGameForBatch(request, captureMode) {
+  return invoke("running_game_for_batch", { request, captureMode })
     .catch((err) => {
       console.error("IPC Execution Error (running_game_for_batch):", err);
+      return null;
+    });
+}
+
+/** The refusal a capture batch with these paths would get for a missing hook
+ *  DLL, or null when it's found (capture_guards.rs, #2409). Resolves null
+ *  when the check itself fails: the batch's own guard still refuses. */
+export async function hookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("capture_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (capture_hook_dll_missing):", err);
+      return null;
+    });
+}
+
+/** Watch in Game's refusal for a missing hook DLL with these paths, or null
+ *  when it's found (watch_in_game.rs, #2409). Resolves null when the check
+ *  itself fails: the watch's own plan still refuses. */
+export async function watchHookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("watch_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (watch_hook_dll_missing):", err);
+      return null;
+    });
+}
+
+/** Launch Preview's refusal for a missing hook DLL with these paths, or
+ *  null when it's found (demo_preview.rs, #2409). Resolves null when the
+ *  check itself fails: the preview's own commands still refuse. */
+export async function previewHookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("preview_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (preview_hook_dll_missing):", err);
+      return null;
+    });
+}
+
+/** Review's refusal for a missing hook DLL with these paths, or null when
+ *  it's found (review_manager.rs, #2273). Resolves null when the check
+ *  itself fails: the review then goes on as before. */
+export async function reviewHookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("review_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (review_hook_dll_missing):", err);
       return null;
     });
 }
@@ -966,7 +1060,7 @@ export async function launchObs() {
 
 /** Configuration's Test OBS Connection (#147): connects with `settings`
  *  (`{ host, port, password, gameWidth, gameHeight, obsCaptureFps,
- *  obsRecordingQuality }`) and resolves the report. Rejects with the
+ *  obsRecordingQuality, setUp }`) and resolves the report. Rejects with the
  *  backend's reason, which the panel shows. */
 export async function obsTestConnection(settings) {
   return invoke("obs_test_connection", settings)
@@ -1029,6 +1123,15 @@ export async function calculateExportPoolSpace(paths) {
   return invoke("calculate_export_pool_space", { paths: paths })
     .catch((err) => {
       console.error("IPC Execution Error (calculate_export_pool_space):", err);
+      throw err;
+    });
+}
+
+/** The picture sizes the screen lists for the game, as `[width, height]`. */
+export async function gameSizes() {
+  return invoke("game_sizes")
+    .catch((err) => {
+      console.error("IPC Execution Error (game_sizes):", err);
       throw err;
     });
 }
@@ -1184,11 +1287,11 @@ export async function takeCaptureStates(takeFolders) {
     });
 }
 
-/** The project's rendered videos (#1264): where each of `paths` is now, in
- *  order, the path itself, the same file name found in a render export
- *  folder, or null when missing. Resolves to null when the lookup failed. */
-export async function locateRenderedVideos(paths) {
-  return invoke("locate_rendered_videos", { paths })
+/** Where each of the project's rendered `videos` (`videoToLocate`) is now (#1264),
+ *  in order: its own path, the file of its name in a render export folder that is
+ *  it, or null when missing. Resolves to null when the lookup failed. */
+export async function locateRenderedVideos(videos) {
+  return invoke("locate_rendered_videos", { videos })
     .catch((err) => {
       console.error("IPC Execution Error (locate_rendered_videos):", err);
       return null;
@@ -1460,7 +1563,7 @@ export async function demoRenameList(folder) {
   return invoke("demo_rename_list", { folder })
     .catch((err) => {
       console.error("IPC Execution Error (demo_rename_list):", err);
-      showToast(STRINGS.IPC.demoRenameFailed(err), 'error');
+      showToast(STRINGS.IPC.demoRenameListFailed(err), 'error');
       throw err;
     });
 }
@@ -1777,6 +1880,37 @@ export async function catchUpUnwatchedBatches() {
     });
 }
 
+/** Looks again for the clips of the batches `sessionIds` that wait for a
+ *  drive. Resolves to those batches, as catchUpUnwatchedBatches() does. */
+export async function checkWaitingClips(sessionIds) {
+  return invoke("check_waiting_clips", { sessionIds })
+    .catch((err) => {
+      console.error("IPC Execution Error (check_waiting_clips):", err);
+      throw err;
+    });
+}
+
+/** Gives up the clips of the batch `sessionId` that wait for a drive
+ *  (catch_up_forget.js). Resolves to how many did. */
+export async function forgetWaitingClips(sessionId) {
+  return invoke("forget_waiting_clips", { sessionId })
+    .catch((err) => {
+      console.error("IPC Execution Error (forget_waiting_clips):", err);
+      throw err;
+    });
+}
+
+/** Tells the batch running now, if one is, that its project is saved in
+ *  `path`, so it is marked there when Studio closes before it ends. The save
+ *  itself is done: a failure is only logged. */
+export async function setBatchProject(path) {
+  return invoke("set_batch_project", { path })
+    .catch((err) => {
+      console.error("IPC Execution Error (set_batch_project):", err);
+      logFrontendEvent(STRINGS.BATCH_CATCH_UP.projectNotNotedLog(err));
+    });
+}
+
 /** Where the running batch's start stands once it is no longer on its way
  *  to the game, or `timeoutMs` has passed (#545): 'preparing', 'pending',
  *  'sent', 'not_needed', 'needs_studio' (an OBS batch, at once: it can't go
@@ -1806,6 +1940,28 @@ export async function checkForUpdate(channel) {
       console.error("IPC Execution Error (check_for_update):", err);
       showToast(STRINGS.IPC.updateCheckFailed(err), 'error');
       throw err;
+    });
+}
+
+/** Has the backend ask GitHub for the newest HLAE, once a day at most (#1492).
+ *  Resolves to true when it asked and found a version; a failed look is
+ *  false, and the activity log's line is all that says so. */
+export async function lookForNewerHlae() {
+  return invoke("look_for_newer_hlae")
+    .catch((err) => {
+      console.error("IPC Execution Error (look_for_newer_hlae):", err);
+      return false;
+    });
+}
+
+/** The newer HLAE the last look found for the one at `hlaePath`:
+ *  `{ latest, installed, tested, untested, url }`, or null. No network. */
+export async function newerHlae(hlaePath) {
+  return invoke("newer_hlae", { hlaePath })
+    .then((newer) => newer ?? null)
+    .catch((err) => {
+      console.error("IPC Execution Error (newer_hlae):", err);
+      return null;
     });
 }
 
@@ -1888,6 +2044,15 @@ export async function localGitBranch() {
 export async function hookDllOverrideAllowed() {
   return invoke("hook_dll_override_allowed").catch((err) => {
     console.error("IPC Execution Error (hook_dll_override_allowed):", err);
+    return false;
+  });
+}
+
+/** Whether this build has the Demo Auditor (auditor_build.rs): one made on
+ *  this PC. Best-effort: false on error, which only keeps the page shut. */
+export async function demoAuditorAllowed() {
+  return invoke("demo_auditor_allowed").catch((err) => {
+    console.error("IPC Execution Error (demo_auditor_allowed):", err);
     return false;
   });
 }
@@ -2313,6 +2478,26 @@ export async function demoRepairable(path) {
   return invoke("demo_repairable", { path })
     .catch((err) => {
       console.error("IPC Execution Error (demo_repairable):", err);
+      throw err;
+    });
+}
+
+// Tries a repair of the damaged demo at `path` in memory (#2299): resolves
+// `{ tickrate, streaks }`, the highlights with a kill after `damageSecs` (the demo's
+// damage.read_up_to_secs), or null when nothing after it can be read or the try was
+// stopped. Progress arrives as `after_damage_progress` events with its `tryId`.
+export async function highlightsAfterDamage({ tryId, path, damageSecs, gamePath = undefined }) {
+  return invoke("highlights_after_damage", { tryId, path, damageSecs, gamePath })
+    .catch((err) => {
+      console.error("IPC Execution Error (highlights_after_damage):", err);
+      throw err;
+    });
+}
+
+export async function cancelHighlightsAfterDamage(tryId) {
+  return invoke("cancel_highlights_after_damage", { tryId })
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_highlights_after_damage):", err);
       throw err;
     });
 }

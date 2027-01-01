@@ -397,7 +397,7 @@ pub enum KillGapMode {
     #[default]
     Keep,
     /// Recorded at `KillGaps::speed` (`dem_speed`), so the clip plays the
-    /// gap sped up. Seek Between Clips only: a patched demo has no demo
+    /// gap sped up. A seeking batch only: a patched demo has no demo
     /// player clock to speed up (`builder::kill_gaps`).
     FastForward,
 }
@@ -620,15 +620,14 @@ pub struct PatcherConfig {
     pub movie_config: String,
     pub save_local_patched_copy: bool,
     /// Run the batch from the hook DLL on the original demos, seeking between
-    /// clips, instead of patching a copy of each demo (#434): the default
-    /// route. Falls back to patching when the batch can't run that way
-    /// (`patch::runtime_batch`); the patch route itself is kept until real
-    /// batches have vetted this one.
+    /// clips, instead of patching a copy of each demo (#434): the route of
+    /// every batch that can. Patching is the backup for one that can't
+    /// (`patch::seek_route`, `patch::runtime_batch`).
     #[serde(default = "default_hook_runs_batch")]
     pub hook_runs_batch: bool,
     /// The hook DLL's `ds_capture_stay_behind` for the batch: the game stays
-    /// behind the user's windows. Off, it comes to the front while it records,
-    /// so the user can watch. Full speed either way
+    /// behind the user's windows. Off, it comes to the front as each clip
+    /// starts, so the user can watch. Full speed either way
     /// (`ds_capture_run_in_background`).
     #[serde(default = "default_keep_game_behind")]
     pub keep_game_behind: bool,
@@ -692,7 +691,9 @@ fn default_keep_game_behind() -> bool {
     true
 }
 
-pub fn default_hook_runs_batch() -> bool {
+/// Every batch seeks unless `patch::seek_route`, or writing its batch file,
+/// finds that it can't.
+fn default_hook_runs_batch() -> bool {
     true
 }
 
@@ -729,18 +730,19 @@ impl PatcherConfig {
     /// configured override (Studio -> Configuration -> Paths), then the
     /// bundled default beside this app's own install, then (for anyone who
     /// manually dropped it beside hlae.exe before that setting existed) that
-    /// legacy spot.
+    /// legacy spot. A folder is none, so an override that names one falls
+    /// back to the bundled default.
     pub fn goldsrc_hooks_dll(&self) -> Option<std::path::PathBuf> {
         let hlae_dir = std::path::Path::new(&self.hlae_path).parent();
         self.goldsrc_hooks_dll_path
             .as_ref()
             .map(std::path::PathBuf::from)
-            .filter(|p| p.exists())
-            .or_else(|| default_goldsrc_hooks_dll_path().filter(|p| p.exists()))
+            .filter(|p| p.is_file())
+            .or_else(|| default_goldsrc_hooks_dll_path().filter(|p| p.is_file()))
             .or_else(|| {
                 hlae_dir
                     .map(|parent| parent.join("dodstudio_goldsrc_hooks.dll"))
-                    .filter(|p| p.exists())
+                    .filter(|p| p.is_file())
             })
     }
 

@@ -1,5 +1,6 @@
 use super::lines::{hold_reason, slip_line};
 use super::*;
+use crate::test_support::Scratch;
 use native::hlcr::capture_room::{RoomDecision, RoomInputs, decide};
 
 fn block(start: i32, stop: i32) -> CaptureBlock {
@@ -41,12 +42,22 @@ fn a_record_marker_finds_its_block_by_tick_past_a_skipped_demo() {
 
 #[test]
 fn a_take_that_never_settles_is_not_handed_over() {
-    let cancel = AtomicBool::new(true);
-    let dir = std::env::temp_dir().join("dod_test_rwc_settle_cancelled");
-    let _ = std::fs::create_dir_all(&dir);
-    std::fs::write(dir.join("video.avi"), b"frames").unwrap();
-    assert_eq!(settle(&dir, &cancel), None);
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = Scratch::new("rwc_settle_never");
+    std::fs::write(dir.path().join("video.avi"), b"frames").unwrap();
+    assert_eq!(settle(dir.path(), Duration::from_millis(1)), None);
+}
+
+/// A clip recorded just before Cancel: its take settles within the usual
+/// seconds and is handed over, since nothing after the batch renders it.
+/// `settle` is given no cancel flag to stop at.
+#[test]
+fn a_whole_take_settles_with_what_it_holds() {
+    let dir = Scratch::new("rwc_settle_whole");
+    let stream = dir.path().join("take0000").join("all");
+    std::fs::create_dir_all(&stream).unwrap();
+    std::fs::write(stream.join("00000.bmp"), b"frame").unwrap();
+    std::fs::write(dir.path().join("take0000").join("sound.wav"), b"sound").unwrap();
+    assert_eq!(settle(dir.path(), SETTLE_LIMIT), Some(10));
 }
 
 /// A partial take (#1105) is kept, never rendered or deleted from here:
@@ -195,6 +206,7 @@ fn a_rendered_take_cleanup_keeps_stops_counting() {
         status: "Finished".into(),
         output_path: String::new(),
         output_size_bytes: Some(1),
+        video_stops_short: false,
     }];
     let facts = |since_finished| TakeFacts {
         raw_bytes: 10,
@@ -208,6 +220,33 @@ fn a_rendered_take_cleanup_keeps_stops_counting() {
     };
     assert!(pending_take(&facts(Some(Duration::from_secs(1)))).render_coming);
     assert!(!pending_take(&facts(Some(native::hlcr::capture_room::FINISHED_GRACE))).render_coming);
+}
+
+/// A video cut off by an unreadable frame says nothing of what a whole take
+/// renders to (#2273), nor does its HUD pair's beside it.
+#[test]
+fn a_take_whose_video_stops_short_teaches_no_clip_size() {
+    let render = |status: &str, bytes: u64, video_stops_short: bool| TakeRender {
+        status: status.into(),
+        output_path: String::new(),
+        output_size_bytes: Some(bytes),
+        video_stops_short,
+    };
+    let whole = render("Finished", 5, false);
+    assert_eq!(whole_video_bytes(std::slice::from_ref(&whole)), Some(5));
+    assert_eq!(
+        whole_video_bytes(&[whole.clone(), render("Finished", 2, false)]),
+        Some(7)
+    );
+    assert_eq!(
+        whole_video_bytes(&[whole.clone(), render("Finished", 2, true)]),
+        None
+    );
+    assert_eq!(
+        whole_video_bytes(&[whole, render("Rendering", 2, false)]),
+        None
+    );
+    assert_eq!(whole_video_bytes(&[]), None);
 }
 
 /// #1497: each block is checked against the bytes the planner routed it by,
@@ -903,4 +942,7 @@ fn a_salvage_the_room_heard_of_is_found_by_its_folder() {
     assert_eq!(state.heard(&salvaged), (false, true));
     assert_eq!(state.heard(&late), (true, false));
     assert_eq!(state.heard(&other), (false, false));
+    state.note_frozen(&other);
+    assert!(state.froze_in(&other) && !state.froze_in(&late));
+    assert_eq!(state.heard(&other), (false, false), "a whole take");
 }

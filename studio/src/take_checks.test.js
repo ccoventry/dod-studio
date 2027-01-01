@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { findingLine, findingLines, checkChip, checksProgress, createTakeChecks, CHECK_STATE } from './take_checks.js';
+import { RECHECK_MS, RETRY_MS } from './take_preview.js';
+import { STRINGS } from './strings.js';
 
 const job = (over = {}) => ({ id: '0', take_folder: 'D:/caps/s/chain_01_b0/take0000', stream_folder: 'all', ...over });
 
@@ -24,6 +26,16 @@ describe('take checks (#1084)', () => {
     expect(findingLine({ check: 'something_new' })).toBeNull();
   });
 
+  it('says whether the demo or a game freeze held the picture still', () => {
+    const still = { check: 'frozen', warn: true, at_secs: 4, secs: 21 };
+    const demo = findingLine({ ...still, cause: 'demo' });
+    expect(demo.text).toContain('no camera data');
+    expect(demo.cause).toContain('The demo itself');
+    const game = findingLine({ ...still, cause: 'capture' });
+    expect(game.text).toBe("The picture doesn't move for 21.0 s from 4.0 s: the game froze while it was being captured.");
+    expect(game.cause).toBe('Capturing again helps');
+  });
+
   it('says a take far off its planned length is a capture problem, with both frame counts', () => {
     const line = findingLine({ check: 'length', cause: 'capture', warn: true, frames: 1500, planned_frames: 5700, secs: 5 });
     expect(line.text).toContain('1500 frames (5.0 s) but 5700 were planned');
@@ -43,6 +55,21 @@ describe('take checks (#1084)', () => {
     expect(chip.label).toBe('OK');
     expect(chip.title).toBe("The clip's length and kills weren't checked: this take has no plan recorded (captured before Studio kept one, or from a demo scanned before then).");
     expect(findingLine({ check: 'no_plan', cause: 'unknown', warn: false }).cause).toBe('');
+  });
+
+  it("says nothing about the picture of a take's HUD stream, which is mostly black and still", () => {
+    const FROZEN = { check: 'frozen', cause: 'capture', warn: true, at_secs: 0, secs: 6 };
+    const NO_SOUND = { check: 'no_sound', cause: 'capture', warn: true };
+    const chip = (stream, findings) => checkChip({ status: CHECK_STATE.DONE, result: { stream, findings } });
+    for (const stream of ['hudcolor', 'hudColor']) {
+      expect(findingLines({ stream, findings: [BLACK, FROZEN, HOLDS] })).toEqual([]);
+      for (const findings of [[BLACK], []]) {
+        expect(chip(stream, findings)).toMatchObject({ label: 'OK', title: STRINGS.RENDER.TAKE_CHECK_HUD_GOOD });
+      }
+      expect(findingLines({ stream, findings: [BLACK, NO_SOUND] })).toEqual([findingLine(NO_SOUND)]);
+    }
+    expect(chip('all', [BLACK, FROZEN]).label).toBe('⚠ 2');
+    expect(chip('all', []).title).toBe(STRINGS.RENDER.TAKE_CHECK_ALL_GOOD);
   });
 
   it('lists warnings before notes', () => {
@@ -129,6 +156,112 @@ describe('take checks (#1084)', () => {
     expect(failed.error).toBe('FFmpeg failed');
     expect(checks.stateFor('D:/caps/s/chain_02_b0/take0000|all').status).toBe(CHECK_STATE.DONE);
   });
+
+  describe('a take checked a while ago', () => {
+    const KEY = 'D:/caps/s/chain_01_b0/take0000|all';
+
+    /** One take, checked once at 0 ms; `t.check` is the second call's. */
+    async function checkedOnce() {
+      const t = { clock: 0, handlers: {}, onChange: vi.fn(), check: vi.fn(async () => ({ findings: [BLACK] })) };
+      const check = vi.fn().mockImplementationOnce(async () => ({ findings: [] })).mockImplementation((...args) => t.check(...args));
+      t.cancel = vi.fn(async () => {});
+      t.checks = createTakeChecks({
+        check, cancel: t.cancel, listen: (name, cb) => { t.handlers[name] = cb; },
+        getFps: () => null, onChange: t.onChange, now: () => t.clock,
+      });
+      t.checks.sync([job()]);
+      await settle();
+      return t;
+    }
+
+    it('is asked about again on a later scan, so a replaced video gets its own result', async () => {
+      const t = await checkedOnce();
+      t.clock = RECHECK_MS - 1;
+      t.checks.sync([job()]);
+      await settle();
+      expect(t.check).not.toHaveBeenCalled();
+      t.clock = RECHECK_MS;
+      t.checks.sync([job()]);
+      await settle();
+      expect(t.check).toHaveBeenCalledTimes(1);
+      expect(t.checks.stateFor(KEY).result.findings).toEqual([BLACK]);
+      // The wait starts again from there.
+      t.clock = RECHECK_MS * 2 - 1;
+      t.checks.sync([job()]);
+      await settle();
+      expect(t.check).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps its result while it is asked, and reads as being checked once the backend reads it', async () => {
+      const t = await checkedOnce();
+      let answer;
+      t.check = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+      t.clock = RECHECK_MS;
+      t.checks.sync([job()]);
+      await settle();
+      expect(t.checks.stateFor(KEY).status).toBe(CHECK_STATE.DONE);
+      expect(t.checks.progress()).toBeNull();
+      t.handlers.take_checks_progress({ payload: { take_folder: job().take_folder, done: 1, total: 4 } });
+      expect(t.checks.stateFor(KEY).status).toBe(CHECK_STATE.CHECKING);
+      expect(t.checks.progress()).toEqual({ done: 0, total: 1, pct: 25 });
+      answer({ findings: [BLACK] });
+      await settle();
+      expect(t.checks.stateFor(KEY).status).toBe(CHECK_STATE.DONE);
+      expect(t.checks.progress()).toBeNull();
+    });
+
+    it('whose check then failed is tried again after a wait that grows, and shows its new result', async () => {
+      const t = await checkedOnce();
+      t.check = vi.fn(async () => { throw 'no stream'; });
+      const syncAt = async (ms) => {
+        t.clock = ms;
+        t.checks.sync([job()]);
+        await settle();
+      };
+      // The drive is gone, or the video is still being copied.
+      const failedAt = RECHECK_MS;
+      await syncAt(failedAt);
+      expect(t.checks.stateFor(KEY).status).toBe(CHECK_STATE.FAILED);
+      await syncAt(failedAt + RETRY_MS - 1);
+      expect(t.check).toHaveBeenCalledTimes(1);
+      await syncAt(failedAt + RETRY_MS);
+      expect(t.check).toHaveBeenCalledTimes(2);
+      // The second failure waits twice as long.
+      await syncAt(failedAt + RETRY_MS * 3 - 1);
+      expect(t.check).toHaveBeenCalledTimes(2);
+      let answer;
+      t.check = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+      await syncAt(failedAt + RETRY_MS * 3);
+      expect(t.checks.stateFor(KEY).status).toBe(CHECK_STATE.FAILED);
+      t.handlers.take_checks_progress({ payload: { take_folder: job().take_folder, done: 1, total: 4 } });
+      expect(t.checks.stateFor(KEY).status).toBe(CHECK_STATE.CHECKING);
+      answer({ findings: [BLACK] });
+      await settle();
+      expect(t.checks.stateFor(KEY)).toMatchObject({ status: CHECK_STATE.DONE, error: '', failures: 0 });
+      expect(t.checks.stateFor(KEY).result.findings).toEqual([BLACK]);
+    });
+
+    it('is asked again after a pause that stopped it', async () => {
+      const t = await checkedOnce();
+      let stop;
+      t.check = vi.fn()
+        .mockImplementationOnce(() => new Promise((_, reject) => { stop = () => reject('cancelled'); }))
+        .mockImplementation(async () => ({ findings: [BLACK] }));
+      t.cancel.mockImplementation(async () => { stop(); });
+      t.clock = RECHECK_MS;
+      t.checks.sync([job()]);
+      await settle();
+      t.handlers.take_checks_progress({ payload: { take_folder: job().take_folder, done: 1, total: 4 } });
+      t.checks.pause();
+      await settle();
+      expect(t.checks.stateFor(KEY).status).toBe(CHECK_STATE.WAITING);
+      t.checks.resume();
+      await settle();
+      expect(t.check).toHaveBeenCalledTimes(2);
+      expect(t.checks.stateFor(KEY).result.findings).toEqual([BLACK]);
+    });
+  });
+
   it('a capture batch stops the running check, and the pass goes on when it ends', async () => {
     const handlers = {};
     const listen = (name, cb) => { handlers[name] = cb; };

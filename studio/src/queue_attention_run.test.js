@@ -48,6 +48,7 @@ function el(tag) {
     addEventListener(type, fn) { e.listeners[type] = fn; },
     setAttribute() {},
     focus() {},
+    querySelector: () => null,
     createTHead() {
       const head = el('thead');
       e.children.push(head);
@@ -79,7 +80,7 @@ const { showToast } = await import('./toast.js');
 
 /** Every element below `e` with the class `name`. */
 function find(e, name) {
-  return [...(e.className === name ? [e] : []), ...e.children.flatMap((c) => find(c, name))];
+  return [...(e.className === name ? [e] : []), ...(e.children ?? []).flatMap((c) => find(c, name))];
 }
 
 beforeEach(() => vi.clearAllMocks());

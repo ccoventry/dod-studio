@@ -10,6 +10,7 @@
 //! take it is listed on `TakeReaders`, so take cleanup stops it before that
 //! take is deleted (#2013).
 
+use crate::render_live_ffmpeg::resolve_ffmpeg;
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
 use crate::take_preview_manager::{check_listed, ffmpeg_path};
@@ -56,7 +57,7 @@ pub async fn take_checks(
         cancel.clone(),
         |take| check_listed(&render, take),
     )?;
-    let ffmpeg = ffmpeg_path(&settings);
+    let ffmpeg = ffmpeg_path(&settings, resolve_ffmpeg).await;
     let mut last: Option<Instant> = None;
     let key = take_folder.clone();
     let (result, _) = take_checks::make_checks(

@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { counted, plural } from '../plural.js';
+import { mapNames } from '../several_maps.js';
 import { restSetAside } from './set_aside.js';
 
 // A demo cut off before its end (#1983), in the owner's words, the same
@@ -48,6 +49,23 @@ const detailTried = (tried) => {
 // The offer, or what the last repair came to once one was tried. Only the
 // offer is replaced: 'cannot', 'split' and 'running' say more than the try.
 const detailOffer = (offer, tried) => (tried && offer === 'offered' ? detailTried(tried) : (DETAIL_OFFER[offer] || ''));
+// What follows "Damaged at 5:00". `after` is what a repair tried in memory says of the
+// highlights past the damage (#2299, after_damage_logic.js's afterDamageFacts), or null.
+const afterIt = (offer, tried, after) => {
+  if (after?.count === undefined) {
+    return `: highlights after this aren't listed.${after ? ' Looking for what Repair brings back…' : detailOffer(offer, tried)}`;
+  }
+  const { count, shown, laterMaps } = after;
+  const greyed = shown > 0 ? `, ${shown < count ? `${shown} of them ` : ''}greyed at the end of the list` : '';
+  const allHidden = `the Player box hides ${plural(count, 'it', 'them')}`;
+  const hidden = shown < count ? ` (${shown > 0 ? 'the Player box hides the rest' : allHidden})` : '';
+  const back = count > 0
+    ? `${counted(count, 'highlight', 'highlights')} after this${greyed}${hidden}`
+    : `more of the recording, with no highlights ${laterMaps ? 'on its first map' : 'in it'}`;
+  // Only a demo's first map is listed; a split makes a demo of each.
+  const maps = laterMaps ? ' Repair & Split can list more from its later maps.' : '';
+  return `. Repair brings back ${back}.${maps}${offer === 'running' ? DETAIL_OFFER.running : ''}`;
+};
 // A demo cut off before its end (#1983): nothing follows the cut, so its
 // repair is for the console, whose playdemo refuses the file until then. A
 // tried repair takes the place of the "Repair it if" offer; a saved one did
@@ -99,12 +117,33 @@ export const REPAIR_STRINGS = {
     COL_DONE: 'Already split',
     ALREADY_SPLIT_CHIP: 'Already split',
     ALREADY_SPLIT_TITLE: 'A split already wrote this map next to the demo, so it starts unticked. Tick it to write it again (as a new file beside the old one).',
-    ALREADY_SPLIT_DEMO_TITLE: 'A split already wrote every map it keeps next to the demo.',
+    ALREADY_SPLIT_DEMO_TITLE: 'Each map a split keeps has a file next to the demo, with its name, map and length. What is in the file is not checked here.',
     footer: (demos, split) => `Multi-map demos: ${demos} | Already split: ${split}`,
     // split_progress.js: a split's progress line (#217).
     progressReading: (pct) => `Reading the demo… ${pct}%`,
-    progressWriting: (map, part, parts, pct) => `Writing ${map}${parts > 1 ? ` (${part} of ${parts})` : ''}… ${pct}%`,
-    progressChecking: (map, part, parts, pct) => `Checking ${map}${parts > 1 ? ` (${part} of ${parts})` : ''}… ${pct}%`,
+    progressWriting: (map, pct) => `Writing ${map}… ${pct}%`,
+    progressChecking: (map, pct) => `Checking ${map}… ${pct}%`,
+    // Several maps are written and checked side by side (#876).
+    progressMaps: (done, parts, pct) => `Writing and checking ${parts} maps: ${done} done… ${pct}%`,
+    // split_job_rows.js: each map's row while it's split (#876).
+    COL_STATUS: 'Status',
+    COL_PROGRESS: 'Progress',
+    COL_SIZE: 'Size',
+    STATUS_WAITING: 'Waiting',
+    statusReading: (pct) => `Reading the demo… ${pct}%`,
+    STATUS_WRITING: 'Writing…',
+    statusChecking: (pct) => `Checking… ${pct}%`,
+    STATUS_FINISHED: 'Finished',
+    statusFailed: (e) => `Failed: ${e}`,
+    STATUS_CANCELLED: 'Cancelled',
+    NOT_WRITTEN: 'not written',
+    sizeMb: (mb) => `${mb} MB`,
+    splitSummary: (wrote, failed, cancelled) => {
+      const parts = [`Wrote ${wrote} demo${wrote === 1 ? '' : 's'}`];
+      if (failed) parts.push(`${failed} failed`);
+      if (cancelled) parts.push(`${cancelled} cancelled`);
+      return `${parts.join(', ')}.`;
+    },
     TITLE: 'Demos With More Than One Map',
     HINT: "A demo that kept recording through a map change holds every map, but viewdemo only shows the first. Tick the maps to keep: each becomes its own demo next to the original, which is never changed.",
     RECURSIVE: 'Include subfolders',
@@ -113,11 +152,17 @@ export const REPAIR_STRINGS = {
     CHOOSE_FOLDER_FIRST: 'Choose a folder first.',
     scanning: (done, total, demo) => `Finding demos: ${done} of ${total} checked${demo ? ` (${demo})` : ''}`,
     readingLengths: (n, total, demo) => `Reading map lengths: ${n} of ${counted(total, 'demo', 'demos')} (${demo})`,
+    // Cancelled while looking for them: said before what was found.
+    cancelledFinding: (done, total) => `Cancelled: ${done} of ${counted(total, 'demo', 'demos')} checked.`,
     cancelledListed: (listed, total) => `Cancelled: ${listed} of ${counted(total, 'demo', 'demos')} with more than one map listed.`,
     CANCELLING: 'Cancelling...',
-    found: (n, total) => n === 0
-      ? 'No demo here has more than one map.'
-      : `${n} demo${n === 1 ? '' : 's'} with more than one map${total ? ` (of the ones checked)` : ''}.`,
+    // `partly`: of the demos checked before a Cancel, not of the folder.
+    found: (n, partly) => {
+      if (n === 0) return partly ? 'None of them has more than one map.' : 'No demo here has more than one map.';
+      return `${counted(n, 'demo', 'demos')} with more than one map.`;
+    },
+    // None found, and some files couldn't be read (unchecked_files.js).
+    NONE_AMONG_READ: 'No demo among the files that could be read has more than one map.',
     scanFailed: (e) => `Couldn't check the folder: ${e}`,
     mapsCount: (n) => `${n} maps`,
     detailsFailed: (e) => `Couldn't read this demo's maps: ${e}`,
@@ -125,11 +170,8 @@ export const REPAIR_STRINGS = {
     SPLIT_BUTTON: 'Split Checked Maps',
     CANCEL_SPLIT_BUTTON: 'Cancel',
     CANCELLING_SPLIT: 'Cancelling after this step…',
-    cancelledSplit: (n) => n === 0 ? 'Cancelled. Nothing was written.' : `Cancelled after ${n} demo${n === 1 ? '' : 's'}:`,
     SHOW_IN_FOLDER: 'Show in folder',
     NOTHING_TICKED: 'Tick at least one map to split.',
-    wrote: (n) => `Wrote ${n} demo${n === 1 ? '' : 's'}:`,
-    writtenLine: (name, length, mb) => `${name} (${length}, ${mb} MB)`,
     splitFailed: (e) => `Split failed: ${e}`,
     // A Split now's maps left out as under a minute (split_left_out.js,
     // #2368): the end of its done message.
@@ -143,12 +185,20 @@ export const REPAIR_STRINGS = {
     cutShortReplaced: (names) => `; the cut-short ${names.join(', ')} from an earlier split went to the Recycle Bin`,
     SOURCE_TITLE: { cache: 'Remembered from an earlier check', analyzer: 'From the analyzer cache', scan: 'Read from the demo' },
   },
+  // unchecked_files.js: the files Split Maps' and Damaged Demos' searches
+  // could say nothing about.
+  UNCHECKED_FILES: {
+    more: (n) => ` and ${n} more`,
+    unread: (n, names) => `${counted(n, 'file', 'files')} couldn't be read, so ${plural(n, "it wasn't", "they weren't")} checked: ${names}.`,
+    empty: (n, names) => `${counted(n, 'file has', 'files have')} no demo in ${plural(n, 'it', 'them')} (empty, only zeros, or cut off at the very start), so there is nothing to repair: ${names}.`,
+    badStart: (n, names) => `${counted(n, "file doesn't", "files don't")} start like a demo, which Repair can't mend: ${names}. ${plural(n, 'Its', 'Their')} recording may still be there, so keep ${plural(n, 'it', 'them')}.`,
+  },
   // #15: repairing a demo damaged partway (repair_view.js, repair_pane.js,
   // queue_repair.js, analyzer_damage.js).
   REPAIR: {
     TAB: 'Damaged Demos',
     TITLE: 'Damaged Demos',
-    HINT: 'A demo damaged on disk stops playing (or crashes the game) at its first gap. Repair cuts the gaps out and joins what reads after them; where the rest of the recording after a gap can\'t be read, the repair ends there, and a repair that fails a check is not saved. One that passes is saved next to the original as <name>_repaired.dem; the original is never changed.',
+    HINT: 'A demo damaged on disk stops playing (or crashes the game) at its first gap. Repair cuts the gaps out and joins what reads after them; where the rest of the recording after a gap can\'t be read, the repair ends there, and a repair that fails a check is not saved. One that passes is saved next to the original as <name>_repaired.dem; the original is never changed. Damage too small to make a gap is not looked for.',
     RECURSIVE: 'Include subfolders',
     FIND_BUTTON: 'Find Damaged Demos',
     CANCEL_BUTTON: 'Cancel',
@@ -163,21 +213,26 @@ export const REPAIR_STRINGS = {
     breaksTitle: (missing = false) => 'Where the first gap starts, in time since the recording started. Everything after it is unreadable until repaired.' + missingEndShort(missing),
     breaksAt: (clock, rest) => `${clock} (${rest} unread)`,
     // A file cut off before its end (#1983): told apart from a gap.
+    NO_GAP: 'No gap, the list of its parts',
+    NO_GAP_TITLE: "The recording is all there. The list of its parts at the end of the file, or the header's note of where that is, is damaged, so the game won't play it until it's repaired.",
     cutOffAt: (clock, rest) => `${clock}, cut off (${rest} unread)`,
     cutOffTitle: (clock, missing = false) => `${cutOffDemo(clock)}${missingEndShort(missing)}`,
     scanning: (done, total, demo) => `Checking demos: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
-    found: (n) => (n === 0 ? 'No damaged demo here.' : `${n} damaged demo${n === 1 ? '' : 's'}.`),
+    found: (n) => (n === 0 ? 'No demo here with a gap or a missing end.' : `${counted(n, 'damaged demo', 'damaged demos')}.`),
+    // None found, and some files couldn't be read (unchecked_files.js).
+    NONE_AMONG_READ: 'No gap or missing end in the files that could be read.',
     cancelledFound: (n) => `Cancelled: ${n} damaged demo${n === 1 ? '' : 's'} found before it stopped.`,
     scanFailed: (e) => `Couldn't check the folder: ${e}`,
     footer: (damaged, repaired) => `Damaged demos: ${damaged} | Repaired: ${repaired}`,
     ALREADY_REPAIRED_CHIP: 'Repaired before',
-    alreadyRepairedTitle: (name) => `A repair is already saved next to it: ${name}. Repairing again saves a new copy beside it.`,
+    alreadyRepairedTitle: (name) => `A repair is already saved next to it: ${name}. It starts unticked: repairing again saves a new copy beside it.`,
     NOTHING_TICKED: 'Tick at least one demo to repair.',
     repairingN: (i, n, name) => `Repairing ${i} of ${n}: ${name}`,
     repairedN: (done, n) => `Repaired ${done} of ${n} demo${n === 1 ? '' : 's'}.`,
+    repairedNCancelled: (done, n) => `Cancelled: repaired ${done} of ${counted(n, 'demo', 'demos')}.`,
     // repair_pane.js's activity-log lines for a run over the ticked demos.
     auditorRepairStartLog: (n) => `[repair] Auditor: repairing ${n} checked ${plural(n, 'demo', 'demos')}`,
-    auditorRepairDoneLog: (done, n, elapsed) => `[repair] Auditor: ${done} of ${n} checked ${plural(n, 'demo', 'demos')} repaired in ${elapsed}`,
+    auditorRepairDoneLog: (done, n, elapsed, cancelled = false) => `[repair] Auditor: ${done} of ${n} checked ${plural(n, 'demo', 'demos')} repaired in ${elapsed}${cancelled ? ', then cancelled' : ''}`,
     // A repair's progress line, one per step (analysis::repair::RepairStep).
     STEP: {
       finding_holes: 'Finding the gaps',
@@ -190,6 +245,8 @@ export const REPAIR_STRINGS = {
     // What a repair came to.
     gap: (from, to, lost) => `${from}–${to} (${lost} s)`,
     repaired: (gaps, lost, kept, name) => `Repaired: ${gaps} gap${gaps === 1 ? '' : 's'} cut out (${gaps === 1 ? '' : 'in all '}${lost} s of recording lost, ${kept}% kept). Saved as ${name}.`,
+    // Only the directory, or its address in the header, was damaged.
+    repairedDirectory: (name) => `Repaired: the list of its parts was damaged and is written anew; nothing of the recording was lost. Saved as ${name}.`,
     // A connection stall put right (#2297): nothing is cut out.
     stallRepaired: (name) => `Repaired: the connection stall in it no longer stops the game. Saved as ${name}.`,
     gapsTitle: (list) => `Gaps, in time since the recording started: ${list}`,
@@ -258,6 +315,11 @@ export const REPAIR_STRINGS = {
     // Repair first waited on a Repair & Split started from the row: the
     // queue holds the pieces now, so the user checks the picks (#1983).
     cutOffSplitWhileWaiting: (names, preview) => `Not ${preview ? 'launched' : 'started'}: ${names.join(', ')} ${names.length === 1 ? 'was' : 'were'} repaired and split while this waited. Check the queue and ${preview ? 'launch' : 'start'} again.`,
+    // Repair first met a repair of the demo it can't wait on, started in the
+    // Demo Analyzer, Damaged Demos or the game. The first two add nothing to
+    // the queue: the row then offers the files they saved. The picks of the
+    // other demos it repaired are the user's to check, as after a split.
+    cutOffRepairedElsewhere: (names, preview) => `Not ${preview ? 'launched' : 'started'}: ${names.join(', ')} ${names.length === 1 ? 'is' : 'are'} already being repaired. Once that repair ends, press Add its repair or Add its maps if ${names.length === 1 ? 'its row offers' : 'their rows offer'} one. Check the queue and ${preview ? 'launch' : 'start'} again.`,
     // `repaired`: the copies the queue holds (copiesInQueue).
     cutOffRepairsCancelled: (repaired) => `Not started: Repair first was cancelled.${repaired > 0 ? ` The ${repaired === 1 ? 'demo' : `${repaired} demos`} it repaired before that ${repaired === 1 ? 'is' : 'are'} in the queue in place of the original${repaired === 1 ? '' : 's'}.` : ''}`,
     // Repair first left picked highlights out (cut_off_demos.js
@@ -298,20 +360,25 @@ export const REPAIR_STRINGS = {
     // answered), 'offered', 'cut_off', 'cannot' (no gap to cut out), 'split'
     // (its repair is already split next to it), 'running' (a repair of it is
     // under way) or 'none'. `tried`: what its last repair came to, or null
-    // (detailTried above). `part` is a group's `{ number, count, name }`.
+    // (detailTried above). `after`: what comes after the damage (afterIt above).
+    // `part` is a group's `{ number, count, name }`.
+    // `clock`: where it breaks, as detailPlace words it for a demo of several
+    // maps, each of which has a clock of its own.
     // Nothing follows a cut, so a cut-off demo's line has no highlights to miss.
-    detailDamaged: (clock, offer, tried = null) => offer === 'cut_off'
+    detailPlace: (clock, map, number) => `${clock} on ${map} (map ${number})`,
+    detailDamaged: (clock, offer, tried = null, after = null) => offer === 'cut_off'
       ? `Damaged demo: ${cutOffOrTried(clock, tried)}`
-      : `Damaged at ${clock}: highlights after this aren't listed.${detailOffer(offer, tried)}`,
-    detailPartDamaged: ({ number, count, name }, clock, offer, tried = null) => offer === 'cut_off'
+      : `Damaged at ${clock}${afterIt(offer, tried, after)}`,
+    detailPartDamaged: ({ number, count, name }, clock, offer, tried = null, after = null) => offer === 'cut_off'
       ? `Part ${number}/${count} (${name}) is damaged: ${cutOffOrTried(clock, tried)}`
-      : `Part ${number}/${count} (${name}) is damaged at ${clock}: highlights after this aren't listed.${detailOffer(offer, tried)}`,
+      : `Part ${number}/${count} (${name}) is damaged at ${clock}${afterIt(offer, tried, after)}`,
+    detailLooking: (percent) => ` ${percent}%`,
     detailAfterRoll: (count, seconds, repairFirst) => `${count} highlight${count === 1 ? ' ends' : 's end'} within ${seconds} s of the damage: a capture runs that long past its last kill (Stop Trail + Post-roll) and can stop short.${repairFirst ? ' Repair first.' : ''}`,
     // The game's damaged-demo notice (#1373, damaged_demo_toast.js).
     gameDamaged: (name, clock) => (clock
       ? `${name} is damaged at ${clock}: the game stops playing it there.`
       : `${name} is damaged: the game stops playing it partway.`),
-    gameDamagedDuringBatch: (name, clock) => `${name} is damaged${clock ? ` at ${clock}` : ''}: the game stops playing it there. Repair it once the capture batch has ended (its row's Repair in the Master Demo Queue, or Damaged Demos).`,
+    gameDamagedDuringBatch: (name, clock) => `${name} is damaged${clock ? ` at ${clock}` : ''}: the game stops playing it there. Repair it once the capture batch has ended (its row's Repair in the Master Demo Queue).`,
     GAME_DAMAGED_ACTION: 'Repair',
     gameDamagedWorkingCopyLog: (name) => `[repair] no toast for ${name}: it is one of DoD Studio's own working copies`,
     gameDamagedLog: (path, clock, reason) => `[repair] the game says ${path} is damaged${clock ? ` at ${clock}` : ''} (${reason})`,
@@ -319,9 +386,31 @@ export const REPAIR_STRINGS = {
     gameRepairEndLog: (name, verdict, elapsed) => `[repair] from the game's notice: ${name}: ${verdict} in ${elapsed}`,
     queueStartLog: (name) => `[repair] queue: repairing ${name}`,
     queueEndLog: (name, elapsed) => `[repair] queue: ${name} swapped for its repair in ${elapsed}`,
+    // The scan of the repaired demo (or its maps) was cancelled or failed:
+    // the original's row stays (queue_swap.js, #1735).
+    queueKept: (name) => `${name} stays in the queue: its repair was saved next to it, but the scan of it did not finish. Press Add its repair on its row to add it.`,
+    queueRepairSplitKept: (name) => `${name} stays in the queue: its repair and its maps were saved next to it, but their scan did not finish. Press Add its maps on its row to add them.`,
+    // Add its repair: a row whose repair is already saved next to it puts
+    // that file in its place, without repairing again (queue_repair.js).
+    QUEUE_ADD_REPAIR_BUTTON: 'Add its repair',
+    queueAddRepairTitle: (file) => `Put the repair already saved next to this demo (${file}) in its place in the queue, keeping the highlights' marks, notes and status. Nothing is repaired again.`,
+    queueAddRepairHead: (name) => `Adding the repair of ${name}`,
+    queueAddRepairDoneLine: (elapsed) => `Done in ${elapsed}: added the repair of 1 demo`,
+    queueAddRepairStartLog: (name) => `[repair] queue: adding the repair already saved next to ${name}`,
+    // A repair refused while a Split or Add its maps of the same demo runs
+    // (queue_repair_hint.js, queue_repair.js).
+    queueRepairBusySplitLog: (name) => `[repair] queue: ${name} not repaired: it is being split or its maps are being added to the queue. Try again once that ends.`,
+    // Its toast, for the game's damaged-demo notice, which has no bar to show the running job.
+    queueRepairBusySplitToast: (name) => `${name} isn't repaired: it is being split or its maps are being added. Try again once that ends.`,
+    queueKeptLog: (name, elapsed) => `[repair] queue: ${name} kept in the queue after ${elapsed}, its repair not put in its place`,
     // The Demo Analyzer's damaged-demo notice (analyzer_damage.js).
     ANALYZER_BUTTON: 'Repair now',
     ANALYZER_BUTTON_TITLE: 'Try to cut the damage out and save the repaired demo next to this one (<name>_repaired.dem), then open it. It may not get back everything after the damage. This demo is not changed.',
+    // In place of its buttons while the queue repairs or splits the same demo,
+    // the scan of what that saved included; the Damaged Demos tab's row says the
+    // second one when pressed meanwhile.
+    ANALYZER_QUEUE_BUSY: 'The demo queue is repairing or splitting this demo now. Repair is back here once that ends.',
+    QUEUE_BUSY: 'Not started: the demo queue is repairing or splitting this demo now. Try again once that ends.',
     analyzerDone: (name) => `Repaired, saved as ${name}`,
     // A demo both damaged and multi-map: repair first, then split (#15).
     SPLIT_NEEDS_REPAIR: 'Repair it first: the damage stops a split. Repair & Split does both.',
@@ -333,11 +422,11 @@ export const REPAIR_STRINGS = {
     SPLIT_DAMAGE_CANNOT_REPAIR: "The damage stops a split, and Repair can't cut it out.",
     // The Demo Analyzer's damage notice once the repair's maps were split
     // next to the demo (analyzer_damage.js): nothing is left to repair.
-    analyzerAlreadySplit: (maps) => `Already repaired and split into its ${maps.length} maps (${maps.join(', ')}) next to it.`,
+    analyzerAlreadySplit: (maps) => `Already repaired and split into its ${maps.length} maps (${mapNames(maps)}) next to it.`,
     cannotRepairLog: (path) => `Repair: ${path} is damaged inside a frame, with no gap to cut out; Repair is not offered for it, and Split stays greyed out (the damage stops a split too)`,
     // The analyzer's map list stops at the damage; the repair check's byte
     // scan found the maps after it (repair_status.js).
-    mapsPastDamageLog: (path, maps) => `Repair: ${path} recorded ${maps.length} maps (${maps.join(', ')}), some after its damage; Repair & Split is offered for it`,
+    mapsPastDamageLog: (path, maps) => `Repair: ${path} recorded ${maps.length} maps (${mapNames(maps)}), some after its damage; Repair & Split is offered for it`,
     REPAIR_SPLIT_BUTTON: 'Repair & Split',
     REPAIR_SPLIT_TITLE: 'Repair the damage, then split the repaired demo into one demo per map. Both are saved next to this one, which is not changed.',
     repairSplitRepairing: (text) => `Repairing: ${text}`,

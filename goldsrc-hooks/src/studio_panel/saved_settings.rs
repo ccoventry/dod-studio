@@ -6,6 +6,7 @@ use std::ffi::CStr;
 use std::sync::atomic::Ordering;
 
 use super::*;
+use crate::plural::{counted, plural};
 
 /// One line of the saved settings file: `name value`, `name` a plain cvar
 /// name and `value` a number or one plain word (an HD style, #899), so the
@@ -229,7 +230,11 @@ pub(super) fn reset_settings() -> String {
         }
     }
     let _ = std::fs::remove_file(settings_path());
-    format!("{} setting(s) back to their defaults", defaults.len())
+    format!(
+        "{} back to {}",
+        counted(defaults.len(), "setting", "settings"),
+        plural(defaults.len(), "its default", "their defaults")
+    )
 }
 
 /// What each layout file held when this DLL (or an earlier one) wrote it:

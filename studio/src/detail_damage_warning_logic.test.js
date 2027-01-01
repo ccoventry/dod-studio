@@ -14,6 +14,14 @@ describe('tellsToRepairFirst', () => {
     expect(tellsToRepairFirst('offered', { verdict: 'failed', error: 'x' })).toBe(false);
   });
 
+  it('says which map the damage is in when the demo has several (#2273)', () => {
+    const maps = (...signon_maps) => damagedParts([{ damage: damage(364), signon_maps }])[0].map;
+    expect(maps('dod_anzio', 'dod_kalt')).toEqual({ name: 'dod_kalt', number: 2 });
+    expect(maps('dod_anzio')).toBe(null);
+    const R = STRINGS.REPAIR;
+    expect(R.detailDamaged(R.detailPlace('6:04', 'dod_kalt', 2), 'checking')).toBe("Damaged at 6:04 on dod_kalt (map 2): highlights after this aren't listed.");
+  });
+
   it("words a cut-off file's damage line as one that plays up to the cut (#1983)", () => {
     expect(STRINGS.REPAIR.detailDamaged('6:50', 'cut_off')).toBe("Damaged demo: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.");
     expect(STRINGS.REPAIR.detailPartDamaged({ number: 1, count: 2, name: 'a.dem' }, '6:50', 'cut_off')).toBe("Part 1/2 (a.dem) is damaged: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.");
@@ -100,7 +108,7 @@ describe('damagedParts (#1668)', () => {
     const a = { name: 'a.dem', damage: null };
     const b = { name: 'b.dem', damage: damage(507.4) };
     const c = { name: 'c.dem', damage: damage(61) };
-    expect(damagedParts([a, b, c])).toEqual([{ demo: b, index: 1, clock: '8:27' }, { demo: c, index: 2, clock: '1:01' }]);
+    expect(damagedParts([a, b, c])).toEqual([{ demo: b, index: 1, clock: '8:27', map: null }, { demo: c, index: 2, clock: '1:01', map: null }]);
   });
 
   it('is empty for a whole demo, no demo or no list', () => {
@@ -124,6 +132,13 @@ describe('captureTail (#1668)', () => {
 
 describe('afterRollsHittingDamage (#1668)', () => {
   const demo = { damage: damage(300), streaks: [streak(100), streak(298), streak(297.5), streak(299.9)] };
+
+  it('counts none of the first map, which is whole, when a later map is damaged (#2299)', () => {
+    const streaks = [{ kills: [[100, 590, 'K98']], viewdemo_times: [590] }];
+    const at81s = { damage: damage(81), streaks };
+    expect(afterRollsHittingDamage({ ...at81s, signon_maps: ['dod_anzio'] }, 6)).toBe(1);
+    expect(afterRollsHittingDamage({ ...at81s, signon_maps: ['dod_anzio', 'dod_kalt'] }, 6)).toBe(0);
+  });
 
   it('counts highlights whose capture tail reaches the damage point', () => {
     expect(afterRollsHittingDamage(demo, 1)).toBe(1); // only 299.9 + 1 passes 300

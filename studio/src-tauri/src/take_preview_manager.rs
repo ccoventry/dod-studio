@@ -8,7 +8,7 @@
 //! the cancel that Delete Take (#644) uses so FFmpeg isn't holding a take's
 //! files open while it moves to the Recycle Bin.
 
-use crate::render_live_ffmpeg::resolve_ffmpeg;
+use crate::render_live_ffmpeg::{resolve_ffmpeg, resolve_off_worker};
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
 use crate::take_readers::{ReadKind, TakeReaders};
@@ -68,8 +68,13 @@ pub(crate) fn check_listed(render: &RenderManager, take_folder: &str) -> Result<
     Ok(())
 }
 
-pub(crate) fn ffmpeg_path(settings: &SettingsManager) -> PathBuf {
-    resolve_ffmpeg(lock_or_recover(&settings.inner).ffmpeg_path.as_ref())
+/// The FFmpeg for a take's pictures or checks: `look` is `resolve_ffmpeg`.
+pub(crate) async fn ffmpeg_path(
+    settings: &SettingsManager,
+    look: fn(Option<&String>) -> PathBuf,
+) -> PathBuf {
+    let picked = lock_or_recover(&settings.inner).ffmpeg_path.clone();
+    resolve_off_worker(picked, look).await
 }
 
 /// The take's frames for `stream`, made when they aren't cached yet, with
@@ -84,7 +89,7 @@ async fn sheet_for(
     stream: String,
     fps: Option<f64>,
 ) -> Result<(Sheet, bool), String> {
-    let ffmpeg = ffmpeg_path(settings);
+    let ffmpeg = ffmpeg_path(settings, resolve_ffmpeg).await;
     let mut last: Option<Instant> = None;
     let key = take_folder.clone();
     take_frames::make_sheet(
@@ -205,6 +210,35 @@ pub fn cancel_take_previews(previews: tauri::State<'_, TakePreviewManager>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings_manager::AppSettings;
+
+    /// A picked FFmpeg on an address that doesn't answer: Settings can still
+    /// be read and saved, and the async worker (there is one here) is free, or
+    /// the look never sees the other task's word.
+    #[tokio::test]
+    async fn settings_are_free_during_a_slow_look_for_the_ffmpeg() {
+        static SETTINGS_READ: AtomicBool = AtomicBool::new(false);
+        let slow = |picked: Option<&String>| {
+            let read = (0..500).any(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                SETTINGS_READ.load(Ordering::SeqCst)
+            });
+            let picked = picked.map(String::as_str).unwrap_or_default();
+            PathBuf::from(if read { picked } else { "held" })
+        };
+        let picked = "Z:/no-such-drive/ffmpeg.exe";
+        let settings = SettingsManager {
+            inner: Arc::new(std::sync::Mutex::new(AppSettings {
+                ffmpeg_path: Some(picked.to_string()),
+                ..AppSettings::default()
+            })),
+        };
+        let others = async {
+            SETTINGS_READ.store(settings.inner.try_lock().is_ok(), Ordering::SeqCst);
+        };
+        let (path, ()) = tokio::join!(ffmpeg_path(&settings, slow), others);
+        assert_eq!(path, PathBuf::from(picked));
+    }
 
     #[test]
     fn a_new_pass_gets_its_own_cancel_flag() {

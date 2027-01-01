@@ -17,11 +17,11 @@
 //! only. The names here still say `zip` (`ZipAt`, `lookInZips`) for any of
 //! the three: they are the wire and settings names zip support shipped with.
 
+use crate::messages;
 use hl_demo_auditor::{
     AuditProgress, Backup, DuplicateGroup, KeyCache, ZipRef, find_duplicates_in, scan_roots,
     scan_roots_and_zips,
 };
-use native::utils::plural::{counted, plural};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -301,106 +301,7 @@ struct AuditProgressEvent {
 
 /// Where the audit remembers each demo's key between scans.
 pub(crate) fn key_cache_file() -> PathBuf {
-    native::shared::paths::get_appdata_dir().join("audit_keys.json")
-}
-
-/// What one audit did, for its end line in the activity log.
-struct AuditTimes {
-    cancelled: bool,
-    walk_secs: f64,
-    key_secs: f64,
-    demos: usize,
-    groups: usize,
-    copies: usize,
-    wasted_bytes: u64,
-    reads: hl_demo_auditor::Reads,
-    /// Archives looked inside, the demos in them, and the loose demos they
-    /// back up (#929); `None` when the audit didn't look.
-    zips: Option<(usize, usize, usize)>,
-}
-
-/// The activity log's line when an audit ends: how long the folder walk and
-/// the key pass took, what it found, and how many files it had to open (the
-/// rest were remembered from an earlier scan, #888).
-fn audit_end_log(t: &AuditTimes) -> String {
-    let total = t.walk_secs + t.key_secs;
-    if t.cancelled {
-        return format!(
-            "[audit] cancelled after {}",
-            native::utils::duration_text::duration_text(total)
-        );
-    }
-    let zips = match t.zips {
-        Some((zips, demos, backed_up)) => format!(
-            "; looked inside {} holding {}, opened {} and \
-             read {} in them in full, the rest remembered; {} \
-             backed up in an archive",
-            counted(zips, "archive", "archives"),
-            counted(demos, "demo", "demos"),
-            counted(t.reads.zips, "archive", "archives"),
-            counted(t.reads.zip_demos, "demo", "demos"),
-            counted(backed_up, "loose demo", "loose demos"),
-        ),
-        None => String::new(),
-    };
-    format!(
-        "[audit] finished after {} (walk {}, keys {}): {} checked, \
-         {} with copies, {}, {:.2} GB; opened {}, {}, {}, \
-         the rest remembered{zips}",
-        native::utils::duration_text::duration_text(total),
-        native::utils::duration_text::duration_text(t.walk_secs),
-        native::utils::duration_text::duration_text(t.key_secs),
-        counted(t.demos, "demo", "demos"),
-        counted(t.groups, "group", "groups"),
-        counted(t.copies, "copy", "copies"),
-        t.wasted_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
-        counted(t.reads.heads, "start", "starts"),
-        counted(t.reads.tails, "end", "ends"),
-        counted(t.reads.fulls, "whole file", "whole files"),
-    )
-}
-
-/// The most zips or zipped demos the activity log names as skipped in one
-/// audit; the rest are counted.
-const SKIPPED_LINES: usize = 20;
-
-/// The activity log's lines for zips, or demos in them, the audit left out
-/// because they couldn't be read (corrupt, encrypted).
-fn skipped_log(skipped: &[String]) -> Vec<String> {
-    let mut lines: Vec<String> = skipped
-        .iter()
-        .take(SKIPPED_LINES)
-        .map(|s| format!("[audit] skipped {s}"))
-        .collect();
-    if skipped.len() > SKIPPED_LINES {
-        lines.push(format!(
-            "[audit] skipped {} more {} that couldn't be read",
-            skipped.len() - SKIPPED_LINES,
-            plural(
-                skipped.len() - SKIPPED_LINES,
-                "archive or archived demo",
-                "archives or archived demos"
-            )
-        ));
-    }
-    lines
-}
-
-/// The activity log's line when an audit starts: what it walks.
-fn audit_start_log(folders: &[String], drives: &[String], look_in_zips: bool) -> String {
-    let mut what: Vec<String> = Vec::new();
-    if !drives.is_empty() {
-        what.push(format!("all drives ({})", drives.join(" ")));
-    }
-    if !folders.is_empty() {
-        what.push(counted(folders.len(), "folder", "folders"));
-    }
-    let zips = if look_in_zips {
-        ", looking inside archives (.zip, .7z, .rar)"
-    } else {
-        ""
-    };
-    format!("[audit] started: {}{zips}", what.join(" and "))
+    native::whole_files::memory_file()
 }
 
 /// Runs the audit off the main thread: lists every root's demos, keys them
@@ -431,10 +332,10 @@ pub async fn run_demo_audit_impl(
                 Some(root) => crate::messages::audit_folder_not_found(root),
                 None => crate::messages::NO_AUDIT_FOLDERS.to_string(),
             };
-            native::log_markdown(&format!("[audit] failed: {why}"));
+            native::log_markdown(&messages::audit::failed(&why));
             return Err(why);
         }
-        native::log_markdown(&audit_start_log(&folders, &drives, look_in_zips));
+        native::log_markdown(&messages::audit::start_log(&folders, &drives, look_in_zips));
         let (tx, rx) = mpsc::channel();
         let ah = app_handle.clone();
         // At most one event per ~33 ms, the first at once (CLAUDE.md).
@@ -490,11 +391,11 @@ pub async fn run_demo_audit_impl(
         let last = progress_handle.join().unwrap_or_default();
         let cancelled = cancel_token.load(Ordering::Relaxed);
         if !cancelled {
-            for line in skipped_log(&audit.skipped) {
+            for line in messages::audit::skipped_logs(&audit.skipped) {
                 native::log_markdown(&line);
             }
         }
-        native::log_markdown(&audit_end_log(&AuditTimes {
+        native::log_markdown(&messages::audit::end_log(&messages::audit::AuditTimes {
             cancelled,
             walk_secs,
             key_secs,

@@ -1,9 +1,10 @@
 import { switchNavTab } from './nav.js';
 import { openAnalyzerDemo } from './analyzer_pane.js';
-import { launchDemoPreview, checkEngineProcesses, killEngineProcesses, sendPreviewToRunningGame, takeCaptureStates, locateRenderedVideos, revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
+import { launchDemoPreview, checkEngineProcesses, sendPreviewToRunningGame, takeCaptureStates, locateRenderedVideos, revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
 import { isRefusedPreview } from './preview_error.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
+import { requestProcessGuardedLaunch, startGuardedLaunch } from './guarded_launch.js';
 import { ensureSteamReady } from './steam_guard.js';
 import { isSkipped, setCuration } from './take_index.js';
 import { STRINGS } from './strings.js';
@@ -12,9 +13,11 @@ import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 import { confirmNoCameraData } from './camera_data.js';
 import { confirmCutOffDemos, cutOffStopLine, demoToPreview } from './cut_off_demos.js';
 import { confirmMissingWads } from './missing_wads.js';
+import { isDamagedWithNoMap } from './no_map_demos.js';
 import { highlightStartSeconds, highlightDurationSeconds } from './highlight_time.js';
 import { clockFloor, durationText } from './time_format.js';
 import { playersOf, matchesPlayer } from './detail_player_filter.js';
+import { createLookList } from './look_list.js';
 import { highlightCardHtml } from './highlight_card.js';
 import { fillKillRange, wireClipName, wireKillRange, wireNote, wireStatus } from './highlight_fields.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
@@ -22,11 +25,17 @@ import { leftForHandTick, handTickTitle, wireUseOnBoth, redrawSameRow, rememberS
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
+import { redrawKeepingFocus, waitsForTyping } from './redraw_focus.js';
+import { afterMove } from './press_wait.js';
 import { partChipHtml, groupName } from './queue_group_row.js';
 import { previewPartOf } from './demo_groups_logic.js';
 import { shiftTickStreaks } from './streak_range_tick.js';
+import { noHighlightsText } from './after_damage_logic.js';
+import { afterDamageRows } from './after_damage_rows.js';
 import { detailDamageWarning } from './detail_damage_warning.js';
+import { escapeHtml } from './html.js';
 import { wireTryButtons } from './watch_in_game_cell.js';
+import { previewHookDllRefusal } from './hook_dll_check.js';
 
 let currentDemo = null;
 let currentDemoIdx = null;
@@ -56,8 +65,8 @@ function liveParts() {
 let detailPlayer = '';
 // Optional callback supplied by main.js — re-runs capture_pane.js's disk
 // space launch guard, since toggling a streak's selection changes the
-// required-bytes side of that comparison. Fired on every renderDetailView()
-// call, including pure re-renders (selecting a different demo, a capture/
+// required-bytes side of that comparison. Fired on every draw of the view,
+// including pure re-renders (selecting a different demo, a capture/
 // render finishing) — NOT a signal that something was edited. See
 // currentOnDirty below for that.
 let currentOnSelectionChange = null;
@@ -98,59 +107,6 @@ export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getPro
     : null;
 }
 
-// ── Running Process Guard (Half-Life Preview Detector) ────────────────────────
-// launch_demo_preview launches HLAE; doing that while a prior hl.exe/hlae.exe
-// is still alive corrupts the new session. When checkEngineProcesses()
-// reports a conflict, the launch is parked here until the user resolves it
-// via the modal (Force Relaunch / Cancel) instead of proceeding blind.
-//
-// `pendingLaunch.run` is a generic no-arg callback so this one shared modal
-// can park intents from other panes too (e.g. capture_pane.js's standalone
-// "Launch Game" button) without each caller needing its own
-// duplicate set of click listeners on the same modal buttons.
-let pendingLaunch = null;
-
-function showProcessDetectorModal() {
-  const modal = document.querySelector('#process-detector-modal');
-  if (modal) modal.style.display = 'flex';
-}
-
-function hideProcessDetectorModal() {
-  const modal = document.querySelector('#process-detector-modal');
-  if (modal) modal.style.display = 'none';
-}
-
-/** Parks a launch intent behind the Half-Life Preview Detector modal —
- *  `runFn` is invoked (no args) once the user picks "Force Relaunch" and any
- *  prior hl.exe/hlae.exe instance has been killed. Exported so other panes
- *  can reuse the same guarded-launch flow instead of duplicating it.
- *
- *  Pass `{ forBatch: true }` for a capture batch, which fails for a different
- *  reason. */
-export function requestProcessGuardedLaunch(runFn, options = {}) {
-  pendingLaunch = { run: runFn };
-  applyProcessModalCopy(options.forBatch === true);
-  showProcessDetectorModal();
-}
-
-// The modal is shared, so its wording has to match whichever intent parked the
-// launch. A preview corrupts a session quietly; a batch is refused outright by
-// the engine, and only after every demo has already been patched.
-function applyProcessModalCopy(forBatch) {
-  const parts = [
-    ['#process-modal-title', forBatch ? 'TITLE_BATCH' : 'TITLE'],
-    ['#process-modal-body', forBatch ? 'BODY_BATCH' : 'BODY'],
-  ];
-  for (const [selector, key] of parts) {
-    const el = document.querySelector(selector);
-    if (!el) continue;
-    // Both the attribute and the text: the text is what is on screen now, the
-    // attribute is what a later language switch re-reads.
-    el.dataset.str = `PROCESS_DETECTOR_MODAL.${key}`;
-    el.textContent = STRINGS.PROCESS_DETECTOR_MODAL[key];
-  }
-}
-
 /** Reflects current demo-load state onto the Launch Preview button —
  *  disabled only when there is no demo to act on at all, or while a preview
  *  starts (picking another demo comes here too, and must not let a second one
@@ -176,18 +132,34 @@ export { updateStreakVisuals };
  *  each of those became its own chained demo: one 15-row table produced five
  *  passes over the same file. */
 function selectAllVisibleStreaks() {
-  if (!currentDemo) return 0;
-  let changed = 0;
+  const changed = [];
+  if (!currentDemo) return changed;
   liveParts().forEach((part) => (part.streaks || []).forEach(s => {
     // A Skip row stays unticked: it's locked out of every batch (#44). A row
     // another copy stands in for, or says Skip for, is left for a tick by hand (#1584).
     if (isVisibleStreak(part, s) && !isSkipped(s) && !leftForHandTick(currentSame, s) && !s.selected) {
       s.selected = true;
-      changed += 1;
+      changed.push(s);
     }
   }));
-  renderDetailView(currentDemo, currentDemoIdx);
+  redraw();
   return changed;
+}
+
+/** Ticks what the Select All box ticks and marks the project unsaved; the highlights
+ *  that were not ticked before. */
+export function tickShownForCapture() {
+  const changed = selectAllVisibleStreaks();
+  if (changed.length && currentOnDirty) currentOnDirty();
+  return changed;
+}
+
+/** Unticks `streaks` again, those the project still has; how many that were. */
+export function untickAgain(streaks) {
+  const here = streaks.filter((s) => currentSame.holds(s));
+  here.forEach((s) => { s.selected = false; });
+  if (here.length) redrawAndTell();
+  return here.length;
 }
 
 /** Deselects every streak in `currentDemo` — the Select All box's
@@ -204,7 +176,7 @@ function deselectAllStreaks() {
       changed += 1;
     }
   }));
-  renderDetailView(currentDemo, currentDemoIdx);
+  redraw();
   return changed;
 }
 
@@ -256,6 +228,11 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 
   if (btnLaunchPreview) {
+    // Greyed out, the button lost the focus, and couldn't get it back from a question.
+    const freeButton = () => {
+      updatePreviewButtonStates();
+      if (document.activeElement === document.body) btnLaunchPreview.focus({ preventScroll: true });
+    };
     btnLaunchPreview.addEventListener('click', async () => {
       const hlaePath = document.querySelector('#hlae-path-input')?.value?.trim();
       const hlPath = document.querySelector('#hl-path-input')?.value?.trim();
@@ -269,23 +246,34 @@ window.addEventListener("DOMContentLoaded", () => {
       if (currentRefusePreview()) return;
       // A group previews one part: the one holding the first ticked
       // highlight, else the first (#1646); a preview plays one demo file.
+      // Read at the click, so a demo opened during the check below isn't
+      // the one previewed (#2409's review).
       const parts = liveParts();
       let previewDemo = previewPartOf(parts) || currentDemo;
+      if (isDamagedWithNoMap(previewDemo)) return showToast(STRINGS.NO_MAP_DEMOS.notPlayed(previewDemo.name || previewDemo.path), 'error');
+      // Disabled while it looks: a file on a sleeping drive can take a while.
+      btnLaunchPreview.disabled = true;
+      // Before the demo file check, the Google Drive question and copy and
+      // Repair first, none of which a preview refused for its hook DLL needs
+      // (#2409's review).
+      const noHookDll = await previewHookDllRefusal();
+      if (noHookDll) {
+        freeButton();
+        return showToast(STRINGS.IPC.previewFailed(noHookDll), 'error');
+      }
       if (parts.length > 1) {
         logFrontendEvent(STRINGS.DEMO_GROUPS.previewPartLog(previewDemo.name || previewDemo.path, parts.length));
         showToast(STRINGS.DEMO_GROUPS.previewPartToast(previewDemo.name || previewDemo.path), 'info');
       }
-      // Disabled while it looks: a file on a sleeping drive can take a while.
-      btnLaunchPreview.disabled = true;
       const present = (await currentEnsureDemoFiles([previewDemo])) && (await currentOfferLocalCopies([previewDemo]));
       // A demo cut off before its end plays up to the cut; Repair first
       // swaps its repaired copy into the queue, which is previewed instead
-      // (#1983); a row's Repair & Split it waited on stops it (logged). Still disabled while it repairs.
+      // (#1983); a row's Repair & Split it waited on, or a repair elsewhere, stops it (logged). Still disabled while it repairs.
       const cut = present ? await confirmCutOffDemos([previewDemo.path], { preview: true, demos: [previewDemo] }) : { go: false };
-      updatePreviewButtonStates();
-      // Greyed out, the button couldn't get the focus back from a question.
-      if (document.activeElement === document.body) btnLaunchPreview.focus({ preventScroll: true });
-      if (!cut.go) return cut.split?.length && showToast(cutOffStopLine(cut, true), 'error');
+      freeButton();
+      const cutStop = cutOffStopLine(cut, true);
+      if (cutStop) return showToast(cutStop, 'error');
+      if (!cut.go) return;
       const toPreview = demoToPreview(previewDemo, cut);
       if (!toPreview) {
         logFrontendEvent(STRINGS.REPAIR.cutOffPicksLostLog(true, STRINGS.REPAIR.CUT_OFF_PREVIEW_LOST));
@@ -314,7 +302,7 @@ window.addEventListener("DOMContentLoaded", () => {
 
       if (engineAlreadyRunning) {
         if (await sendPreviewToOpenGame(hlaePath, hlPath, highlights)) return;
-        requestProcessGuardedLaunch(() => performLaunchPreview(hlaePath, hlPath, highlights));
+        requestProcessGuardedLaunch(() => performLaunchPreview(hlaePath, hlPath, highlights), { button: btnLaunchPreview });
         return;
       }
 
@@ -323,36 +311,7 @@ window.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  const processModalForceRelaunchBtn = document.querySelector('#process-modal-force-relaunch-btn');
-  if (processModalForceRelaunchBtn) {
-    processModalForceRelaunchBtn.addEventListener('click', async () => {
-      if (!pendingLaunch) {
-        hideProcessDetectorModal();
-        return;
-      }
-      const { run } = pendingLaunch;
-      processModalForceRelaunchBtn.disabled = true;
-      try {
-        await killEngineProcesses();
-      } catch {
-        // Already toasted by ipc_bridge.js.
-      }
-      await new Promise(resolve => setTimeout(resolve, 500));
-      processModalForceRelaunchBtn.disabled = false;
-      pendingLaunch = null;
-      hideProcessDetectorModal();
-      await run();
-    });
-  }
-
-  const processModalCancelBtn = document.querySelector('#process-modal-cancel-btn');
-  if (processModalCancelBtn) {
-    processModalCancelBtn.addEventListener('click', () => {
-      pendingLaunch = null;
-      hideProcessDetectorModal();
-    });
-  }
-
+  startGuardedLaunch();
 });
 
 /**
@@ -392,11 +351,89 @@ function allPreviewableStreaks(demo) {
 /** The demos whose highlights are listed: the selected one, or its group's parts. */
 export const shownDemos = () => currentParts;
 
+// The new look's, or null for today's (highlights_side.js).
+let currentLook = null;
+const lookList = createLookList((hltvDemo) => listBar(null, hltvDemo));
+
+/** Sets the look of Highlight Details and draws it again. `list(rows)` makes the list in
+ *  place of today's cards, or gives the one there is, brought up to date: a row is a
+ *  highlight's `{ part, streak, rowNum, showPlayer, partChip, same, isShown }`, and
+ *  `onEdit()` for a change to it and `redraw()` for one to the list. `drawn({ demos, name,
+ *  whole })` runs after each draw, with the demos listed, what their list is called and
+ *  whether they are every part of their half. */
+export function setDetailLook(look) {
+  currentLook = look;
+  if (currentDemo) renderDetailView(currentDemo, currentDemoIdx);
+  else tellLook();
+}
+
+function tellLook() {
+  const view = currentDemo ? currentViewOf(currentDemo) : null;
+  currentLook?.drawn({ demos: currentParts, name: view ? groupName(view) : currentDemo?.name, whole: !view || view.parts.length === view.count });
+}
+
+/** Draws `demo`'s list. A take or a render that lands draws the open demo again: the
+ *  keyboard keeps its place then, and a box being typed in is waited for. */
 export function renderDetailView(demo, selectedDemoIdx) {
-  currentDemo = demo;
-  currentDemoIdx = selectedDemoIdx;
+  const parts = demo && demo === currentDemo ? liveParts() : [];
+  const isSameList = parts.length > 0 && parts.length === currentParts.length && parts.every((part, i) => part === currentParts[i]);
+  [currentDemo, currentDemoIdx] = [demo, selectedDemoIdx];
+  if (!isSameList) draw();
+  else if (!waitsForTyping(document.querySelector('#detail-streaks-container'), '.highlight-card', redraw)) redraw();
+}
+
+function draw() {
+  drawDetailView(currentDemo);
+  tellLook();
+}
+
+/** Tells the app of a change to a highlight. */
+function tell() {
+  if (currentOnSelectionChange) currentOnSelectionChange();
+  if (currentOnDirty) currentOnDirty();
+}
+
+/** Draws the open demo's list again; the keyboard keeps its place in it. */
+function redraw() {
+  redrawKeepingFocus(document.querySelector('#detail-streaks-container'), '.highlight-card', draw);
+}
+
+/** For a change to what the list shows: drawn again, then heard of. */
+function redrawAndTell() {
+  redraw();
+  tell();
+}
+
+/** What a highlight needs before it is listed: a tick or none, a Kill Range, and no tick
+ *  while it is marked Skip (#44). */
+function readyToList(streak) {
+  if (streak.selected === undefined) streak.selected = false;
+  fillKillRange(streak);
+  if (isSkipped(streak)) streak.selected = false;
+}
+
+/** Fills `container` with the look's list of `rows`, under the demo's warning and an HLTV
+ *  demo's Player box (look_list.js). */
+function drawLookList(container, rows, { groupView, showPlayer, damageWarning, after }) {
+  const shown = rows.filter(({ part, streak }) => isVisibleStreak(part, streak));
+  const list = currentLook.list(shown.map(({ part, partIdx, streak }, i) => {
+    readyToList(streak);
+    return {
+      part, streak, rowNum: i + 1, showPlayer, same: currentSame, isShown: isVisibleStreak, onEdit: tell, redraw: redrawAndTell,
+      partChip: groupView ? partChipHtml(part, groupView.numbers[partIdx], groupView.count) : '',
+    };
+  }));
+  const hltvDemo = showPlayer ? currentParts.find(listsEveryPlayer) : null;
+  lookList.fill(container, { list, warning: damageWarning, after, hltvDemo, picked: detailPlayer });
+}
+
+function drawDetailView(demo) {
   const groupView = demo ? currentViewOf(demo) : null;
   currentParts = groupView?.parts || (demo ? [demo] : []);
+  // A demo with no single recorder (an HLTV demo) lists every player's
+  // highlights, so each card says whose it is (#247, D18).
+  const showPlayer = currentParts.some(listsEveryPlayer);
+  const after = afterDamageRows(currentParts, { numbers: groupView?.numbers, count: groupView?.count, showPlayer, isVisible: isVisibleStreak });
   updatePreviewButtonStates();
 
   const titleEl = document.querySelector('#detail-demo-title');
@@ -436,22 +473,24 @@ export function renderDetailView(demo, selectedDemoIdx) {
   // the Master Queue's demo-name column) — the title attribute keeps the
   // full name reachable on hover once it's cut off.
   titleEl.title = title;
-  container.innerHTML = '';
   const damageWarning = detailDamageWarning(currentParts, { numbers: groupView?.numbers, count: groupView?.count, isVisible: isVisibleStreak });
-  if (damageWarning) container.append(damageWarning);
 
   // A group lists every part's highlights, first part first, each row
   // working on the part it comes from (its clip name, uid and capture).
   const rows = currentParts.flatMap((part, partIdx) =>
     (part.streaks || []).map((streak, streakIdx) => ({ part, partIdx, streak, streakIdx })));
-  if (rows.length === 0) {
-    container.insertAdjacentHTML('beforeend', `<p style="color: var(--text-muted);">${STRINGS.HIGHLIGHTS.EMPTY_NO_STREAKS}</p>`);
+  if (currentLook && rows.length) {
+    drawLookList(container, rows, { groupView, showPlayer, damageWarning, after });
     return;
   }
 
-  // A demo with no single recorder (an HLTV demo) lists every player's
-  // highlights, so each card says whose it is (#247, D18).
-  const showPlayer = currentParts.some(listsEveryPlayer);
+  container.innerHTML = '';
+  if (damageWarning) container.append(damageWarning);
+  if (rows.length === 0) {
+    container.insertAdjacentHTML('beforeend', `<p style="color: var(--text-muted);">${escapeHtml(noHighlightsText(currentParts))}</p>`);
+    if (after) container.append(after);
+    return;
+  }
 
   const list = document.createElement('div');
   list.id = 'detail-streaks-list';
@@ -487,20 +526,16 @@ export function renderDetailView(demo, selectedDemoIdx) {
       return;
     }
 
-    // Opt-In Default
-    if (streak.selected === undefined) {
-      streak.selected = false;
-    }
-    fillKillRange(streak);
-
+    readyToList(streak);
     renderedRowNum++;
+
+    // #44: a Skip card is dimmed, unticked and locked.
+    const skipped = isSkipped(streak);
+    const partChip = groupView ? partChipHtml(part, groupView.numbers[partIdx], groupView.count) : '';
 
     const card = document.createElement('div');
     card.className = 'highlight-card';
     card.setAttribute('role', 'listitem');
-    // #44: a Skip card is dimmed, unticked and locked.
-    const skipped = isSkipped(streak);
-    if (skipped) streak.selected = false;
 
     // The same highlight in another copy of the recording (#1584): dimmed and
     // named, but its checkbox stays free for a tick on purpose.
@@ -513,7 +548,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
       // The demo player's clock; see highlight_time.js (#464).
       timeText: clockFloor(highlightStartSeconds(streak, part.tickrate)),
       durationText: durationText(highlightDurationSeconds(streak, part.tickrate)),
-      partChip: groupView ? partChipHtml(part, groupView.numbers[partIdx], groupView.count) : '',
+      partChip,
     });
 
     wireTryButtons(card, part, streak); // Watch in Game and Test Capture (#2113)
@@ -529,13 +564,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
       if (currentOnDirty) currentOnDirty();
     });
 
-    // An edit that changes what the card shows: drawn again, then heard of.
-    const redrawAndTell = () => {
-      renderDetailView(currentDemo, currentDemoIdx);
-      if (currentOnSelectionChange) currentOnSelectionChange();
-      if (currentOnDirty) currentOnDirty();
-    };
-    wireKillRange(card, streak, redrawAndTell);
+    wireKillRange(card, streak, () => afterMove(redrawAndTell));
 
     // "Use on both" (#1584), with the other copy as drawn: asking in the
     // click's own turn would get the lookups from before the change.
@@ -549,10 +578,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     });
 
     wireStatus(card, streak, redrawAndTell);
-    wireClipName(card, { demo: part, streak, projectTeams: currentGetProjectTeams(), onChange: () => {
-      if (currentOnSelectionChange) currentOnSelectionChange();
-      if (currentOnDirty) currentOnDirty();
-    } });
+    wireClipName(card, { demo: part, streak, projectTeams: currentGetProjectTeams(), onChange: tell });
 
     // Master Queue's tracked badge (master_pane.js) depends on whether this
     // streak has a note, so it follows the typing.
@@ -573,26 +599,31 @@ export function renderDetailView(demo, selectedDemoIdx) {
 
   syncSelectAllHeader();
   selectAllBox.addEventListener('change', (e) => {
-    const changed = e.target.checked ? selectAllVisibleStreaks() : deselectAllStreaks();
+    const changed = e.target.checked ? selectAllVisibleStreaks().length : deselectAllStreaks();
     // Ticks are saved in the project, so they mark it unsaved as a card's
     // own checkbox does; without this a quiet save (#1346, #1347) wrote
     // them with no "unsaved" shown first.
     if (changed > 0 && currentOnDirty) currentOnDirty();
   });
 
-  container.append(listBar(selectAllBox, showPlayer ? currentParts.find(listsEveryPlayer) : null), list);
+  const hltvDemo = showPlayer ? currentParts.find(listsEveryPlayer) : null;
+  container.append(listBar(selectAllBox, hltvDemo));
+  container.append(list);
+  if (after) container.append(after);
 }
 
-/** The bar over the cards: Select All, and for an HLTV demo the Player filter.
- *  Sticky: an HLTV demo lists 150+ highlights, and the filter is what
- *  shortens the list. */
+/** The bar over the cards: Select All (`selectAllBox`, null for none), and for an HLTV
+ *  demo the Player filter. Sticky: an HLTV demo lists 150+ highlights, and the filter is
+ *  what shortens the list. */
 function listBar(selectAllBox, hltvDemo) {
   const bar = document.createElement('div');
   bar.className = 'highlight-list-bar';
-  const selectAll = document.createElement('label');
-  selectAll.title = STRINGS.HIGHLIGHTS.SELECT_ALL_CB_TITLE;
-  selectAll.append(selectAllBox, STRINGS.HIGHLIGHTS.SELECT_ALL_LABEL);
-  bar.append(selectAll);
+  if (selectAllBox) {
+    const selectAll = document.createElement('label');
+    selectAll.title = STRINGS.HIGHLIGHTS.SELECT_ALL_CB_TITLE;
+    selectAll.append(selectAllBox, STRINGS.HIGHLIGHTS.SELECT_ALL_LABEL);
+    bar.append(selectAll);
+  }
   if (hltvDemo) bar.append(...playerFilter(hltvDemo));
   return bar;
 }
@@ -613,7 +644,7 @@ function playerFilter(demo) {
   select.value = players.some((p) => p.name === detailPlayer) ? detailPlayer : '';
   select.addEventListener('change', (e) => {
     detailPlayer = e.target.value || '';
-    renderDetailView(currentDemo, currentDemoIdx);
+    redraw();
   });
   return [label, select];
 }

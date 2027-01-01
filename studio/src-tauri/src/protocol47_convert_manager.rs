@@ -21,6 +21,7 @@ use native::utils::duration_text::duration_text;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::auditor_capture::refuse_while_capturing;
 use crate::messages::protocol47_convert as msg;
 
 /// Progress events at most this often (~30 fps), per the event-loop rule.
@@ -96,7 +97,8 @@ fn claim_job(
     })
 }
 
-fn record_dir() -> PathBuf {
+/// Where the convert records are.
+pub(crate) fn record_dir() -> PathBuf {
     native::shared::paths::get_appdata_dir().join(record::RECORD_FOLDER)
 }
 
@@ -271,9 +273,10 @@ pub async fn find_protocol47_demos_cmd(
     );
     cancel.store(false, Ordering::SeqCst);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let folder = PathBuf::from(&folder);
-        if !folder.is_dir() {
-            return Err(crate::messages::not_a_folder(folder.display()));
+        let folder = crate::auditor_folder::as_typed(&folder);
+        if let Err(why) = crate::auditor_folder::check(&folder) {
+            native::log_markdown(&msg::scan_failed(&why));
+            return Err(why);
         }
         let started = Instant::now();
         native::log_markdown(&msg::scan_started(folder.display(), recursive));
@@ -334,6 +337,7 @@ pub async fn convert_protocol47_demos_cmd(
     let cancel = Arc::clone(&state.run_cancel);
     let slot = Arc::clone(&state.last_recovery);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+        refuse_while_capturing(&app_handle, msg::refused)?;
         let job = claim_job(&busy, &recovering, &record_dir())?;
         cancel.store(false, Ordering::SeqCst);
         let started = Instant::now();
@@ -385,6 +389,7 @@ pub async fn undo_protocol47_convert_cmd(
     let (busy, recovering) = (Arc::clone(&state.busy), Arc::clone(&state.recovering));
     let cancel = Arc::clone(&state.run_cancel);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+        refuse_while_capturing(&app_handle, msg::refused)?;
         let job = claim_job(&busy, &recovering, &record_dir())?;
         cancel.store(false, Ordering::SeqCst);
         let started = Instant::now();

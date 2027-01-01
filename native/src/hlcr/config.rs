@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+use super::ffmpeg_stall::StallLimit;
 use super::renderer::segment_runners::SegmentRunners;
 use super::renderer::thread_share::LiveThreadShare;
 
@@ -59,6 +60,43 @@ pub enum RenderCodec {
     SourceCopy,
 }
 
+/// The colours a render writes when its codec stores YUV (#2128).
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RenderColours {
+    /// Converted with the BT.709 matrix and tagged so: what VEGAS and players
+    /// read HD video as. New installs start on it.
+    Bt709,
+    /// FFmpeg's own conversion, BT.601 with no tags, which Studio always
+    /// wrote before the choice existed. VEGAS reads it as BT.709, so
+    /// saturated colours shift. An install from before the choice stays on
+    /// it, so a project in progress keeps matching clips.
+    Untagged,
+}
+
+impl RenderColours {
+    /// The choice `id` names in the settings file; anything unknown is the
+    /// old output, which changes no clip.
+    pub fn from_str_id(id: &str) -> Self {
+        match id {
+            "bt709" => Self::Bt709,
+            _ => Self::Untagged,
+        }
+    }
+
+    /// Inverse of `from_str_id`.
+    pub fn to_str_id(self) -> &'static str {
+        match self {
+            Self::Bt709 => "bt709",
+            Self::Untagged => "untagged",
+        }
+    }
+
+    /// `RenderConfig::colours` for a config saved before it existed.
+    fn before_the_choice() -> Self {
+        Self::Untagged
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct RenderConfig {
     pub ffmpeg_path: String,
@@ -72,6 +110,10 @@ pub struct RenderConfig {
     /// a config file written before this field existed still loads.
     #[serde(default)]
     pub custom_codec_args: String,
+    /// Configuration > Render's "Colours" (#2128). Studio sets it per job
+    /// from Settings as the job starts, like `resumable_renders`.
+    #[serde(default = "RenderColours::before_the_choice")]
+    pub colours: RenderColours,
     pub max_concurrent_renders: usize,
     /// The render's DoD Studio tag (`clip_id::ClipTag`, #1442), written into
     /// the video's metadata. Per job, like `target_codec`: the scheduler sets
@@ -100,6 +142,10 @@ pub struct RenderConfig {
     /// runs one segment at a time.
     #[serde(skip)]
     pub segment_runners: SegmentRunners,
+    /// How long the render's FFmpeg may stand still before it is ended
+    /// (`ffmpeg_stall`). Not a setting: only tests give another figure.
+    #[serde(skip)]
+    pub stall_limit: StallLimit,
 }
 
 /// `RenderConfig::resumable_renders` for a config saved before it existed.
@@ -208,11 +254,13 @@ impl Default for RenderConfig {
             fps: 300,
             target_codec: RenderCodec::ProRes422,
             custom_codec_args: String::new(),
+            colours: RenderColours::Bt709,
             max_concurrent_renders: 2,
             clip_tag: None,
             resumable_renders: true,
             live_thread_share: LiveThreadShare::default(),
             segment_runners: SegmentRunners::default(),
+            stall_limit: StallLimit::default(),
         }
     }
 }
@@ -271,6 +319,28 @@ mod tests {
         .into_iter()
         .collect();
         assert_eq!(labels.len(), 13);
+    }
+
+    #[test]
+    fn each_colours_choice_round_trips_and_an_unknown_one_is_the_old_output() {
+        for colours in [RenderColours::Bt709, RenderColours::Untagged] {
+            assert_eq!(RenderColours::from_str_id(colours.to_str_id()), colours);
+        }
+        assert_eq!(
+            RenderColours::from_str_id("a newer build's value"),
+            RenderColours::Untagged
+        );
+    }
+
+    /// New renders are BT.709; a config saved before the choice keeps the
+    /// output it had (#2128).
+    #[test]
+    fn a_config_from_before_the_colours_choice_keeps_the_old_output() {
+        let mut saved = serde_json::to_value(RenderConfig::default()).unwrap();
+        assert_eq!(saved["colours"], "Bt709");
+        saved.as_object_mut().unwrap().remove("colours");
+        let read: RenderConfig = serde_json::from_value(saved).unwrap();
+        assert_eq!(read.colours, RenderColours::Untagged);
     }
 
     /// Settings, presets and autosaves written before the other profiles

@@ -51,31 +51,36 @@ pub async fn check_hlae_ffmpeg(
 /// The Path Routing fields accepted anything: `validate_paths` only ran at
 /// capture launch, so a typo sat there looking fine until a batch failed
 /// minutes later. Returns a state per path rather than a message, so the
-/// wording stays in `strings.js` with every other user-facing string.
+/// wording stays in `strings.js` with every other user-facing string. On the
+/// blocking pool, since a drive or network address that doesn't answer can hold
+/// a look for some 20 seconds.
 #[tauri::command]
 pub async fn diagnose_executable_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
-    Ok(paths
-        .iter()
-        .map(|raw| {
-            let path = raw.trim();
-            if path.is_empty() {
-                // Not a complaint: these fields are legitimately blank before
-                // they are filled in, and the FFmpeg override is optional.
-                return "empty";
-            }
-            let p = std::path::Path::new(path);
-            if p.is_file() {
-                "ok"
-            } else if p.is_dir() {
-                // The classic mistake these fields invite — the folder rather
-                // than the executable inside it.
-                "not_a_file"
-            } else {
-                "not_found"
-            }
-        })
-        .map(str::to_string)
-        .collect())
+    let states = tokio::task::spawn_blocking(move || {
+        paths
+            .iter()
+            .map(|raw| {
+                let path = raw.trim();
+                if path.is_empty() {
+                    // Not a complaint: these fields are legitimately blank before
+                    // they are filled in, and the FFmpeg override is optional.
+                    return "empty";
+                }
+                let p = std::path::Path::new(path);
+                if p.is_file() {
+                    "ok"
+                } else if p.is_dir() {
+                    // The classic mistake these fields invite — the folder rather
+                    // than the executable inside it.
+                    "not_a_file"
+                } else {
+                    "not_found"
+                }
+            })
+            .map(str::to_string)
+            .collect()
+    });
+    messages::spawn_blocking_result(states).await
 }
 
 /// Points HLAE at an FFmpeg by writing `ffmpeg.ini`, on request only.
@@ -85,7 +90,8 @@ pub async fn diagnose_executable_paths(paths: Vec<String>) -> Result<Vec<String>
 /// setup to fix ours. `link` refuses in that case and the error says so.
 /// `elevated` retries the same write through a UAC prompt. The HLAE installer
 /// puts the target under `Program Files`, so an unelevated write fails for most
-/// people — the frontend asks first, then calls back with this set.
+/// people — the frontend asks first, then calls back with this set. On the
+/// blocking pool, as it looks for the FFmpeg and can wait for that prompt.
 #[tauri::command]
 pub async fn link_hlae_ffmpeg(
     hlae_path: String,
@@ -94,23 +100,23 @@ pub async fn link_hlae_ffmpeg(
 ) -> Result<serde_json::Value, String> {
     use native::shared::hlae_ffmpeg::{self, LinkError};
 
-    let ffmpeg = hlae_ffmpeg::resolve_absolute(&ffmpeg_path)
-        .ok_or_else(|| messages::ffmpeg_could_not_be_resolved(&ffmpeg_path))?;
-
-    let hlae = std::path::Path::new(&hlae_path);
-    let result = if elevated.unwrap_or(false) {
-        hlae_ffmpeg::link_elevated(hlae, &ffmpeg)
-    } else {
-        hlae_ffmpeg::link(hlae, &ffmpeg)
-    };
+    let linking = tokio::task::spawn_blocking(move || {
+        let ffmpeg = hlae_ffmpeg::resolve_absolute(&ffmpeg_path)
+            .ok_or_else(|| messages::ffmpeg_could_not_be_resolved(&ffmpeg_path))?;
+        let hlae = std::path::Path::new(&hlae_path);
+        let result = if elevated.unwrap_or(false) {
+            hlae_ffmpeg::link_elevated(hlae, &ffmpeg)
+        } else {
+            hlae_ffmpeg::link(hlae, &ffmpeg)
+        };
+        Ok::<_, String>((ffmpeg, result))
+    });
+    let (ffmpeg, result) = messages::spawn_blocking_result(linking).await??;
 
     match result {
         Ok(ini) => {
-            native::log_markdown(&format!(
-                "[hlae-ffmpeg] wrote {} pointing at {} — HLAE can now spawn FFmpeg for \
-                 `mirv_movie_ffmpeg`.",
-                ini.display(),
-                ffmpeg.display()
+            native::log_markdown(&crate::messages::settings::hlae_ffmpeg_linked(
+                &ini, &ffmpeg,
             ));
             Ok(serde_json::json!({ "ini": ini.to_string_lossy() }))
         }

@@ -14,6 +14,7 @@ import { createQueueSameHighlights } from './queue_same_highlights.js';
 import { createReviewLibrary, libraryEntry, workSignature } from './review_library.js';
 import { heldByCopies } from './same_highlight.js';
 import { recordTake, resolveTake, streakUid } from './take_index.js';
+import { showToast } from './toast.js';
 import { demoOf, highlightOf } from './test_fixtures/recording_copies.js';
 import { DEMO_JOB, beginDemoJob } from './queue_demo_jobs.js';
 
@@ -30,8 +31,12 @@ function setup(demos, { missing = [], changed = [], answer = true, checked = [],
   t.progress = { begin: vi.fn(() => 'job'), end: vi.fn() };
   t.copies = createQueueCoveredDemos({
     getDemos: () => t.demos,
-    // queue_state.js's replace clears the row ticks with the queue.
-    replaceDemos: (next) => { t.demos = next; t.checked = []; t.dirty += 1; },
+    // queue_state.js's replace keeps the ticks of the demos still queued.
+    replaceDemos: (next) => {
+      t.demos = next;
+      t.checked = t.checked.filter((path) => next.some((d) => d.path === path));
+      t.dirty += 1;
+    },
     getTakeIndex: () => t.takeIndex,
     isHeld: () => t.held,
     replaceInGroup: t.replaceInGroup,
@@ -65,6 +70,12 @@ describe('a scan adding demos (settleAdded)', () => {
     expect(t.names()).toEqual(['m4 bad.dem', 'm4.dem']);
     expect(t.toasts).toHaveLength(1);
     expect(t.toasts[0]).toMatch(/^m4\.dem and m4 bad\.dem start the same but end differently/);
+
+    const inside = [{ ...whole, file_full: 'w' }, { ...bad, file_tail: 'e1', file_full: 'b' }];
+    const middle = setup(inside);
+    await middle.copies.settleAdded([inside[0]]);
+    expect(middle.names()).toEqual(['m4.dem', 'm4 bad.dem']);
+    expect(middle.toasts[0]).toMatch(/^m4\.dem and m4 bad\.dem start and end the same but differ in between/);
 
     const known = setup([whole, bad]);
     await known.copies.settleAdded([bad]);
@@ -206,6 +217,38 @@ describe('a scan adding demos (settleAdded)', () => {
         await t.copies.settleAdded([w]);
         expect(w.streaks[1].curation).toBe('Keep');
         expect(w.streaks[1].notes).toMatch(/new[^]*old/);
+      });
+
+      it("puts the project's own mark on the copy that stays, though another new copy with a saved one ranks before it", async () => {
+        const mine = demoOf('mine', [1, highlightOf(2, { curation: 'Keep' })], { playback_frames: 800 });
+        const [best, between] = [whole(), demoOf('between', [1, 2], { playback_frames: 900 })];
+        const t = setup([mine, best, between], { isBroughtIn: broughtIn(between, { curation: 'Skip' }) });
+        const { leftOut, replaced } = await t.copies.settleAdded([best, between]);
+        expect(t.names()).toEqual(['whole.dem']);
+        expect([leftOut[0].demo, replaced[0].demo]).toEqual([between, mine]);
+        expect(best.streaks[1].curation).toBe('Keep');
+      });
+
+      it('puts a set-aside mark on the copy that stays over one a leaving new copy had saved', async () => {
+        const [row, best, between] = [damaged({ playback_frames: 800, setAside: [highlightOf(2, { curation: 'Keep' })] }), whole(), demoOf('between', [1, 2], { playback_frames: 900 })];
+        const t = setup([row, best, between], { isBroughtIn: broughtIn(between, { curation: 'Skip' }) });
+        await t.copies.settleAdded([best, between]);
+        expect(t.names()).toEqual(['whole.dem']);
+        expect(best.streaks[1].curation).toBe('Keep');
+        expect(t.logs.join('\n')).toMatch(/Review: Skip/);
+      });
+
+      it("keeps a mark that isn't only saved over the set-aside one, though a leaving new copy moved something there too", async () => {
+        const row = damaged({ playback_frames: 800, setAside: [highlightOf(2, { curation: 'Keep' })] });
+        const [best, between] = [demoOf('whole', [1, highlightOf(2, { curation: 'Maybe' })]), demoOf('between', [1, 2], { playback_frames: 900 })];
+        const t = setup([row, best, between], { isBroughtIn: broughtIn(between, { notes: 'saved' }) });
+        await t.copies.settleAdded([best, between]);
+        expect(best.streaks[1].curation).toBe('Maybe');
+        // Set by hand on the copy that leaves.
+        const [own, whole2, hand] = [damaged({ playback_frames: 800, setAside: [highlightOf(2, { curation: 'Keep' })] }), whole(), demoOf('hand', [1, highlightOf(2, { curation: 'Maybe' })], { playback_frames: 900 })];
+        const u = setup([own, whole2, hand]);
+        await u.copies.settleAdded([whole2, hand]);
+        expect(whole2.streaks[1].curation).toBe('Maybe');
       });
 
       it('leaves marks an earlier scan brought in to a demo already in the project', async () => {
@@ -641,6 +684,48 @@ describe('a scan adding demos (settleAdded)', () => {
     expect((await replace({ curation: 'Keep' }, {})).toast).toMatch(/Your work moved over\.$/);
   });
 
+  describe('two copies marked differently leave for one with no mark (#1590)', () => {
+    const settle = async (own = {}) => {
+      const [a, b, full] = [cut('a', [1, 2], { playback_frames: 950 }), cut('b', [1, 2]), demoOf('full', [1, 2, 3])];
+      Object.assign(a.streaks[0], { curation: 'Keep', selected: true, notes: 'opener', status: 'Captured' });
+      Object.assign(b.streaks[0], { curation: 'Skip', notes: 'blurry' });
+      [a, b].forEach((d) => { d.streaks[1].curation = 'Maybe'; });
+      Object.assign(full.streaks[0], own);
+      const t = setup([a, b, full]);
+      await t.copies.settleAdded([full]);
+      expect(t.names()).toEqual(['full.dem']);
+      return { t, full };
+    };
+
+    it('it stays unmarked and unticked; the notes, the status and marks that agree move', async () => {
+      const { t, full } = await settle();
+      expect(full.streaks[0]).toMatchObject({ selected: false, notes: 'opener / blurry', status: 'Captured' });
+      expect(full.streaks[0].curation).toBeUndefined();
+      expect(full.streaks[1].curation).toBe('Maybe');
+      expect(t.toasts[0]).toContain('On 1 highlight the copies were marked differently, so it has no mark now and Review asks about it.');
+      expect(t.logs.filter((l) => l.includes('marked differently'))).toEqual([
+        expect.stringContaining('no mark put on full.dem, nor the tick of a marked copy, as the copies were marked differently: Keep in a.dem, Skip in b.dem'),
+      ]);
+    });
+
+    it('a tick set by hand on a third copy with no mark still moves', async () => {
+      const [a, b, c, full] = [cut('a', [1]), cut('b', [1]), cut('c', [1]), demoOf('full', [1, 2])];
+      Object.assign(a.streaks[0], { curation: 'Keep' });
+      Object.assign(b.streaks[0], { curation: 'Skip' });
+      c.streaks[0].selected = true;
+      const t = setup([a, b, c, full]);
+      await t.copies.settleAdded([full]);
+      expect(full.streaks[0].selected).toBe(true);
+      expect(full.streaks[0].curation).toBeUndefined();
+    });
+
+    it('its own mark stands, as before', async () => {
+      const { t, full } = await settle({ curation: 'Skip' });
+      expect(full.streaks[0].curation).toBe('Skip');
+      expect(t.toasts[0]).not.toContain('marked differently');
+    });
+  });
+
   it('a captured or rendered status replaces one set by hand, and the message and log say so', async () => {
     const replace = async (work, own) => {
       const [short, full] = [cut('short', [1]), demoOf('full', [1, 2])];
@@ -998,6 +1083,47 @@ describe('with the review library', () => {
     expect(Object.values(bridge.update.mock.calls.find(([key]) => key === 'key-full')[2])).toEqual([expect.objectContaining({ curation: 'Skip' })]);
   });
 
+  it.each([['with no project open', false], ['once the user said yes', true]])('says which demos got saved marks when it is known which stay, %s (#2273)', async (_, project) => {
+    const [full, short, other] = [demoOf('full', [1, 2]), cut('short', [1]), demoOf('other', [7])];
+    const entryOf = (d) => ({ name: d.name, highlights: { 0: libraryEntry({ ...d.streaks[0], curation: 'Keep' }) } });
+    const saved = { 'key-short': entryOf(short), 'key-other': entryOf(other) };
+    [full, short, other].forEach((d) => d.streaks.forEach((s) => { s.source_key = d.file_key; }));
+    let t;
+    let answer;
+    const library = createReviewLibrary({
+      getDemos: () => t.demos, hasProjectFile: () => project, saveDelayMs: 0, log: () => {}, settled: () => t.copies.settled(),
+      bridge: { get: async (keys) => Object.fromEntries(keys.filter((k) => saved[k]).map((k) => [k, saved[k]])), update: async () => {} },
+      ask: () => new Promise((resolve) => { answer = resolve; }),
+    });
+    t = setup([full], { lookedUp: library.lookedUp, isBroughtIn: library.isBroughtIn });
+    library.noteLoaded();
+    showToast.mockClear();
+    const add = async (...added) => {
+      t.demos = [...t.demos, ...added];
+      const looked = library.sync();
+      await t.copies.settleAdded(added);
+      answer?.(true);
+      await looked;
+      await t.copies.settled();
+    };
+    await add(short, other);
+    expect(t.names()).toEqual(['full.dem', 'other.dem']);
+    expect(full.streaks[0].curation).toBe('Keep');
+    await vi.waitFor(() => expect(showToast.mock.calls.map(([text]) => text)).toEqual(['Brought in your saved Review marks: 1 highlight in other.dem.']));
+
+    // The one demo that got any was left out: its own message names it.
+    library.sync(); // as every change to the project does
+    showToast.mockClear();
+    t.toasts.length = 0;
+    delete full.streaks[0].curation;
+    const again = cut('short', [1]);
+    again.streaks[0].source_key = 'key-short';
+    await add(again);
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    expect(showToast).not.toHaveBeenCalled();
+    expect(t.toasts).toEqual([expect.stringMatching(/^short\.dem wasn't added: .*Your work moved over\.$/)]);
+  });
+
   it('a mark set on the added demo since then is its own, and stays', async () => {
     const [short, full] = [cut('short', [1]), demoOf('full', [1, 2])];
     short.streaks[0].curation = 'Skip';
@@ -1041,12 +1167,72 @@ describe('with the review library', () => {
 
   it('the better of two project copies wins over a saved mark, not the last one moved', async () => {
     const [a, b, full] = [cut('a', [1], { playback_frames: 950 }), cut('b', [1], { playback_frames: 900 }), demoOf('full', [1, 2])];
+    Object.assign(a.streaks[0], { curation: 'Keep', clipName: 'better' });
+    Object.assign(b.streaks[0], { curation: 'Keep', clipName: 'worse' });
+    full.streaks[0].curation = 'Maybe';
+    const t = setup([a, b, full], { isBroughtIn: () => true });
+    await t.copies.settleAdded([full]);
+    expect(t.names()).toEqual(['full.dem']);
+    expect(full.streaks[0]).toMatchObject({ curation: 'Keep', clipName: 'better' });
+  });
+
+  describe('two project copies, of which only the second has a mark (#2616)', () => {
+    /** Both leave for `full`, just added with `saved` brought in, or `there` since; `first` moves first. */
+    const settled = async (first, second, saved, there = saved) => {
+      const [a, b, full] = [cut('a', [1], { playback_frames: 950 }), cut('b', [1], { playback_frames: 900 }), demoOf('full', [1, 2])];
+      [[a, first], [b, second], [full, there]].forEach(([d, work]) => Object.assign(d.streaks[0], work));
+      const as = workSignature(highlightOf(1, saved));
+      const t = setup([a, b, full], { isBroughtIn: (s) => s === full.streaks[0] && workSignature(s) === as });
+      await t.copies.settleAdded([full]);
+      expect(t.names()).toEqual(['full.dem']);
+      return { to: full.streaks[0], logs: t.logs.join('\n') };
+    };
+
+    it.each([
+      ['a note', { notes: 'mine' }, { notes: 'mine' }],
+      ['a tick', { selected: true }, { selected: true }],
+    ])('its mark wins over the saved one, though the first copy moved %s there', async (_, first, kept) => {
+      const { to, logs } = await settled(first, { curation: 'Keep' }, { curation: 'Maybe' });
+      expect(to).toMatchObject({ curation: 'Keep', ...kept });
+      expect(logs).toMatch(/the project's work replaced the Review mark saved earlier for full\.dem\. Saved was: Review: Maybe/);
+      expect(logs).not.toContain('kept its own Review mark');
+    });
+
+    it('its Skip unticks nothing the first copy had ticked', async () => {
+      const { to } = await settled({ selected: true }, { curation: 'Skip' }, { curation: 'Keep' });
+      expect(to).toMatchObject({ curation: 'Keep', selected: true });
+    });
+
+    it('its note joins the first copy\'s, and the saved mark stays when neither has one', async () => {
+      const { to } = await settled({ notes: 'one' }, { notes: 'two' }, { curation: 'Maybe', notes: 'old' });
+      expect(to.curation).toBe('Maybe');
+      expect(to.notes).toMatch(/^one[^]*two$/);
+    });
+
+    it.each([['still there', { notes: 'one' }], ['taken off since', {}]])('its note joins the first copy\'s when that is what was saved, %s', async (_, there) => {
+      const { to } = await settled({ notes: 'one' }, { notes: 'two' }, { notes: 'one' }, there);
+      expect(to.notes).toMatch(/^one[^]*two$/);
+    });
+  });
+
+  it('copies marked differently leave the staying one unanswered, over a saved mark too (#1590)', async () => {
+    const [a, b, full] = [cut('a', [1], { playback_frames: 950 }), cut('b', [1], { playback_frames: 900 }), demoOf('full', [1, 2])];
     a.streaks[0].curation = 'Keep';
     b.streaks[0].curation = 'Skip';
     full.streaks[0].curation = 'Maybe';
     const t = setup([a, b, full], { isBroughtIn: () => true });
     await t.copies.settleAdded([full]);
-    expect(t.names()).toEqual(['full.dem']);
+    expect(full.streaks[0].curation).toBeUndefined();
+    expect(t.logs.join('\n')).toMatch(/replaced the Review mark saved earlier for full\.dem\. Saved was: Review: Maybe/);
+    expect(t.logs.join('\n')).toContain('no mark put on full.dem, nor the tick of a marked copy, as the copies were marked differently: Keep in a.dem, Skip in b.dem');
+  });
+
+  it('a mark only saved for a demo just added doesn\'t count against the project\'s', async () => {
+    const [a, b, full] = [cut('a', [1], { playback_frames: 950 }), cut('b', [1], { playback_frames: 900 }), demoOf('full', [1, 2])];
+    a.streaks[0].curation = 'Keep';
+    b.streaks[0].curation = 'Skip';
+    const t = setup([a, b, full], { isBroughtIn: (s) => s === b.streaks[0] });
+    await t.copies.settleAdded([b, full]);
     expect(full.streaks[0].curation).toBe('Keep');
   });
 

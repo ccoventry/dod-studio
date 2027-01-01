@@ -25,7 +25,8 @@ export const SCHEDULED_BANNED = ['r_decals', 'mirv_fov', 'gl_widescreenfov', 'mi
 export const MID_DEMO_HAZARDS = ['r_decals', 'mirv_fov', 'gl_widescreenfov', 'mirv_movie_filename',
   'mirv_recordmovie_start', 'mirv_recordmovie_stop', 'mirv_movie_fps', 'mirv_movie_ffmpeg', 'host_framerate', 'r_norefresh',
   'mirv_agr'];
-export const NOOP_IN_INIT = ['mirv_movie_filename', 'ds_capture_run_in_background', 'ds_capture_stay_behind'];
+export const NOOP_IN_INIT = ['mirv_movie_filename', 'ds_capture_run_in_background', 'ds_capture_stay_behind',
+  'ds_demo_seek_skip_between'];
 // Set by the fast-forward between clips and put back at every clip's pre-roll (#724):
 // honoured in Initial Commands, short-lived as a Scheduled Command.
 export const FAST_FORWARD_CVARS = ['fps_override', 'fps_max', 'gl_vsync'];
@@ -64,9 +65,9 @@ const ALL = (() => {
 })();
 
 /** What Studio does with `name` typed in this list, or null when nothing:
- *  `{ level: 'refused' | 'warned' | 'noop', text }`. `seeks` is Seek Between
- *  Clips: on, the hook runs both lists past the demo filter, so the filter's
- *  tier applies only when it is off (a patched batch). */
+ *  `{ level: 'refused' | 'warned' | 'noop', text }`. `seeks`: a batch
+ *  that seeks has the hook run both lists past the demo filter, so the
+ *  filter's tier applies only to one that can't (a patched batch). */
 export function tierNote(name, { scheduled, seeks = true }) {
   const S = STRINGS.COMMAND_SUGGEST;
   if (OWNED_BY_STUDIO.includes(name)) return { level: 'refused', text: S.OWNED_BY_STUDIO };
@@ -75,7 +76,7 @@ export function tierNote(name, { scheduled, seeks = true }) {
   if (scheduled && SCHEDULED_BANNED.includes(name)) return { level: 'refused', text: S.SCHEDULED_BANNED };
   const dropped = seeks ? null : droppedFromDemo(name);
   if (dropped) return { level: 'noop', text: S.droppedFromDemo(dropped) };
-  if (!scheduled && NOOP_IN_INIT.includes(name)) return { level: 'noop', text: S.NOOP_IN_INIT };
+  if (!scheduled && NOOP_IN_INIT.includes(name)) return { level: 'noop', text: S.NOOP_OWN_TEXT[name] ?? S.NOOP_IN_INIT };
   if (scheduled && FAST_FORWARD_CVARS.includes(name)) return { level: 'warned', text: S.FAST_FORWARD_RESTORED };
   if (MID_DEMO_HAZARDS.includes(name)) return { level: 'warned', text: S.HAS_A_SETTING };
   return null;
@@ -130,7 +131,8 @@ export function acceptSuggestion(value, name) {
 
 /**
  * Adds type-ahead to a text input. `scheduled` says which list it is in;
- * `seeks()` reads Seek Between Clips each time the list is drawn.
+ * `seeks()` says each time the list is drawn whether a batch in the chosen
+ * game seeks (`batchSeeks`).
  * Up and Down move through the list, Enter or Tab takes the highlighted
  * name, Escape closes it; a click takes one too.
  */

@@ -206,6 +206,9 @@ fn status_text() -> String {
     if let Some(hull) = crate::hull_trace_guard::status_line() {
         lines.push(hull);
     }
+    if let Some(sprites) = crate::hud_sprite_guard::status_line() {
+        lines.push(sprites);
+    }
     if let Some(print) = crate::hltv_print_fix::status_line() {
         lines.push(print);
     }
@@ -266,6 +269,12 @@ fn status_text() -> String {
         lines.push(models);
     }
     lines.push(crate::forcehltv_camera::status_line());
+    if let Some(model) = crate::map_model_guard::status_line() {
+        lines.push(model);
+    }
+    if let Some(name) = crate::map_name_guard::status_line() {
+        lines.push(name);
+    }
     if let Some(pmove) = crate::pmove_guard::status_line() {
         lines.push(pmove);
     }

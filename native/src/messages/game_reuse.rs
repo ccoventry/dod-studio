@@ -10,13 +10,12 @@ pub const NO_GAME_RUNNING: &str = "no game is running";
 pub const GAME_HAS_OTHER_LAUNCH_SETTINGS: &str =
     "the running game was started with other launch settings";
 
-pub const SEEK_BETWEEN_CLIPS_OFF: &str =
-    "Seek Between Clips is off, and a patched batch starts the game on its first demo";
+pub fn batch_cannot_seek(why: impl Display) -> String {
+    format!("{why}, so the batch is patched, and a patched batch starts the game on its first demo")
+}
 
 pub const OBS_NEEDS_FRESH_START: &str =
     "OBS mode starts the game with its sound through waveOut, which only a fresh start sets";
-
-pub const NO_HOOK_DLL_IN_STUDIO: &str = "Studio has no hook DLL to run the batch with";
 
 pub fn game_dlls_unreadable(pid: impl Display) -> String {
     format!("the game's DLLs (PID {pid}) could not be read")
@@ -45,16 +44,12 @@ mod tests {
             "the running game was started with other launch settings"
         );
         assert_eq!(
-            SEEK_BETWEEN_CLIPS_OFF,
-            "Seek Between Clips is off, and a patched batch starts the game on its first demo"
+            batch_cannot_seek("no hook DLL"),
+            "no hook DLL, so the batch is patched, and a patched batch starts the game on its first demo"
         );
         assert_eq!(
             OBS_NEEDS_FRESH_START,
             "OBS mode starts the game with its sound through waveOut, which only a fresh start sets"
-        );
-        assert_eq!(
-            NO_HOOK_DLL_IN_STUDIO,
-            "Studio has no hook DLL to run the batch with"
         );
         assert_eq!(
             game_dlls_unreadable(12),

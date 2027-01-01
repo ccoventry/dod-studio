@@ -1,16 +1,64 @@
 // patched_route.rs
 // What changes in a planned batch when it turns out to run on patched demos
-// (Seek Between Clips off, or no way to use it) and not through the hook's
-// demo player: the plans its takes are checked against, in the jobs about to
+// and not through the hook's demo player (the install can't seek,
+// `native::patch::seek_route`, or `hook_batch::prepare` found this batch
+// can't): its commands, sound export and decal ring, the settings its takes
+// are saved with, and the plans they are checked against, in the jobs about to
 // run and in the batch's manifest.
 
 use std::path::Path;
 
-use native::patch::PatchJob;
 use native::patch::builder::kill_gaps;
 use native::patch::builder::planned_kills::drop_unplaceable;
+use native::patch::{PatchJob, PatcherConfig};
 
 use crate::capture_manager::CaptureManifest;
+
+/// Makes the planned batch a patched one, and says `why` it can't seek in the
+/// activity log, with the commands the game then drops. A batch `config`
+/// already planned as patched only gets the lines: nothing of it differs.
+pub(crate) fn fall_back(
+    why: &str,
+    jobs: &mut [PatchJob],
+    config: &mut PatcherConfig,
+    manifest: Option<&mut CaptureManifest>,
+) {
+    native::log_markdown(&crate::messages::capture::batch_patched_instead_of_seeking(
+        why,
+    ));
+    // A patched batch puts these in the demo, where the game's filter drops
+    // some (`cfg_scan::demo_filter_rule`).
+    let mut commands = config.init_commands.clone();
+    commands.extend(config.custom_commands.iter().map(|c| c.command.clone()));
+    if let Some(line) = crate::messages::dropped_when_patched(
+        &native::game_config::cfg_scan::demo_filtered_commands(&commands),
+    ) {
+        native::log_markdown(&line);
+    }
+    // Jobs and recorded settings planned for a seeking batch count what a
+    // config an Initial `exec` sets; patched, the filter drops that `exec`,
+    // so the ring, the flush, the FOV and sound export go by the patched rule
+    // (#1975, #2300).
+    let planned_seeking = std::mem::replace(&mut config.hook_runs_batch, false);
+    native::game_config::fit_jobs_to_patched_batch(jobs, config);
+    if planned_seeking {
+        native::game_config::sound_export::log_again_for_patched(config);
+    }
+    let Some(manifest) = manifest else {
+        return;
+    };
+    let settings = native::hlcr::take_settings::CaptureSettings::from_config(
+        config,
+        env!("CARGO_PKG_VERSION"),
+    );
+    // The log and the file on disk said the seeking batch's settings; say
+    // the ones the takes get.
+    if manifest.settings.as_ref() != Some(&settings) {
+        native::log_markdown(&crate::messages::capture::take_settings_recorded(&settings));
+        manifest.settings = Some(settings);
+        crate::manifest_file::write(manifest, "planned", None);
+    }
+}
 
 /// Fits the plans of `jobs` and `manifest` to a patched batch: its gaps
 /// record at real time (#831), and an OBS take's kills can't be placed
@@ -19,7 +67,7 @@ use crate::capture_manager::CaptureManifest;
 pub(crate) fn fit_plans(dir: &Path, jobs: &mut [PatchJob], manifest: Option<&mut CaptureManifest>) {
     let kept_gaps = kill_gaps::keep_gaps(jobs);
     if kept_gaps > 0 {
-        native::log_markdown(&kill_gaps::kept_gaps_message(kept_gaps));
+        native::log_markdown(&native::messages::kill_gaps::kept_at_real_time(kept_gaps));
     }
     let blocks = jobs.iter_mut().flat_map(|job| &mut job.blocks);
     let without_kills = blocks.map(drop_unplaceable).filter(|&took| took).count();

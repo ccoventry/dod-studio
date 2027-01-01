@@ -11,8 +11,9 @@
 //! folder walk never takes one for a clip. Each is written under its partial
 //! name (`0003.partial.seg`) and renamed once FFmpeg has finished it and its
 //! frames are counted, so a file under a finished name is always whole. They
-//! survive Studio closing or crashing, which is the point; a cancel, a
-//! failure or the join removes them. Beside them, `take.txt` names the take,
+//! survive Studio closing or crashing, which is the point, and an FFmpeg that
+//! stood still (`ffmpeg_stall`); a cancel, another failure or the join
+//! removes them. Beside them, `take.txt` names the take,
 //! so a folder whose take was deleted is found and removed by the next
 //! render.
 //!
@@ -55,9 +56,12 @@ const TAKE_FILE: &str = "take.txt";
 
 /// What `segment_plan::plan` decides from, read off `clip`'s take: the
 /// picture's shape and rate (`fps_used` for a BMP sequence, an AVI's own
-/// header rate) and the wav's length.
+/// header rate), its frames and the wav's length. The frames are the larger of
+/// the row's count and what is on disk now: a scan can stage a take that is
+/// still being written, and a Queued row keeps its count.
 pub(super) fn take_facts(clip: &ClipData, codec: RenderCodec, fps_used: u32) -> TakeFacts {
     let take_folder = Path::new(&clip.take_folder);
+    let stream = take_folder.join(&clip.img_folder);
     let pictures = match clip.video_file.as_deref() {
         None if fps_used > 0 => Some((
             Pictures::Sequence,
@@ -72,8 +76,7 @@ pub(super) fn take_facts(clip: &ClipData, codec: RenderCodec, fps_used: u32) -> 
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("avi")) =>
         {
-            let path = take_folder.join(&clip.img_folder).join(video);
-            crate::hlcr::scanner::avi_frame_rate(&path).map(|(rate, scale)| {
+            crate::hlcr::scanner::avi_frame_rate(&stream.join(video)).map(|(rate, scale)| {
                 (
                     Pictures::Video,
                     FrameRate {
@@ -93,7 +96,9 @@ pub(super) fn take_facts(clip: &ClipData, codec: RenderCodec, fps_used: u32) -> 
     TakeFacts {
         codec,
         is_hud: clip.clip_type == ClipType::HudOnly,
-        frame_count: clip.frame_count,
+        frame_count: clip
+            .frame_count
+            .max(crate::hlcr::scanner::stream_frame_count(&stream)),
         pictures,
         wav_seconds,
     }
@@ -301,6 +306,7 @@ fn key_for(job: &RenderJob, plan: &SegmentPlan, encode: &Encode) -> SegmentKey {
     segment_key(
         &job.clip,
         &KeySettings {
+            picture_filter: job.picture_filter.as_deref(),
             encode,
             plan,
             ffmpeg_path: &job.config.ffmpeg_path,
@@ -637,9 +643,9 @@ pub(super) enum SegmentedEnd {
 /// like `ffmpeg_run::run_ffmpeg`: the segments a stopped render finished are
 /// kept, the rest rendered with one progress bar across them, then all
 /// joined into `render.output` and removed. A cancel or a failure removes
-/// them too; Studio closing leaves the finished ones for the next start's
-/// recovery to resume from. `RenderWhole`, with nothing sent, when a segment
-/// comes out short.
+/// them too, but not an FFmpeg that stood still twice; Studio closing leaves
+/// the finished ones for the next start's recovery to resume from.
+/// `RenderWhole`, with nothing sent, when a segment comes out short.
 ///
 /// Up to as many segments run at once as the scheduler grants the job
 /// runners (`segment_runners`, #1512): one, unless "renders at once" leaves
@@ -785,7 +791,8 @@ pub(super) fn whole_render_speed(
 }
 
 /// Ends a render that stopped before its clip was joined: removes its
-/// segments and sends the job's last updates for how `end` went.
+/// segments, unless FFmpeg stood still, and sends the job's last updates for
+/// how `end` went.
 async fn end_without_clip(job: &RenderJob, render: &SegmentedRender<'_>, end: RunEnd) {
     match end {
         RunEnd::Cancelled => {
@@ -800,6 +807,8 @@ async fn end_without_clip(job: &RenderJob, render: &SegmentedRender<'_>, end: Ru
             render.folder.remove_for(job, msg::SEGMENTS_FAILED).await;
             job.finish_error(message);
         }
+        // FFmpeg's fault, not the segments': a Retry carries on from them.
+        RunEnd::Stalled(message) => job.finish_error(message),
         RunEnd::Succeeded { .. } | RunEnd::Exiting => {}
     }
 }
@@ -859,7 +868,7 @@ async fn join_segments(
         clear_speed();
     }
     match end {
-        RunEnd::Succeeded { last_frame } => {
+        RunEnd::Succeeded { last_frame, log } => {
             let container = count_frames(&output.partial, render.encode.file_ext);
             let check = check_frames(container, last_frame, render.plan.total_frames);
             if matches!(check, FrameCheck::Short(_)) {
@@ -884,10 +893,15 @@ async fn join_segments(
                 FrameCheck::Whole => {}
             }
             crate::log_markdown(&msg::segments_joined(&job.job_id, count, began.elapsed()));
+            if let Some(line) = log
+                .and_then(|log| msg::join_complained(&job.job_id, job.take_folder.display(), &log))
+            {
+                crate::log_markdown(&line);
+            }
             // Named before the segments go: Studio closing in between leaves
             // the clip, or the segments to join again, never neither. The
             // job's `Finished` waits for the removal.
-            let named = name_output(job, output);
+            let named = name_output(job, output, None);
             render.folder.remove().await;
             send_named(job, named);
         }
@@ -909,3 +923,7 @@ async fn join_segments(
 #[cfg(test)]
 #[path = "segmented_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "render_stall_tests.rs"]
+mod stall_tests;

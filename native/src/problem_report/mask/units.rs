@@ -1,6 +1,9 @@
 //! A crash dump read as text: code units of one width from any byte
 //! offset, and the matching the masking passes share.
 
+use std::ops::Range;
+
+use crate::problem_report::code_page::decoded;
 use crate::problem_report::identity::ENCODED_SEPARATORS;
 
 /// What a masked unit becomes.
@@ -69,6 +72,11 @@ impl Units<'_> {
             }
         }
     }
+
+    /// Whether the `len_units` units from `at` are [`MASK`] already.
+    pub(super) fn is_masked(&self, at: usize, len_units: usize) -> bool {
+        (0..len_units).all(|k| self.get(at + k * self.width.bytes()) == Some(u16::from(MASK)))
+    }
 }
 
 /// `unit` in lower case: any letter for UTF-16, ASCII letters for 8-bit
@@ -86,6 +94,28 @@ pub(super) fn folded(unit: u16, width: Width) -> u32 {
         u32::from(unit + 32)
     } else {
         u32::from(unit)
+    }
+}
+
+/// Whether `unit` is a letter, a digit or a mark of a European alphabet.
+/// Binary data read as UTF-16 is full of letters of the other scripts, and
+/// 8-bit data of bytes that are a letter in some code page, so those say
+/// nothing.
+pub(super) fn is_text_unit(unit: u16, width: Width) -> bool {
+    (0x20..0x7F).contains(&unit) || (width == Width::Wide && (0xA0..0x590).contains(&unit))
+}
+
+/// The text in `range`, or `None` when it is none.
+pub(super) fn text_of(units: &Units<'_>, range: &Range<usize>) -> Option<String> {
+    match units.width {
+        Width::Narrow => decoded(&units.bytes[range.clone()]),
+        Width::Wide => {
+            let held = range
+                .clone()
+                .step_by(units.width.bytes())
+                .map_while(|at| units.get(at));
+            char::decode_utf16(held).collect::<Result<_, _>>().ok()
+        }
     }
 }
 
@@ -113,6 +143,38 @@ pub(super) fn match_literal(units: &Units<'_>, at: usize, literal: &[u16]) -> Op
         pos += step;
     }
     Some(pos)
+}
+
+/// The offset past the units from `at` on that `belongs` takes, at most
+/// `max` of them.
+pub(super) fn run_end(
+    units: &Units<'_>,
+    at: usize,
+    max: usize,
+    belongs: impl Fn(u16) -> bool,
+) -> usize {
+    let mut end = at;
+    let mut count = 0;
+    while count < max && units.get(end).is_some_and(&belongs) {
+        end += units.width.bytes();
+        count += 1;
+    }
+    end
+}
+
+/// Whether a URL-encoded character (`%3D`) ends right before `at`: its last
+/// unit reads as a letter or a digit, but what comes after starts a word.
+pub(super) fn follows_an_encoded_character(units: &Units<'_>, at: usize) -> bool {
+    let step = units.width.bytes();
+    let is_hex = |pos| {
+        units
+            .get(pos)
+            .and_then(|u| u8::try_from(u).ok())
+            .is_some_and(|b| b.is_ascii_hexdigit())
+    };
+    at.checked_sub(3 * step).is_some_and(|start| {
+        unit_is(units, start, b'%') && is_hex(start + step) && is_hex(start + 2 * step)
+    })
 }
 
 /// Whether the unit at `at` is `ch`.

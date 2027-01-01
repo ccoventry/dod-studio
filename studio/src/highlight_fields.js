@@ -1,8 +1,9 @@
 // highlight_fields.js
 // What you type or pick on a highlight, wired: its Kill Range, status, clip name and
 // note. The boxes are highlight_card.js's (`fieldsHtml`, `stateHtml`); a card in
-// Highlight Details (detail_pane.js) and an open clip on the new look's Clips page
-// (clip_details.js) work the same way because both wire them here.
+// Highlight Details (detail_pane.js), and in the new look an open line on Demos
+// (highlight_line.js) and an open clip on Clips (clip_details.js), work the same way
+// because all of them wire them here.
 
 import { STRINGS } from './strings.js';
 import { showToast } from './toast.js';
@@ -73,10 +74,12 @@ export function wireClipName(card, { demo, streak, projectTeams, onChange }) {
     const typed = e.target.value.trim();
     if (typed) streak.clipName = typed;
     else delete streak.clipName;
-    e.target.value = typed;
+    e.target.value = e.target.defaultValue = typed;
     refreshClipNamePreview();
     onChange();
   });
+  // The name as entered last, which tells one being typed (redraw_focus.js).
+  input.defaultValue = input.value;
 }
 
 /** The note. `onTyped()` runs shortly after typing stops, not per keystroke, and not only

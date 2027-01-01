@@ -1,21 +1,29 @@
-//! Running one FFmpeg render: spawning it, turning its `-progress` lines
-//! into updates, stopping it on Cancel, and reporting how it ended. FFmpeg
-//! is polled, never waited on blindly: the cancel flag is checked every
-//! 200 ms while it reads frames and while it exits.
+//! Running one FFmpeg render: looking whether it is there, spawning it,
+//! turning its `-progress` lines into updates, stopping it on Cancel, and
+//! reporting how it ended. FFmpeg is polled, never waited on blindly: the
+//! cancel flag is checked every 200 ms while it reads frames and while it
+//! exits, and one that stands still is ended and run once more
+//! (`ffmpeg_stall`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::task::JoinHandle;
 use tokio::time::Interval;
 
+use super::ffmpeg_failure::{Picture, failure_text};
 use super::partial_output::{self, Reserved};
 use super::segment_board::CombinedProgress;
 use super::{
     RenderJob, RenderUpdate, is_exiting, rate_key, record_output_size, remove_partial_output,
+    stops_short,
 };
+use crate::hlcr::ffmpeg_stall::{AfterStall, Run, RunWatch, StoodStill, end};
+use crate::hlcr::take_meta::StopsShort;
+use crate::messages::ffmpeg_stall as stall_msg;
 
 /// Runs FFmpeg with `args` for `job` and sends every update up to its
 /// `Finished`. `output.partial` is the file the last argument names: renamed
@@ -32,14 +40,17 @@ pub(super) async fn run_ffmpeg(job: &RenderJob, args: Vec<String>, output: &Rese
         total_frames: job.clip.frame_count,
     };
     match run_to_end(job, args, &job.take_folder, Some(whole_take), None).await {
-        RunEnd::Succeeded { .. } => finish_render(job, output),
+        RunEnd::Succeeded { last_frame, log } => {
+            let short = stops_short::report(job, &output.partial, last_frame, log.as_deref());
+            finish_render(job, output, short);
+        }
         RunEnd::Exiting => {}
         RunEnd::NotStarted(reason) => job.refuse(reason),
         RunEnd::Cancelled => {
             remove_partial_output(&output.partial).await;
             job.finish_cancelled();
         }
-        RunEnd::Failed(message) => {
+        RunEnd::Failed(message) | RunEnd::Stalled(message) => {
             remove_partial_output(&output.partial).await;
             job.finish_error(message);
         }
@@ -48,16 +59,23 @@ pub(super) async fn run_ffmpeg(job: &RenderJob, args: Vec<String>, output: &Rese
 }
 
 /// Ends a render whose FFmpeg wrote `output.partial` successfully: names
-/// it ([`name_output`]) and sends the job's last updates.
-pub(super) fn finish_render(job: &RenderJob, output: &Reserved<'_>) {
-    send_named(job, name_output(job, output));
+/// it ([`name_output`]) and sends the job's last updates. `short` is where the
+/// video stops, for one that ends before its take does.
+fn finish_render(job: &RenderJob, output: &Reserved<'_>, short: Option<StopsShort>) {
+    send_named(job, name_output(job, output, short));
 }
 
-/// Learns a finished render's size for later reservations and gives it its
-/// real name: where it is, or the error to finish the job with. The render
-/// itself is good either way: on a failed rename it stays under its partial
-/// name for the user to rename, and the error says where.
-pub(super) fn name_output(job: &RenderJob, output: &Reserved<'_>) -> Result<String, String> {
+/// Learns a finished render's size for later reservations, unless it stops
+/// `short` of its take (a cut-off file over the whole take's frames is too
+/// small a size for each, and the next render would reserve too little), and
+/// gives it its real name: where it is, or the error to finish the job with.
+/// The render itself is good either way: on a failed rename it stays under its
+/// partial name for the user to rename, and the error says where.
+pub(super) fn name_output(
+    job: &RenderJob,
+    output: &Reserved<'_>,
+    short: Option<StopsShort>,
+) -> Result<String, String> {
     let partial = output.partial.as_path();
     if let Ok(meta) = std::fs::metadata(partial)
         // The rate `run_render_job` read the frames at, so the key matches
@@ -68,8 +86,14 @@ pub(super) fn name_output(job: &RenderJob, output: &Reserved<'_>) -> Result<Stri
             &job.config.custom_codec_args,
             job.fps_used,
         )
+        && short.is_none()
     {
-        record_output_size(key, job.clip.frame_count, meta.len());
+        // Sound that ends before the frames do ends the video there, so its
+        // size is of fewer frames than the take has.
+        let frames = stops_short::frames_when_whole(job)
+            .filter(|&frames| frames > 0)
+            .unwrap_or(job.clip.frame_count);
+        record_output_size(key, frames, meta.len());
     }
     partial_output::in_flight()
         .finish(output)
@@ -105,8 +129,12 @@ pub(super) enum ProgressTo<'a> {
 #[derive(Debug)]
 pub(super) enum RunEnd {
     /// It exited with success, having written `last_frame` frames by its
-    /// last `frame=` line (`None` if it printed none).
-    Succeeded { last_frame: Option<usize> },
+    /// last `frame=` line (`None` if it printed none). `log` is what it
+    /// printed as errors all the same, like a frame it couldn't read.
+    Succeeded {
+        last_frame: Option<usize>,
+        log: Option<String>,
+    },
     /// Cancel was seen; FFmpeg was ended.
     Cancelled,
     /// Studio is closing (#1439): send nothing, rename nothing.
@@ -115,6 +143,10 @@ pub(super) enum RunEnd {
     NotStarted(String),
     /// It exited with an error: the message with its exit code and log.
     Failed(String),
+    /// It stood still, and so did a second try (or it couldn't be ended): what
+    /// to tell the user. Nothing is wrong with the take or what was finished
+    /// of it.
+    Stalled(String),
     /// Waiting for it failed; whatever it wrote is left as it is.
     Lost(String),
 }
@@ -123,10 +155,12 @@ pub(super) enum RunEnd {
 /// read from it), until it exits or Cancel ends it, sending progress and
 /// speed updates to `progress` on the way, or none at all when `progress`
 /// is `None` (the join, whose row says it is joining), and says how it
-/// ended. `segment_stop` is one segment's own stop in a segmented render
-/// (#1512): set when an earlier segment ended other than finished, or when
-/// its runner is given back to the scheduler (#1698), it ends this run as
-/// Cancel does, and the run says `Cancelled`. Sends no status of its own.
+/// ended. The last of `args` is the file it writes. `segment_stop` is one
+/// segment's own stop in a segmented render (#1512): set when an earlier
+/// segment ended other than finished, or when its runner is given back to
+/// the scheduler (#1698), it ends this run as Cancel does, and the run says
+/// `Cancelled`. A run that stands still is ended and run once more. Sends no
+/// status of its own.
 pub(super) async fn run_to_end(
     job: &RenderJob,
     args: Vec<String>,
@@ -138,13 +172,66 @@ pub(super) async fn run_to_end(
         cancel: &job.cancel,
         segment: segment_stop,
     };
+    let (who, work) = match progress {
+        Some(ProgressTo::Whole { .. }) => (stall_msg::render(&job.job_id), stall_msg::Work::Render),
+        Some(ProgressTo::Segment { index, .. }) => (
+            stall_msg::segment(&job.job_id, index + 1),
+            stall_msg::Work::Segments,
+        ),
+        None => (
+            stall_msg::segment_join(&job.job_id),
+            stall_msg::Work::Segments,
+        ),
+    };
+    let run = Run {
+        who,
+        work,
+        output: args.last().map(|output| cwd.join(output)),
+        limit: job.config.stall_limit,
+    };
+    let mut tried_before = false;
+    loop {
+        let still = match run_once(job, &args, cwd, progress, &stop, &run).await {
+            Once::Ended(end) => return end,
+            Once::StoodStill(still) => still,
+        };
+        match run.after_stall(&still, tried_before).await {
+            AfterStall::TryAgain => {
+                tried_before = true;
+                job.send(RenderUpdate::Speed(
+                    job.job_id.clone(),
+                    stall_msg::TRYING_AGAIN.to_string(),
+                ));
+            }
+            AfterStall::GiveUp(_) if is_exiting() => return RunEnd::Exiting,
+            AfterStall::GiveUp(message) => return RunEnd::Stalled(message),
+        }
+    }
+}
+
+/// How one run of FFmpeg went.
+enum Once {
+    Ended(RunEnd),
+    /// It stood still, and was ended.
+    StoodStill(StoodStill),
+}
+
+/// One run of [`run_to_end`]'s FFmpeg.
+async fn run_once(
+    job: &RenderJob,
+    args: &[String],
+    cwd: &Path,
+    progress: Option<ProgressTo<'_>>,
+    stop: &Stop<'_>,
+    run: &Run,
+) -> Once {
     let mut cmd = ffmpeg_command(job, args, cwd);
     if is_exiting() {
-        return RunEnd::Exiting;
+        return Once::Ended(RunEnd::Exiting);
     }
     let mut child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) => return RunEnd::NotStarted(spawn_error_text(&e)),
+        Err(e) => return Once::Ended(RunEnd::NotStarted(spawn_error_text(&e))),
     };
     if let Err(e) = crate::sys::child_job::end_with_studio(&child, crate::messages::FFMPEG_RENDER) {
         crate::log_markdown(&crate::messages::render::not_tied_to_studio(&job.job_id, e));
@@ -165,59 +252,118 @@ pub(super) async fn run_to_end(
     let mut reader = BufReader::new(child.stdout.take().unwrap()).lines();
 
     let mut interval = tokio::time::interval(tokio::time::Duration::from_millis(200));
+    // Not a tick for each one missed while the PC slept.
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
-    let mut last_frame = None;
-    let exit_status = match read_progress(job, &stop, &mut reader, &mut interval, progress).await {
-        Polled::Cancelled => None,
-        Polled::Done(frame) => match wait_for_exit(&stop, &mut child, &mut interval).await {
-            Polled::Cancelled => None,
-            Polled::Done(status) => {
-                last_frame = frame;
-                Some(status)
-            }
-        },
+    let mut watch = run.watch(&child);
+    let reading = read_progress(job, stop, &mut reader, &mut interval, &mut watch, progress).await;
+    let polled = match reading {
+        Polled::Done(frame) => wait_for_exit(stop, &mut child, &mut interval, &mut watch)
+            .await
+            .map(|status| (frame, status)),
+        Polled::Cancelled => Polled::Cancelled,
+        Polled::StoodStill(still) => Polled::StoodStill(still),
     };
     if is_exiting() {
-        return RunEnd::Exiting;
+        return Once::Ended(RunEnd::Exiting);
     }
-    let Some(exit_status) = exit_status else {
-        // Cancelled: the child is ended here, its exit says nothing more.
-        let _ = child.kill().await;
-        let _ = child.wait().await;
-        return RunEnd::Cancelled;
+    let (last_frame, exit_status) = match polled {
+        Polled::Done(done) => done,
+        Polled::StoodStill(still) => return Once::StoodStill(still.end(&mut child).await),
+        Polled::Cancelled => {
+            // The child is ended here, its exit says nothing more.
+            if !end(&mut child).await {
+                crate::log_markdown(&stall_msg::cancelled_not_ended(&run.who));
+            }
+            return Once::Ended(RunEnd::Cancelled);
+        }
     };
 
     let err_log = finished_stderr(stderr_log).await;
 
-    match exit_status {
-        Ok(status) if status.success() => RunEnd::Succeeded { last_frame },
+    Once::Ended(match exit_status {
+        Ok(status) if status.success() => RunEnd::Succeeded {
+            last_frame,
+            log: err_log,
+        },
         Ok(status) => {
             let exit_code = status
                 .code()
                 .map(|c| c.to_string())
                 .unwrap_or_else(|| "Unknown".to_string());
-            RunEnd::Failed(super::ffmpeg_failure::failure_text(
+            let picture = (!job.is_hud).then(|| Picture::of(&job.clip, job.config.target_codec));
+            RunEnd::Failed(failure_text(
                 &exit_code,
                 err_log.as_deref().unwrap_or(""),
+                picture.as_ref(),
             ))
         }
         Err(e) => RunEnd::Lost(crate::messages::render::ffmpeg_wait_failed(e)),
-    }
+    })
 }
 
 /// The FFmpeg process for `args`: run in `cwd` (the take folder for a render,
 /// whose inputs are relative to it), no console window, both pipes read, and
 /// killed if the job is dropped.
-fn ffmpeg_command(job: &RenderJob, args: Vec<String>, cwd: &Path) -> Command {
+fn ffmpeg_command(job: &RenderJob, args: &[String], cwd: &Path) -> Command {
     let mut cmd = Command::new(&job.config.ffmpeg_path);
     #[cfg(target_os = "windows")]
     cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
     cmd.kill_on_drop(true);
     cmd.args(args);
     cmd.current_dir(cwd);
+    // FFmpeg looks for a pressed key on its stdin all through a run. One it
+    // shares with a terminal or another process can stop it (a typed `q`) or
+    // keep it waiting.
+    cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
     cmd
+}
+
+/// How often a job that waits for an answer looks at its cancel flag.
+const CANCEL_POLL: Duration = Duration::from_millis(200);
+
+/// The question to FFmpeg, or the look for it, was given up: the job was
+/// cancelled, or Studio is closing. Not "no filter", which would read as other
+/// settings and clear the segments a stopped render left to resume.
+pub(super) struct GivenUp;
+
+/// Returns once `cancel` is set.
+pub(super) async fn cancelled(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::Relaxed) {
+        tokio::time::sleep(CANCEL_POLL).await;
+    }
+}
+
+/// Whether the job has the FFmpeg it needs, looked for before `check_inputs`.
+/// The look (`is_file`) is off the async worker, and Cancel doesn't wait for
+/// it: a drive that doesn't answer can hold it for 20 seconds, and other
+/// renders with it.
+pub(super) async fn ffmpeg_is_there(
+    job: &RenderJob,
+    is_file: fn(&Path) -> bool,
+) -> Result<bool, GivenUp> {
+    if job.cancel.load(Ordering::Relaxed) {
+        return Err(GivenUp);
+    }
+    // Skip mode never spawns FFmpeg, so a misconfigured FFmpeg path must not
+    // block a plain file copy.
+    if job.is_source_copy || job.config.ffmpeg_path == "ffmpeg" {
+        return Ok(true);
+    }
+    let ffmpeg_path = PathBuf::from(&job.config.ffmpeg_path);
+    let look = tokio::task::spawn_blocking(move || is_file(&ffmpeg_path));
+    let looked = tokio::select! {
+        looked = look => looked,
+        () = cancelled(&job.cancel) => return Err(GivenUp),
+    };
+    // Cancelled since the flag was last read: not "FFmpeg not found".
+    if job.cancel.load(Ordering::Relaxed) || is_exiting() {
+        return Err(GivenUp);
+    }
+    // A look that panicked leaves it to the spawn to say what is wrong.
+    Ok(looked.unwrap_or(true))
 }
 
 /// What the user is told when FFmpeg won't start: where to set it up when
@@ -302,15 +448,34 @@ impl Stop<'_> {
     }
 }
 
-/// How a polling loop ended: its result, or a stop seen on a tick.
+/// How a polling loop ended: its result, or what a tick found.
 enum Polled<T> {
     Done(T),
     Cancelled,
+    StoodStill(StoodStill),
+}
+
+impl<T> Polled<T> {
+    fn map<U>(self, f: impl FnOnce(T) -> U) -> Polled<U> {
+        match self {
+            Self::Done(done) => Polled::Done(f(done)),
+            Self::Cancelled => Polled::Cancelled,
+            Self::StoodStill(still) => Polled::StoodStill(still),
+        }
+    }
+}
+
+/// What a tick finds: a stop, a run that stands still, or nothing.
+async fn on_tick<T>(stop: &Stop<'_>, watch: &mut RunWatch) -> Option<Polled<T>> {
+    if stop.is_set() {
+        return Some(Polled::Cancelled);
+    }
+    watch.turn().await.map(Polled::StoodStill)
 }
 
 /// Sends progress and speed updates (to `progress`) from FFmpeg's
-/// `-progress` output until it closes, checking `stop` on every tick of
-/// `interval`. Done with the last `frame=` value it read. Reads by
+/// `-progress` output until it closes, checking `stop` and `watch` on every
+/// tick of `interval`. Done with the last `frame=` value it read. Reads by
 /// `Lines::next_line`, which keeps a half-read line when the tick wins the
 /// `select!` (`read_line` would drop it, and with it maybe the last
 /// `frame=`).
@@ -319,19 +484,21 @@ async fn read_progress(
     stop: &Stop<'_>,
     lines: &mut Lines<BufReader<ChildStdout>>,
     interval: &mut Interval,
+    watch: &mut RunWatch,
     to: Option<ProgressTo<'_>>,
 ) -> Polled<Option<usize>> {
     let mut progress = ProgressLines::default();
     loop {
         tokio::select! {
             _ = interval.tick() => {
-                if stop.is_set() {
-                    return Polled::Cancelled;
+                if let Some(end) = on_tick(stop, watch).await {
+                    return end;
                 }
             }
             read_res = lines.next_line() => {
                 match read_res {
                     Ok(Some(line)) => {
+                        watch.line(&line);
                         if let Some(update) = progress.update_for(&job.job_id, &line, to) {
                             job.send(update);
                         }
@@ -345,11 +512,13 @@ async fn read_progress(
     Polled::Done(progress.last_frame)
 }
 
-/// Waits for FFmpeg to exit, checking `stop` on every tick of `interval`.
+/// Waits for FFmpeg to exit, checking `stop` and `watch` on every tick of
+/// `interval`.
 async fn wait_for_exit(
     stop: &Stop<'_>,
     child: &mut Child,
     interval: &mut Interval,
+    watch: &mut RunWatch,
 ) -> Polled<std::io::Result<std::process::ExitStatus>> {
     loop {
         tokio::select! {
@@ -357,8 +526,8 @@ async fn wait_for_exit(
                 return Polled::Done(res);
             }
             _ = interval.tick() => {
-                if stop.is_set() {
-                    return Polled::Cancelled;
+                if let Some(end) = on_tick(stop, watch).await {
+                    return end;
                 }
             }
         }
@@ -553,7 +722,7 @@ mod tests {
             read(&["fps=0.0", "speed=1.5x", "fps=240"], 100),
             [
                 "3 speed 0.0 fps (0x)",
-                "3 speed 0.0 fps (1.5x)",
+                "3 speed 1.5x",
                 "3 speed 240 fps (1.5x)",
             ]
         );

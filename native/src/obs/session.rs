@@ -20,13 +20,18 @@ use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::log_markdown;
 use crate::patch::ObsConfig;
 
+use super::borrowed::Loan;
 use super::client::{ObsClient, ObsError, ObsPreflight, RecordStarted, SETTLE_WAIT_WORTH_LOGGING};
 use super::log_tail::{Marker, MarkerKind};
 use super::provision;
+use super::reconnect::{RECONNECT_WITHIN, connect_again};
+use super::stop_retry::{StoppedClip, stop_again};
+use super::take_folders::TakeFolders;
 use super::take_state::{self, ObsTakeState};
 use super::{STOP_MARKER, TRIGGER_MARKER};
 
@@ -62,6 +67,16 @@ pub struct RecordedBlock {
     pub salvaged: bool,
 }
 
+/// What ended a block's recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BlockEnd {
+    /// The clip's own stop, or the batch's end.
+    Stop,
+    /// The demo stopped before the clip's `STOP_RECORD`: what OBS recorded
+    /// isn't the whole clip.
+    DemoStopped,
+}
+
 /// A clip OBS started recording after the clip's first frame (#1109): its take
 /// is missing the clip's opening, by `late`.
 #[derive(Debug, Clone, PartialEq)]
@@ -91,8 +106,16 @@ pub struct ObsSession {
     /// Kept for reconnection. OBS being closed or crashing mid-batch is a
     /// recoverable event — it comes back with the same address and password.
     cfg: ObsConfig,
+    /// The width, height and frame rate OBS is set up for.
+    size: (i32, i32, i32),
+    /// The connection dropped since OBS was last set up, so OBS may have
+    /// closed and come back with another scene: it is set up again before it
+    /// records on (`make_sure_of_set_up`).
+    set_up_due: bool,
+    /// How long a dropped connection is tried again.
+    pub(super) reconnect_within: Duration,
     /// The batch's Cancel, for a start waiting on OBS's last recording to
-    /// finish (`ObsClient::start_record`).
+    /// finish (`ObsClient::start_record`), and for a reconnect.
     cancel: Arc<AtomicBool>,
     /// Set once the connection is gone and could not be re-established. The
     /// batch aborts on this rather than running to completion recording
@@ -100,14 +123,17 @@ pub struct ObsSession {
     /// `SetRecordDirectory`, add a line to `skipped`, and the run would end
     /// looking successful with an empty take for every block.
     dead: bool,
-    /// Why OBS refused to record, when it did (`client::START_REFUSED`). Ends
-    /// the batch like `dead`, with this as the reason: every later block
-    /// would be refused the same way, each with another error box in OBS.
+    /// OBS was asked to record the clip it went away in, and never answered
+    /// that or the clip's stop: it may still be recording. Means something
+    /// only once `dead`.
+    left_recording: bool,
+    /// Why OBS refused to record, when it did (`client::START_REFUSED`), or
+    /// couldn't be set up again. Ends the batch like `dead`, with this as the
+    /// reason: every later block would be refused the same way, each with
+    /// another error box in OBS, or record the wrong scene.
     refused: Option<String>,
-    /// Block take folders in the order the batch will record them — the same
-    /// flattened order the capture manifest uses.
-    take_folders: Vec<PathBuf>,
-    next_block: usize,
+    /// Where each clip records, and how far the batch has got in it.
+    take_folders: TakeFolders,
     /// Destination folder of the recording in progress, if any.
     active: Option<PathBuf>,
     active_since: Option<std::time::Instant>,
@@ -120,10 +146,12 @@ pub struct ObsSession {
     /// The recording in progress's lead-in when it is an odd one
     /// (`take_state::odd_lead_ms`), kept in the state file the same way.
     active_lead_ms: Option<u64>,
-    /// Scene that was active before the batch switched away, to restore.
-    previous_scene: Option<String>,
-    /// Profile that was active before the batch switched away, to restore.
-    previous_profile: Option<String>,
+    /// Whether OBS's word that it records came promptly, so
+    /// `active_lead_ms` counts from it (`ObsTakeState::lead_prompt`).
+    active_lead_prompt: bool,
+    /// The batch's use of the user's OBS: ending it puts their profile, scene
+    /// and sound back, however the session goes away.
+    loan: Option<Loan>,
     /// `(outputTotalFrames, outputSkippedFrames)` snapshotted at the moment
     /// the current block's recording started — `None` while no block is
     /// active, or if the snapshot itself failed (best-effort, see
@@ -152,7 +180,7 @@ impl ObsSession {
     /// the single worst outcome this path can have.
     pub fn start(
         cfg: &ObsConfig,
-        take_folders: Vec<PathBuf>,
+        take_folders: TakeFolders,
         game_width: i32,
         game_height: i32,
         capture_fps: i32,
@@ -163,47 +191,31 @@ impl ObsSession {
         // Before anything below switches profile/scene — see
         // ObsClient::refuse_if_busy's own doc comment for why the ordering
         // matters.
-        if let Some(waited) = client
-            .refuse_if_busy(&cancel)?
-            .filter(|w| *w >= SETTLE_WAIT_WORTH_LOGGING)
-        {
-            log_markdown(&crate::messages::obs_waited_before_batch(
-                waited.as_millis(),
-            ));
-        }
+        provision::refuse_if_busy(&mut client, &cfg.address(), &cancel)?;
 
-        // Provisioning switches profile before checking the rest of the
-        // install, deliberately: a profile bundles Video settings (canvas/
-        // output resolution, FPS), so switching it changes exactly what
-        // preflight is about to validate. It also hands back whatever was
-        // active before the switch, captured at the one moment that's
-        // knowable — after this call, "current" already reads back as
-        // dod-studio' own profile/scene.
-        let provision::ProvisionResult {
-            previous_profile,
-            previous_scene,
-        } = provision::ensure_dod_studio_setup(
+        // From here every way out ends the loan, a failed start's included,
+        // and OBS gets the user's setup back.
+        let size = (game_width, game_height, capture_fps);
+        let (loan, preflight) = provision::set_up(
             &mut client,
-            game_width,
-            game_height,
-            capture_fps,
-            1,
+            (&cfg.address(), &cfg.password),
+            size,
             cfg.recording_quality,
         )?;
 
-        let preflight = client.preflight(game_width, game_height)?;
-
         if !preflight.missing_requests.is_empty() {
-            return Err(ObsError::Request {
+            return Err(loan.give_back_after(ObsError::Request {
                 request: preflight.missing_requests.join(", "),
                 detail: format!(
                     "this OBS ({}) does not expose the requests the capture needs",
                     preflight.obs_version
                 ),
-            });
+            }));
         }
 
-        for warning in &preflight.warnings {
+        // The window's own warning is logged with its toast.
+        let shown = preflight.own_sound_heard.as_ref();
+        for warning in preflight.warnings.iter().filter(|w| Some(*w) != shown) {
             log_markdown(&crate::messages::obs_preflight_warning(warning));
         }
 
@@ -211,18 +223,21 @@ impl ObsSession {
             Self {
                 client: Arc::new(Mutex::new(Some(client))),
                 cfg: cfg.clone(),
+                size,
+                set_up_due: false,
+                reconnect_within: RECONNECT_WITHIN,
                 cancel,
                 dead: false,
+                left_recording: false,
                 refused: None,
                 take_folders,
-                next_block: 0,
                 active: None,
                 active_since: None,
                 obs_started: None,
                 active_late_ms: None,
                 active_lead_ms: None,
-                previous_scene,
-                previous_profile,
+                active_lead_prompt: false,
+                loan: Some(loan),
                 frame_stats_baseline: None,
                 recorded: Vec::new(),
                 skipped: Vec::new(),
@@ -266,10 +281,17 @@ impl ObsSession {
     /// custom-command echoes cost nothing. Returns the clip OBS started
     /// recording late, at that clip's `START_RECORD`.
     pub fn on_marker(&mut self, marker: &Marker) -> Option<LateStart> {
+        // The demo stopped mid-clip, so no `STOP_RECORD` comes: without this
+        // OBS records the menu and the next demo's load and fast-forward until
+        // the next clip's trigger.
+        if self.take_folders.says_demo_over(marker) {
+            self.end_block(BlockEnd::DemoStopped);
+        }
+        self.take_folders.on_marker(marker);
         match marker.kind {
             k if k == TRIGGER_MARKER => self.begin_block(),
-            k if k == STOP_MARKER => self.end_block(),
-            MarkerKind::BatchComplete => self.end_block(),
+            k if k == STOP_MARKER => self.end_block(BlockEnd::Stop),
+            MarkerKind::BatchComplete => self.end_block(BlockEnd::Stop),
             MarkerKind::StartRecord => return self.check_start(marker.at),
             _ => {}
         }
@@ -283,6 +305,8 @@ impl ObsSession {
         let obs_started = self.obs_started.take()?;
         let Some(late) = started_late(obs_started.at, clip_started) else {
             self.active_lead_ms = take_state::odd_lead_ms(obs_started.earliest, clip_started);
+            self.active_lead_prompt =
+                self.active_lead_ms.is_some() && obs_started.earliest == obs_started.at;
             return None;
         };
         let take_folder = take_folder_of(self.active.as_ref()?);
@@ -292,11 +316,15 @@ impl ObsSession {
             &take_folder,
             ObsTakeState {
                 recording: true,
+                frozen_ms: None,
                 started_late_ms: Some(late_ms),
                 salvaged: false,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                cut_by_demo_end: false,
                 lead_ms: None,
+                lead_prompt: false,
+                ran_on_ms: None,
             },
         );
         log_markdown(&crate::messages::obs_started_late(
@@ -309,20 +337,30 @@ impl ObsSession {
     fn begin_block(&mut self) {
         if self.active.is_some() {
             // A second trigger with a recording already running means a
-            // STOP_RECORD was missed. Closing the current one first is the only
+            // STOP_RECORD never came. Closing the current one first is the only
             // way the next block gets its own file rather than being appended
-            // to its predecessor.
+            // to its predecessor. One for the next demo is the first word of
+            // the change only when that demo's own markers were lost.
             log_markdown(crate::messages::OBS_BLOCK_STARTED_WHILE_RECORDING);
-            self.end_block();
+            self.end_block(if self.take_folders.next_is_in_another_demo() {
+                BlockEnd::DemoStopped
+            } else {
+                BlockEnd::Stop
+            });
         }
-        let Some(take_folder) = self.take_folders.get(self.next_block).cloned() else {
-            self.skipped.push(format!(
-                "block {} has no planned take folder",
-                self.next_block
-            ));
+        // The batch is ending: the game may be gone already, and the clip
+        // reads as not reached.
+        if self.is_dead() {
             return;
+        }
+        let take_folder = match self.take_folders.take_next() {
+            Ok(folder) => folder,
+            Err(place) => {
+                self.skipped
+                    .push(format!("block {place} has no planned take folder"));
+                return;
+            }
         };
-        self.next_block += 1;
 
         let dest = take_folder.join(TAKE_FOLDER).join(STREAM_FOLDER);
         if let Err(e) = std::fs::create_dir_all(&dest) {
@@ -332,15 +370,17 @@ impl ObsSession {
             return;
         }
 
-        // One reconnect and one retry before giving up: OBS being closed or
+        // One reconnect (`connect_again`, which gives OBS some seconds to be
+        // back) and one retry before giving up: OBS being closed or
         // crashing between blocks is survivable, and a batch has minutes of
         // fast-forward in it during which it can plausibly come back.
         let begun = match self.try_begin(&dest) {
-            // A retry cancelled is reported as the cancel; any other failed
-            // retry by what went wrong first.
+            // A retry cancelled, or with an OBS that can't be set up again, is
+            // reported as that; any other failed retry by what went wrong
+            // first.
             Err(e) if e.is_transport() && self.reconnect() => {
                 self.try_begin(&dest).map_err(|retry| match retry {
-                    ObsError::Cancelled => retry,
+                    ObsError::Cancelled | ObsError::NotSetUpAgain(_) => retry,
                     _ => e,
                 })
             }
@@ -370,17 +410,22 @@ impl ObsSession {
         self.obs_started = Some(started);
         self.active_late_ms = None;
         self.active_lead_ms = None;
+        self.active_lead_prompt = false;
         // Until the stop: a catch-up after Studio closed mid-clip finds it
         // and knows nobody stopped this recording (#20).
         take_state::save(
             &take_folder,
             ObsTakeState {
                 recording: true,
+                frozen_ms: None,
                 started_late_ms: None,
                 salvaged: false,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                cut_by_demo_end: false,
                 lead_ms: None,
+                lead_prompt: false,
+                ran_on_ms: None,
             },
         );
         self.active = Some(dest);
@@ -410,7 +455,8 @@ impl ObsSession {
 
     // Split out so `begin_block` can run it twice around a reconnect without
     // holding the client lock across the retry.
-    fn try_begin(&self, dest: &Path) -> Result<RecordStarted, ObsError> {
+    fn try_begin(&mut self, dest: &Path) -> Result<RecordStarted, ObsError> {
+        self.make_sure_of_set_up()?;
         let mut guard = lock_or_recover(&self.client);
         let client = guard
             .as_mut()
@@ -419,10 +465,40 @@ impl ObsSession {
         // does, once OBS's last recording has finished) is what makes the
         // later move a rename rather than a cross-drive copy, and it is what
         // keeps blocks routed across the export pool.
-        client.start_record(&dest.to_string_lossy(), &self.cancel)
+        let started = client.start_record(&dest.to_string_lossy(), &self.cancel);
+        // Only read once the connection is gone for good.
+        self.left_recording = started.is_err() && client.start_sent;
+        started
     }
 
-    fn end_block(&mut self) {
+    /// Sets OBS up again when the connection has dropped since it was last
+    /// done, at a clip's start or end alike. Not at the reconnect itself: a
+    /// clip may still be recording then, and after the last one there is
+    /// nothing left to set OBS up for.
+    fn make_sure_of_set_up(&mut self) -> Result<(), ObsError> {
+        let Some(loan) = self.loan.as_mut().filter(|_| self.set_up_due) else {
+            return Ok(());
+        };
+        let mut guard = lock_or_recover(&self.client);
+        let client = guard
+            .as_mut()
+            .ok_or_else(|| ObsError::Transport(crate::messages::NOT_CONNECTED_TO_OBS.into()))?;
+        let quality = self.cfg.recording_quality;
+        let sound_heard = provision::set_up_again(client, loan, self.size, quality, &self.cancel)
+            .map_err(|e| {
+            if e.is_transport() || matches!(e, ObsError::Cancelled) {
+                return e;
+            }
+            ObsError::NotSetUpAgain(e.to_string())
+        })?;
+        self.set_up_due = false;
+        log_markdown(&crate::messages::obs_setup::set_up_again(
+            sound_heard.as_deref(),
+        ));
+        Ok(())
+    }
+
+    fn end_block(&mut self, end: BlockEnd) {
         let Some(dest) = self.active.take() else {
             return;
         };
@@ -436,26 +512,49 @@ impl ObsSession {
         // cut-off clip counted whole.
         let stopped = ObsTakeState {
             recording: false,
+            frozen_ms: None,
             started_late_ms: self.active_late_ms.take(),
             salvaged: false,
             not_recorded: false,
             cut_by_batch_end: false,
+            cut_by_demo_end: end == BlockEnd::DemoStopped,
             lead_ms: self.active_lead_ms.take(),
+            lead_prompt: std::mem::take(&mut self.active_lead_prompt),
+            ran_on_ms: None,
         };
+        if stopped.cut_by_demo_end {
+            log_markdown(&crate::messages::obs_clip_cut_by_demo_end(
+                take_folder_of(&dest).display(),
+            ));
+        }
         let seconds = self
             .active_since
             .take()
             .map(|t| t.elapsed().as_secs_f64())
             .unwrap_or(0.0);
 
-        let path = match self.try_stop() {
-            Ok(p) => {
-                // Studio has seen this recording end: only a late start or an
-                // odd lead-in is left to say.
-                take_state::save(&take_folder_of(&dest), stopped);
-                p
+        let path = match self.stop_with_retry(&dest) {
+            Ok(StoppedClip { file, ran_on }) => {
+                // Studio has seen this recording end: only a late start, an
+                // odd lead-in or a late stop is left to say.
+                let take_folder = take_folder_of(&dest);
+                take_state::save(
+                    &take_folder,
+                    ObsTakeState {
+                        ran_on_ms: ran_on.map(|late| late.as_millis() as u64),
+                        ..stopped
+                    },
+                );
+                if let Some(late) = ran_on {
+                    log_markdown(&crate::messages::obs_clip_runs_on(
+                        take_folder.display(),
+                        late.as_secs_f64(),
+                    ));
+                }
+                file
             }
             Err(e) => {
+                self.left_recording = self.dead;
                 // Whatever is on disk ends where OBS's recording did, not at
                 // the clip's end: a partial take (#2066). Said before the
                 // salvage, so a file the fold leaves under OBS's own name
@@ -499,16 +598,13 @@ impl ObsSession {
                         .skipped
                         .push(format!("OBS failed to stop recording: {e}")),
                 }
-                if e.is_transport() {
-                    self.dead = true;
-                }
                 return;
             }
         };
 
         self.warn_if_frames_dropped();
 
-        match fold_into_take(Path::new(&path), &dest) {
+        match fold_into_take(&path, &dest) {
             Ok(video) => {
                 let take_folder = take_folder_of(&dest);
                 self.recorded.push(RecordedBlock {
@@ -579,6 +675,34 @@ impl ObsSession {
         ));
     }
 
+    /// Stops the recording into `dest` and gives its file. A dropped
+    /// connection gets one reconnect and one more try (`stop_again`), as at
+    /// a clip's start; the session is dead when that finds no OBS either.
+    /// A failed retry is reported by what went wrong first.
+    fn stop_with_retry(&mut self, dest: &Path) -> Result<StoppedClip, ObsError> {
+        let asked = std::time::Instant::now();
+        let first = match self.try_stop() {
+            Err(e) if e.is_transport() => e,
+            answered => {
+                return answered.map(|file| StoppedClip {
+                    file: PathBuf::from(file),
+                    ran_on: None,
+                });
+            }
+        };
+        if !self.reconnect() {
+            return Err(first);
+        }
+        let again = match lock_or_recover(&self.client).as_mut() {
+            Some(client) => stop_again(client, dest, asked),
+            None => return Err(first),
+        };
+        if again.as_ref().is_err_and(ObsError::is_transport) {
+            self.dead = true;
+        }
+        again.ok().flatten().ok_or(first)
+    }
+
     fn try_stop(&self) -> Result<String, ObsError> {
         let mut guard = lock_or_recover(&self.client);
         let client = guard
@@ -593,6 +717,15 @@ impl ObsSession {
     /// playing the demo to the end capturing nothing, then reporting success.
     pub fn is_dead(&self) -> bool {
         self.dead || self.refused.is_some()
+    }
+
+    /// The batch's last word when OBS is gone for good.
+    pub fn lost_reason(&self) -> &'static str {
+        if self.left_recording {
+            crate::messages::OBS_LOST_WHILE_RECORDING_REASON
+        } else {
+            crate::messages::OBS_LOST_REASON
+        }
     }
 
     /// Whether a block's recording is running. False after a block whose
@@ -621,29 +754,14 @@ impl ObsSession {
     }
 
     /// A session whose OBS went away and couldn't be reached again, for the
-    /// capture engine's tests of how a batch ends on that.
+    /// capture engine's tests of how a batch ends on that. `left_recording`: in
+    /// the middle of a clip.
     #[cfg(test)]
-    pub(crate) fn lost_for_tests() -> Self {
+    pub(crate) fn lost_for_tests(left_recording: bool) -> Self {
         Self {
-            client: Arc::new(Mutex::new(None)),
-            cfg: ObsConfig::default(),
-            cancel: Arc::new(AtomicBool::new(false)),
             dead: true,
-            refused: None,
-            take_folders: Vec::new(),
-            next_block: 0,
-            active: None,
-            active_since: None,
-            obs_started: None,
-            active_late_ms: None,
-            active_lead_ms: None,
-            previous_scene: None,
-            previous_profile: None,
-            frame_stats_baseline: None,
-            recorded: Vec::new(),
-            skipped: Vec::new(),
-            salvaged: Vec::new(),
-            unrecorded: Vec::new(),
+            left_recording,
+            ..Self::planned_for_test(Vec::new())
         }
     }
 
@@ -663,7 +781,9 @@ impl ObsSession {
     }
 
     fn note_failure(&mut self, message: String, e: &ObsError) {
-        if matches!(e, ObsError::Request { request, .. } if request == "StartRecord") {
+        let refused_start =
+            matches!(e, ObsError::Request { request, .. } if request == "StartRecord");
+        if refused_start || matches!(e, ObsError::NotSetUpAgain(_)) {
             self.refused = Some(e.to_string());
         }
         self.skipped.push(message);
@@ -673,58 +793,37 @@ impl ObsSession {
     }
 
     fn reconnect(&mut self) -> bool {
-        let fresh = ObsClient::connect(&self.cfg.address(), &self.cfg.password);
-        let ok = {
-            let mut guard = lock_or_recover(&self.client);
-            match fresh {
-                Ok(client) => {
-                    *guard = Some(client);
-                    true
-                }
-                Err(_) => {
-                    // Drop the dead socket so the cleanup guard does not try to
-                    // send `StopRecord` down it on the way out.
-                    *guard = None;
-                    false
-                }
-            }
-        };
-        if ok {
-            log_markdown(crate::messages::OBS_RECONNECTED);
-        } else {
+        // Closed first: OBS's server can't come back before that, and the
+        // cleanup guard must not send `StopRecord` down a dead socket.
+        *lock_or_recover(&self.client) = None;
+        let tried = std::time::Instant::now();
+        let fresh = connect_again(&self.cfg, self.reconnect_within, &self.cancel);
+        let Ok(client) = fresh else {
             self.dead = true;
-        }
-        ok
+            return false;
+        };
+        *lock_or_recover(&self.client) = Some(client);
+        self.set_up_due = true;
+        log_markdown(&crate::messages::obs_setup::reconnected(tried.elapsed()));
+        true
     }
 
-    /// Stops anything still recording and restores the previous scene/profile.
-    pub fn finish(&mut self) {
-        self.end_block();
-        let mut guard = lock_or_recover(&self.client);
-        if let Some(client) = guard.as_mut() {
-            if let Some(scene) = self.previous_scene.take()
-                && !scene.is_empty()
-            {
-                let _ = client.set_scene(&scene);
-            }
-            if let Some(profile) = self.previous_profile.take()
-                && !profile.is_empty()
-            {
-                let _ = client.set_profile(&profile);
-            }
-        }
-        *guard = None;
+    /// Stops anything still recording and gives the user their own OBS setup
+    /// back ([`Loan`]). Gives the warning for the user when that has to wait.
+    pub fn finish(&mut self) -> Option<String> {
+        self.end_block(BlockEnd::Stop);
+        *lock_or_recover(&self.client) = None;
+        self.loan.take()?.give_back()
     }
 }
 
 #[cfg(test)]
 impl ObsSession {
-    /// A session about to record `take_folders` in order, with no OBS
-    /// connection and nothing recording.
-    pub(crate) fn planned_for_test(take_folders: Vec<PathBuf>) -> Self {
+    /// A session about to record `demos`, each one's take folders in order,
+    /// with no OBS connection and nothing recording.
+    pub(crate) fn planned_for_test(demos: Vec<Vec<PathBuf>>) -> Self {
         ObsSession {
-            take_folders,
-            next_block: 0,
+            take_folders: TakeFolders::by_demo(demos),
             active: None,
             active_since: None,
             obs_started: None,
@@ -732,17 +831,41 @@ impl ObsSession {
         }
     }
 
+    /// A session connected to the OBS of `cfg` and recording into `dest`
+    /// since `obs_started`, with the clips of `next` still to come.
+    pub(super) fn recording_over_for_test(
+        cfg: ObsConfig,
+        dest: &Path,
+        obs_started: std::time::Instant,
+        next: Vec<Vec<PathBuf>>,
+    ) -> Self {
+        let client = ObsClient::connect(&cfg.address(), &cfg.password).unwrap();
+        ObsSession {
+            client: Arc::new(Mutex::new(Some(client))),
+            cfg,
+            take_folders: TakeFolders::by_demo(next),
+            ..Self::recording_for_test(dest, obs_started)
+        }
+    }
+
     /// A session recording into `dest` since `obs_started`, with no OBS
-    /// connection: its stop fails, as it does once OBS's recording ended.
+    /// connection and none to be had (nothing listens on port 1): its stop
+    /// fails, as it does once OBS is gone.
     pub(crate) fn recording_for_test(dest: &Path, obs_started: std::time::Instant) -> Self {
         ObsSession {
             client: Arc::new(Mutex::new(None)),
-            cfg: ObsConfig::default(),
+            cfg: ObsConfig {
+                port: 1,
+                ..ObsConfig::default()
+            },
+            size: (1280, 720, 120),
+            set_up_due: false,
+            reconnect_within: Duration::ZERO,
             cancel: Arc::new(AtomicBool::new(false)),
             dead: false,
+            left_recording: false,
             refused: None,
-            take_folders: Vec::new(),
-            next_block: 1,
+            take_folders: TakeFolders::default(),
             active: Some(dest.to_path_buf()),
             active_since: Some(obs_started),
             obs_started: Some(RecordStarted {
@@ -752,8 +875,8 @@ impl ObsSession {
             }),
             active_late_ms: None,
             active_lead_ms: None,
-            previous_scene: None,
-            previous_profile: None,
+            active_lead_prompt: false,
+            loan: None,
             frame_stats_baseline: None,
             recorded: Vec::new(),
             skipped: Vec::new(),
@@ -793,28 +916,26 @@ const ORPHAN_VIDEO_EXTENSIONS: &[&str] = &["mp4", "mkv", "mov", "avi"];
 /// no ambiguity to resolve. Used when the connection dies before `StopRecord`
 /// can report the filename.
 fn salvage_orphan(dest: &Path) -> Option<PathBuf> {
-    let entries = std::fs::read_dir(dest).ok()?;
-    let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let ext = path.extension()?.to_string_lossy().to_lowercase();
-        if !ORPHAN_VIDEO_EXTENSIONS.contains(&ext.as_str()) {
-            continue;
-        }
-        if path.file_stem().is_some_and(|s| s == "video") {
-            // Already folded — a previous block's output, or a retry.
-            continue;
-        }
-        let modified = entry.metadata().ok()?.modified().ok()?;
-        if newest.as_ref().is_none_or(|(t, _)| modified > *t) {
-            newest = Some((modified, path));
-        }
-    }
-    let (_, path) = newest?;
-    fold_into_take(&path, dest).ok()
+    let modified = |path: &PathBuf| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let newest = orphan_videos(dest).into_iter().max_by_key(modified)?;
+    fold_into_take(&newest, dest).ok()
+}
+
+/// The videos in a block's own folder that still have the name OBS gave them.
+pub(super) fn orphan_videos(dest: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dest) else {
+        return Vec::new();
+    };
+    let is_orphan = |path: &PathBuf| {
+        let is_video = path.extension().is_some_and(|ext| {
+            let ext = ext.to_string_lossy().to_lowercase();
+            ORPHAN_VIDEO_EXTENSIONS.contains(&ext.as_str())
+        });
+        // `video`: already folded — a previous block's output, or a retry.
+        is_video && path.is_file() && path.file_stem().is_some_and(|s| s != "video")
+    };
+    let paths = entries.flatten().map(|entry| entry.path());
+    paths.filter(is_orphan).collect()
 }
 
 /// Renames OBS's output into the stream folder as `video.<ext>`.

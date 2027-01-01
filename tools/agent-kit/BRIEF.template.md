@@ -88,7 +88,8 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   the line on #1936. Demo moments in steps, rows and results are the demo bar's `m:ss:cc`, never raw
   seconds, and a console line to paste writes them as `m:ss.cc` (docs/goldsrc_viewdemo.md, "Three clocks";
   `demo_find.py` prints a kill's time on both clocks).
-- Commit WIP to your branch and push as you go (an editor restart kills agents).
+- Commit WIP to your branch and push as you go (an editor restart kills agents). A draft's pushes run only the quick
+  checks; run its full tests before the review and after the last fix (docs/pr_rules.md, "A draft's pushes").
 - When done: stop every server you started (by PID), push, `git worktree remove --force`, delete the target dir.
   Clean-up commands use ABSOLUTE paths only.
 - Last step, every time: `git -C <main checkout> status --short` must list nothing you wrote. A relative path in a
@@ -143,6 +144,9 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   own settings folder under SCRATCH\<topic>\, user's settings hash checked at stop), `cdp.cjs` to drive the
   page, `dlg.ps1` for native file dialogs. Test projects are named `.dodstudio`.
 - Test output folders: `{{TEST_OUT}}\<topic>\`. Check free space first.
+- Every demo you write, copy or record is named `dstest_...` and stays in your test folder or worktree (docs/pr_rules.md,
+  "A demo a test makes"). A copy the game needs in its own folder is deleted when the test ends. Studio lists test demos
+  like any other.
 - Real test demos: the PRE install's `dod\` folder (CLAUDE.md, "Tests that need a real demo"; your
   `CLAUDE.local.md` can say which demos you use and where); POST plays them by a `../` path. Never move or delete demos out of the
   game folders.
@@ -162,7 +166,8 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
 - Games stay behind the user's windows unless your prompt says the machine is free: Studio's
   `keep_game_behind` on; probes launch with
   `-dodstudio_start_behind +ds_capture_run_in_background 1 +ds_capture_stay_behind 1` and send
-  `ds_capture_batch away`; no game_probe `focus`/`key`/`click`/`type` steps. When your prompt says the
+  `ds_capture_batch away`; no game_probe `focus`/`key`/`click`/`type` steps (a menu is worked behind them with
+  `tools/agent-kit/game_behind.py`). When your prompt says the
   machine is free, a game may come to the front when a test needs it: game_probe `focus`, `key`, `click` and
   `type` steps are allowed, each input step only after you check that the real foreground window is your own
   game (`GetForegroundWindow` and its title; `GetWindowRect` on your own handle proves nothing about what is
@@ -170,6 +175,9 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   crash box you started is left on screen. A screenshot or a click that turns out to have hit another window:
   delete the file at once, say so plainly in your results, describe nothing it showed, and ask for the owner's
   eyes instead of a second automated try.
+- A game on a hidden desktop (`CreateDesktop`) shares the user's mouse all the same: use a hook DLL
+  that has `goldsrc-hooks/src/other_desktop.rs`, run `tools/agent-kit/mouse_guard.py` on the desktop in use from
+  before the game starts, and pass `--quiet` to `game_probe.py`, so it stays silent if its desktop is looked at.
 - Anything that listens to or records sound, and any clip made to show someone a moment: send the stock
   `stopsound` once after the demo has loaded and again after each `ds_demo_seek_to` settles, before the
   measured pass. It mutes the map's ambient loops (birds, fake mortars), which muddy any sound test.

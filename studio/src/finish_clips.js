@@ -10,13 +10,14 @@
 // `render_take_finished` -> Rendered status flip, and `.render_autosave.json`
 // crash recovery all behave exactly as they do for a hand-started batch.
 //
-// Everything above `initFinishClips` is DOM-free so it can be unit tested
-// (finish_clips.test.js); `initFinishClips` is the thin wiring to the page.
+// Down to `createFinishController` this is DOM-free, for finish_clips.test.js;
+// what follows it reads the page, and `initFinishClips` is the thin wiring.
 
 import { listen } from '@tauri-apps/api/event';
-import { getRenderJobs, queueRenderBatch, removeRenderJobs, revealInExplorer } from './ipc_bridge.js';
+import { getRenderJobs, logFrontendEvent, queueRenderBatch, removeRenderJobs, revealInExplorer } from './ipc_bridge.js';
 import { handOver, isRenderInHand, pause, scanBusy, SCAN_RETRY_MS, watchRenderStarts } from './render_queue.js';
-import { saidElsewhere } from './status_line.js';
+import { placesNow } from './place_names.js';
+import { saidElsewhere, setStatusLine } from './status_line.js';
 import { showToast } from './toast.js';
 import { notify } from './os_notifications.js';
 import { STRINGS } from './strings.js';
@@ -27,6 +28,8 @@ import { isClearRefusal } from './render_clear_refusals.js';
 import { finishNeeds, lookForFfmpeg, ffmpegLastFound } from './finish_needs.js';
 import { showFinishNeeds, clearFinishNeeds, noteRendered, noteDeleted } from './finish_needs_message.js';
 import { renderCaptureSummary } from './capture_summary_ui.js';
+import { createBatchRenderSettings } from './batch_render_settings.js';
+import { watchTypedBox } from './half_typed.js';
 
 /** Finish-codec value meaning "whatever Render Settings' own codec is". */
 const FINISH_CODEC_RENDER_TAB = 'render_tab';
@@ -414,6 +417,7 @@ let controller = null;
 let getExportDirsFn = null;
 let getClipNamesFn = null;
 let captureRunning = false;
+let customArgsNow = () => '';
 
 /**
  * What the finish step will do for a batch captured in `mode`, for the
@@ -439,7 +443,7 @@ function exportDirsNow() {
 }
 
 /** Reads the finish settings and the Render tab's shared ones from the page. */
-function readSettings() {
+export function readSettings() {
   const value = (sel, fallback) => document.querySelector(sel)?.value || fallback;
   return {
     enabled: value('#config-finish-clips', 'off') === 'finish',
@@ -448,13 +452,22 @@ function readSettings() {
       video: value('#config-finish-codec-video', FINISH_CODEC_RENDER_TAB),
       frames: value('#config-finish-codec-frames', FINISH_CODEC_RENDER_TAB),
       renderCodec: value('#render-codec-select', 'prores_422'),
-      renderCustomArgs: document.querySelector('#render-custom-codec-input')?.value?.trim() || '',
+      renderCustomArgs: customArgsNow(),
     },
     renderFps: parseInt(document.querySelector('#render-fps-input')?.value, 10) || 300,
     maxConcurrent: Math.min(8, Math.max(1, parseInt(document.querySelector('#render-max-concurrent-input')?.value, 10) || 2)),
     ffmpegPath: document.querySelector('#ffmpeg-override-path-input')?.value?.trim() || null,
   };
 }
+
+const batchSettings = createBatchRenderSettings({
+  read: readSettings,
+  codecOf: ({ codecs }, mode) => finishCodecFor(mode, codecs),
+  log: (line) => logFrontendEvent(line),
+});
+
+/** Called as capture batch `sessionId` starts: its clips render with the settings now. */
+export const keepRenderSettings = (sessionId) => batchSettings.keep(sessionId);
 
 /**
  * The Capture footer carries the finish step as its second phase — the same
@@ -466,7 +479,7 @@ function setFooter(text, pct, { indeterminate = false } = {}) {
   const statusEl = document.querySelector('#batch-status');
   const container = document.querySelector('#capture-progress-container');
   const bar = document.querySelector('#capture-progress-bar');
-  if (statusEl) statusEl.textContent = text;
+  setStatusLine(statusEl, text);
   // The renders' own numbers.
   if (pct != null) saidElsewhere(statusEl);
   // The sliding block (#954) for the steps that can't be measured: the wait
@@ -516,7 +529,7 @@ async function finishNeedsNow(codec, exportDirs) {
  */
 export async function requestFinishClips(verified, captureMode) {
   if (!controller) return;
-  const settings = readSettings();
+  const settings = batchSettings.of(verified?.session_id, captureMode);
   const folders = finishFolders(verified?.blocks);
   const reason = finishSkipReason({
     enabled: settings.enabled,
@@ -581,9 +594,10 @@ export function finishQueueWarning(payload) {
  * captured in `captureMode` at `captureFps`, with the finish step's codec
  * and the Render tab's other settings. `{ payload }`, or `{ skip }` when it
  * can't: `no_export_dir` or `custom_args`. Render While Capturing (#861)
- * queues each take through this too, as it lands.
+ * queues each take through this too, as it lands. With the batch's `sessionId`
+ * it is what that batch started with (batch_render_settings.js).
  */
-export function renderPayloadFor(folders, captureFps, captureMode, { settings = readSettings(), exportDirs } = {}) {
+export function renderPayloadFor(folders, captureFps, captureMode, { sessionId, settings = batchSettings.of(sessionId, captureMode), exportDirs } = {}) {
   const dirs = exportDirs || exportDirsNow();
   if (dirs.length === 0) return { skip: 'no_export_dir' };
   const { codec, customArgs } = finishCodecFor(captureMode, settings.codecs);
@@ -649,6 +663,7 @@ export function finishClipsOwnsJobs(jobs) {
 export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange } = {}) {
   getExportDirsFn = getExportDirs || null;
   getClipNamesFn = getClipNames || null;
+  customArgsNow = watchTypedBox('#render-custom-codec-input');
 
   controller = createFinishController({
     // The scan merges into the queue (#772); the controller wants how many
@@ -670,7 +685,7 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
     onProgress: (c) => setFooter(STRINGS.FINISH.progressStatus(c.finished, c.total, c.rendering), (c.done / c.total) * 100),
     onRenderedElsewhere: (c) => setFooter(STRINGS.FINISH.doneSummary(c.finished, c.failed, c.cancelled), 100),
     onDone: (c, jobs) => {
-      const summary = STRINGS.FINISH.doneSummary(c.finished, c.failed, c.cancelled);
+      const summary = placesNow(STRINGS.FINISH.doneSummary(c.finished, c.failed, c.cancelled));
       setFooter(summary, 100);
       const firstOutput = (jobs || []).find((j) => j.status === JOB_STATUS.FINISHED && j.output_path)?.output_path;
       const level = c.failed > 0 ? 'error' : (c.finished > 0 ? 'success' : 'info');
@@ -694,6 +709,7 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
   watchRenderStarts(() => controller.lookAgain());
 
   listen('render_jobs_snapshot', (event) => {
+    batchSettings.onJobs(event.payload || []);
     controller.onJobsSnapshot(event.payload || []);
     noteRendered((folders) => foldersLeftToRender(folders, event.payload || []), footer);
   }).catch((err) => console.error('Failed to register render_jobs_snapshot listener (finish):', err));

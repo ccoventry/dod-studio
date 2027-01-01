@@ -28,12 +28,13 @@ use serde_json::{Map, Value};
 pub struct KeptFields {
     raw: Map<String, Value>,
     unread: Vec<Unread>,
-    /// Whether the player has been told about `unread` (#1623).
-    told: bool,
     /// The settings file couldn't be read at all, so these are a fresh
     /// install's settings (`defaults_for_existing_install`), until the player
     /// has been told (#1820).
     reset: bool,
+    /// The same, until this version's copy of the user's own is set aside
+    /// before a save (`settings_backup.rs`).
+    reset_copy_due: bool,
 }
 
 /// A saved value this build couldn't parse, and what it loaded in its
@@ -47,24 +48,40 @@ struct Unread {
 }
 
 impl KeptFields {
-    /// Where the unparsed values sit, for the activity log.
+    /// Where the unparsed values sit, for the activity log and the toast that
+    /// says a setting shows its default (#1623).
     pub fn unread_paths(&self) -> Vec<&str> {
         self.unread.iter().map(|u| u.path.as_str()).collect()
-    }
-
-    /// The unparsed values' paths the first time it is asked, for the toast
-    /// that says a setting shows its default (#1623); empty after that, and
-    /// when there are none.
-    pub fn take_unread_notice(&mut self) -> Vec<String> {
-        if std::mem::replace(&mut self.told, true) {
-            return Vec::new();
-        }
-        self.unread.iter().map(|u| u.path.clone()).collect()
     }
 
     /// Marks these settings as standing in for a file that couldn't be read.
     pub fn mark_reset(&mut self) {
         self.reset = true;
+        self.mark_copy_due();
+    }
+
+    /// Marks these settings as not the user's last ones, which a copy may
+    /// still hold, with nothing to tell the player: there is no settings file,
+    /// as on a new install.
+    pub fn mark_copy_due(&mut self) {
+        self.reset_copy_due = true;
+    }
+
+    /// Whether `on_disk` is what these settings were last saved as.
+    pub fn wrote(&self, on_disk: &[u8]) -> bool {
+        !self.raw.is_empty()
+            && serde_json::from_slice::<Map<String, Value>>(on_disk).is_ok_and(|m| m == self.raw)
+    }
+
+    /// Whether the next save still has this version's copy to keep from these
+    /// settings, whether the player has been told of the reset or not.
+    pub fn reset_copy_is_due(&self) -> bool {
+        self.reset_copy_due
+    }
+
+    /// This version's copy is out of the way of these settings' saves.
+    pub fn reset_copy_kept(&mut self) {
+        self.reset_copy_due = false;
     }
 
     /// True the first time it is asked after [`Self::mark_reset`], for the
@@ -99,8 +116,8 @@ pub fn read(text: &str) -> Option<AppSettings> {
     settings.kept = KeptFields {
         raw,
         unread,
-        told: false,
         reset: false,
+        reset_copy_due: false,
     };
     Some(settings)
 }

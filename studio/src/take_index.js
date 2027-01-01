@@ -13,6 +13,9 @@ import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { recordCapture, carryCaptures } from './take_record.js';
 import { carryRenders } from './take_renders.js';
 import { allHighlights, highlightsSetAside } from './set_aside.js';
+import { noteCapturedRange } from './captured_range.js';
+import { killsSentFor } from './batch_highlights.js';
+import { updateStreakVisuals } from './streak_visuals.js';
 
 /**
  * Content-addressed id for one highlight, stable across re-scans, project
@@ -130,7 +133,9 @@ export function recordTake(takeIndex, takeKey, uids, meta) {
  * rate); the dispatch's own rate (what the mode really records at) wins, then
  * `captureFps` for a block that carries none. `block.capture_settings`, when
  * there, is the full settings record (part of #1085); a block without it
- * leaves an earlier one in place.
+ * leaves an earlier one in place. `markCleared`: a mark on a row went or came
+ * with no change of status, the set-by-hand one or "changed since"
+ * (captured_range.js), for a take of the Kill Range as the batch was sent.
  */
 export function markBlockCaptured(block, dispatch, takeIndex, captureFps) {
   let advanced = 0;
@@ -154,12 +159,21 @@ export function markBlockCaptured(block, dispatch, takeIndex, captureFps) {
       Object.defineProperty(streak, 'mergedTakeKey', { value: block.take_key, enumerable: false, configurable: true });
       Object.defineProperty(streak, 'mergedCount', { value: sourceIndices.length, enumerable: false, configurable: true });
     }
+    if (noteCapturedRange(streak, dispatch.killRanges?.[i])) markCleared = true;
     // Status only ever moves forward. Re-capturing something already
     // rendered must not knock it back down to Captured -- unless that
     // Rendered was set by hand: a verified capture beats an unverified
     // claim (#105).
     if (streak.status === HIGHLIGHT_STATUS.RENDERED && !streak.statusByHand) return;
     if (streak.statusByHand) markCleared = true;
+    // It took the place of the highlight sent, with more kills than the clip
+    // has. A range that is set stands: the swap's, or the user's since.
+    const isMarked = streak.status === HIGHLIGHT_STATUS.CAPTURED && !streak.statusByHand;
+    const kills = isMarked || isRangeModified(streak) ? null : killsSentFor(streak);
+    if (kills) {
+      Object.assign(streak, kills);
+      updateStreakVisuals(streak);
+    }
     if (setVerifiedStatus(streak, HIGHLIGHT_STATUS.CAPTURED)) {
       advanced += 1;
       // Which highlights this batch marked, for its end toast, counted once each (#1667).
@@ -278,7 +292,7 @@ export function isRangeModified(streak) {
  * capture pass without selecting it yet — so it is exactly the kind of
  * on-purpose signal this predicate exists to protect.
  */
-function isHighlightTracked(streak) {
+export function isHighlightTracked(streak) {
   if (!streak) return false;
   if (streak.status === HIGHLIGHT_STATUS.PENDING || streak.status === HIGHLIGHT_STATUS.CAPTURED || streak.status === HIGHLIGHT_STATUS.RENDERED) return true;
   if (streak.notes && streak.notes.trim()) return true;

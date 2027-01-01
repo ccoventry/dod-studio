@@ -195,7 +195,7 @@ fn obs_session_messages_match_their_original_inline_text() {
 #[test]
 fn obs_log_lines_match_their_original_inline_text() {
     assert_eq!(
-        obs_profile_switched("[DoD-Studio]"),
+        obs_setup::profile_switched("[DoD-Studio]"),
         "🎬 **OBS** — switched to profile `[DoD-Studio]` (restored afterwards)."
     );
     assert_eq!(
@@ -368,7 +368,11 @@ fn native_error_catalog_keeps_the_wording_it_replaced() {
     );
     assert_eq!(
         demo_split::map_read_back_as_other_maps(2, "dod_anzio", 0),
-        "map 2 (dod_anzio) read back as 0 maps; nothing more was written"
+        "map 2 (dod_anzio) read back as 0 maps; it was not saved"
+    );
+    assert_eq!(
+        demo_split::still_written(&["a.dem".into(), "b.dem".into()]),
+        " (still written: a.dem, b.dem)"
     );
     assert_eq!(player_origins::parse_failed("x"), "parse: x");
     assert_eq!(
@@ -536,6 +540,13 @@ fn copy_release_and_analysis_text_keeps_its_wording() {
         "could not copy a to b: e"
     );
     assert_eq!(
+        [1, 3].map(source_copies::unplayed_demos_removed),
+        [
+            "🧹 **Batch ended before the game started** — removed 1 demo it had written into the game folder",
+            "🧹 **Batch ended before the game started** — removed 3 demos it had written into the game folder"
+        ]
+    );
+    assert_eq!(
         release_history::list_unreadable("e"),
         "GitHub's release list could not be read: e"
     );
@@ -561,7 +572,7 @@ fn copy_release_and_analysis_text_keeps_its_wording() {
     );
     assert_eq!(
         viewdemo_clock::no_demo_player_times("d"),
-        "d has no demo-player times for its kills (scan it again)"
+        "the highlights of d have no clip times yet (scan it again)"
     );
     assert_eq!(
         render::source_copy_reached_codec_path(),
@@ -660,6 +671,51 @@ fn old_previews_removed_counts_copies() {
     );
 }
 
+#[test]
+fn sound_export_lines_keep_their_wording() {
+    use super::sound_export::*;
+    let cvar = "mirv_movie_export_sound";
+    assert_eq!(
+        on_by_studio(cvar, "1", false),
+        "🔊 **Sound**: on. Nothing in Initial Commands or the game's configs sets \
+         `mirv_movie_export_sound`, so Studio sends `mirv_movie_export_sound 1` and each take \
+         gets its `sound.wav`."
+    );
+    assert!(on_by_studio(cvar, "1", true).ends_with("each `.agr` gets its sound beside it."));
+    assert_eq!(
+        on_as_stated(cvar, "1", config_line("movie.cfg", 3)),
+        "🔊 **Sound**: on, from `mirv_movie_export_sound 1` in `movie.cfg` line 3."
+    );
+    assert_eq!(
+        off(
+            cvar,
+            "0",
+            exec_line("quiet.cfg", 1, "exec quiet.cfg"),
+            false
+        ),
+        "⚠️ **No sound in this batch's takes**: `mirv_movie_export_sound 0` in `quiet.cfg` line \
+         1 (run by `exec quiet.cfg` in Initial Commands) turns HLAE's sound export off, so no \
+         take gets a `sound.wav`, and Render Studio gives each clip a silent sound track. Studio \
+         keeps the value as set. To record sound, remove that line or set it to 1."
+    );
+    assert_eq!(
+        off(cvar, "0", INITIAL_COMMANDS, true),
+        "⚠️ **No sound in this batch's takes**: `mirv_movie_export_sound 0` in Initial Commands \
+         turns HLAE's sound export off, so no `.agr` gets its sound beside it as a `.wav`. Studio \
+         keeps the value as set. To record sound, remove that line or set it to 1."
+    );
+    assert_eq!(
+        scheduled_before(2.5),
+        "Scheduled Commands (2.5 s before each highlight)"
+    );
+    assert_eq!(
+        agr_sound_missing("t1", "D:/c"),
+        "⚠️ **AGR sound** — t1: no `sound.wav` under D:/c, so its `.agr` has no sound beside it. \
+         HLAE writes one only with `mirv_movie_export_sound` on (the batch's Sound line says \
+         whether it was) and, in AGR mode, with its FFmpeg found."
+    );
+}
+
 /// #2402's re-check, finding 12: the line names one source on its own, both
 /// as "either … or" (it never came on either), and says how many lines were
 /// held only when there were some, with the count's own word. Finding 14 of
@@ -717,4 +773,13 @@ fn a_stop_says_how_many_held_lines_it_dropped() {
          which had not come when the batch stopped"
     );
     assert!(open_game_held_lines_dropped_at_stop(3).starts_with("[HLAE] Dropped 3 lines "));
+}
+
+/// With no decals to draw, walls stay clean: nothing is lost (#2273).
+#[test]
+fn a_decal_flush_with_no_ring_says_nothing_needs_cleaning() {
+    assert!(DECAL_FLUSH_SKIPPED_NO_RING.ends_with(
+        "The game draws no decals at that value, so there is nothing to clean between clips. \
+         Capture continues."
+    ));
 }

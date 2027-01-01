@@ -12,6 +12,8 @@ pub mod cloud_file;
 pub mod cursor_clip;
 pub mod dialogs;
 pub mod disk;
+/// The picture sizes the primary screen lists.
+pub mod display_modes;
 /// Whether an install's engine DLLs are builds goldsrc-hooks was checked
 /// against, for the unsupported-build warning.
 pub mod engine_build;
@@ -67,6 +69,7 @@ pub mod modules;
 pub mod packet_limit;
 pub mod pe;
 pub mod process;
+pub mod process_activity;
 pub mod recycle_bin;
 /// The primary screen's size, for a new install's capture resolution.
 pub mod screen;

@@ -231,6 +231,7 @@ fn fresh_statics(mode: KeyMode) -> std::sync::MutexGuard<'static, ()> {
     for per_key in [&POSTED_AT, &POSTED_COUNT, &POSTED_SINCE] {
         per_key.iter().for_each(|w| w.store(0, Ordering::Relaxed));
     }
+    CHAT_KEY.store(NO_KEY, Ordering::Relaxed);
     MODE.store(mode.code(), Ordering::Relaxed);
     one
 }
@@ -511,8 +512,6 @@ fn up_and_down_change_the_speed_while_live_and_in_the_lockout() {
         decide(true, KEY_DOWN_ARROW, KeyMode::Locked, 0),
         (true, None, bit << 1)
     );
-    assert_eq!(virtual_key(KEY_UP_ARROW), Some(0x26));
-    assert_eq!(virtual_key(KEY_DOWN_ARROW), Some(0x28));
 }
 
 #[test]
@@ -531,8 +530,6 @@ fn page_down_and_up_move_by_demo_while_live() {
         decide(true, KEY_PAGE_DOWN, KeyMode::Off, 0),
         (false, None, 0)
     );
-    assert_eq!(virtual_key(KEY_PAGE_UP), Some(0x21));
-    assert_eq!(virtual_key(KEY_PAGE_DOWN), Some(0x22));
 }
 
 #[test]
@@ -547,17 +544,6 @@ fn the_demo_keys_are_greyed_in_a_review_of_one_demo() {
     panel.several_demos = true;
     assert!(panel.key_live(Action::NextDemo));
     assert!(panel.key_live(Action::PreviousDemo));
-}
-
-#[test]
-fn the_key_line_lists_the_demo_keys() {
-    assert!(
-        LAST_LINE
-            .iter()
-            .any(|(key, word, action)| *key == "PgUp/PgDn"
-                && *word == "demo"
-                && *action == Some(Action::NextDemo))
-    );
 }
 
 #[test]
@@ -659,25 +645,6 @@ fn a_release_in_time_clears_its_bit_as_usual() {
 }
 
 #[test]
-fn a_key_with_no_virtual_key_counts_as_down() {
-    assert!(key_is_down(27));
-}
-
-#[test]
-fn every_key_has_a_virtual_key() {
-    for k in all_keys() {
-        let vk = virtual_key(k.code).unwrap_or_else(|| panic!("{}", k.label));
-        // Windows names a letter by its upper-case ASCII code.
-        if k.label.len() == 1 {
-            assert_eq!(vk, k.label.as_bytes()[0] as i32);
-        }
-    }
-    assert_eq!(virtual_key(b' ' as i32), Some(0x20));
-    assert_eq!(virtual_key(27), None);
-    assert_eq!(virtual_key(-1), None);
-}
-
-#[test]
 fn a_release_alone_is_never_taken() {
     // Pressed before the review took the keys, released after.
     assert_eq!(decide(false, Y, KeyMode::Live, 0), (false, None, 0));
@@ -766,4 +733,116 @@ fn the_keys_follow_the_review_tabs_buttons() {
         res.matches("\"Button\"").count(),
         KEYS_LIST.len() + crate::review_ask::START_BUTTONS.len()
     );
+}
+
+/// A press or release as the engine hands it over, by the key's place.
+fn engine_key(down: bool, place: u8) -> (bool, Option<Action>) {
+    let taken = key_event(i32::from(down), i32::from(place), || None);
+    (taken, take_pending())
+}
+
+#[test]
+fn the_engines_key_events_go_by_the_players_keyboard() {
+    let _one = fresh_statics(KeyMode::Live);
+    let _german = places::tests::german_in_use();
+    // The key that says Y sits where an English keyboard has Z.
+    assert_eq!(engine_key(true, b'z'), (true, Some(Action::Yes)));
+    assert_eq!(engine_key(true, b'z'), (true, None));
+    assert_eq!(engine_key(false, b'z'), (true, None));
+    // The key that says Z is the game's.
+    assert_eq!(engine_key(true, b'y'), (false, None));
+    assert_eq!(engine_key(true, b'x'), (true, Some(Action::Xray)));
+}
+
+/// On a German keyboard the key with Z on it, `messagemode` by default, isn't
+/// the review's: its bind would open the chat line, which takes every answer
+/// key.
+#[test]
+fn a_key_that_opens_chat_does_nothing_while_the_review_takes_keys() {
+    let pressed = |mode: KeyMode, down: i32, bind: &CStr| {
+        let _one = fresh_statics(mode);
+        let _german = places::tests::german_in_use();
+        let taken = key_event(down, i32::from(b'y'), || Some(bind));
+        assert_eq!(take_pending(), None);
+        taken
+    };
+    for mode in [KeyMode::Live, KeyMode::Lockout, KeyMode::Locked] {
+        assert!(pressed(mode, 1, c"messagemode"), "{mode:?}");
+        // Any other bind is the game's, and so is a release.
+        assert!(!pressed(mode, 1, c"impulse 100"), "{mode:?}");
+        assert!(!pressed(mode, 0, c"messagemode"), "{mode:?}");
+    }
+    assert!(!pressed(KeyMode::Off, 1, c"messagemode"));
+}
+
+/// The engine runs all of a `+` bind again as its key comes up, chat too. The
+/// release of a press the game got is the game's: it ends the `+attack`.
+#[test]
+fn a_chat_keys_release_is_taken_with_its_press() {
+    let _one = fresh_statics(KeyMode::Live);
+    let _german = places::tests::german_in_use();
+    let event = |down: i32| key_event(down, 500, || Some(c"+attack; messagemode"));
+    assert_eq!([event(1), event(0), event(0)], [true, true, false]);
+    // Down before the review took keys.
+    MODE.store(KeyMode::Off.code(), Ordering::Relaxed);
+    assert!(!event(1));
+    MODE.store(KeyMode::Live.code(), Ordering::Relaxed);
+    assert!(!event(0));
+    // Its release never came, and the review ended.
+    assert!(event(1));
+    MODE.store(KeyMode::Off.code(), Ordering::Relaxed);
+    assert_eq!([event(1), event(0)], [false, false]);
+    // Held as the review ends.
+    MODE.store(KeyMode::Live.code(), Ordering::Relaxed);
+    assert!(event(1));
+    MODE.store(KeyMode::Off.code(), Ordering::Relaxed);
+    assert!(event(0));
+}
+
+#[test]
+fn a_bind_is_read_only_while_the_review_takes_keys() {
+    let _one = fresh_statics(KeyMode::Off);
+    let _german = places::tests::german_in_use();
+    let unread = || -> Option<&CStr> { panic!("read") };
+    assert!(!key_event(1, 500, unread));
+    MODE.store(KeyMode::Live.code(), Ordering::Relaxed);
+    assert!(!key_event(0, 500, unread));
+}
+
+#[test]
+fn a_bind_opens_chat_by_itself_or_among_other_commands() {
+    for bind in [
+        c"messagemode",
+        c"messagemode2",
+        c" MessageMode ",
+        c"\"messagemode\"",
+        c"stopsound; messagemode2",
+    ] {
+        assert!(opens_chat(bind), "{bind:?}");
+    }
+    for bind in [
+        c"",
+        c";",
+        c"say messagemode",
+        c"messagemode3",
+        c"+jump",
+        c"myalias",
+    ] {
+        assert!(!opens_chat(bind), "{bind:?}");
+    }
+}
+
+#[test]
+fn a_new_layout_is_taken_in_at_the_next_key_but_not_while_one_is_held() {
+    let _one = fresh_statics(KeyMode::Live);
+    let _english = places::tests::english_in_use();
+    assert_eq!(engine_key(true, b'y'), (true, Some(Action::Yes)));
+    // Switched mid-press: the repeat and the release are still that press's.
+    places::tests::switch_layout();
+    assert_eq!(engine_key(true, b'y'), (true, None));
+    assert!(!places::tests::layout_taken_in());
+    assert_eq!(engine_key(false, b'y'), (true, None));
+    // The next key, any key, sees the new one.
+    engine_key(true, b'q');
+    assert!(places::tests::layout_taken_in());
 }

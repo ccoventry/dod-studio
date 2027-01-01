@@ -32,6 +32,11 @@ pub fn take_cleanup_failed(error: impl Display) -> String {
     format!("[take-cleanup] {error}")
 }
 
+/// A take left alone because the game may still be recording it.
+pub fn take_cleanup_stays_recording(take_folder: impl Display) -> String {
+    format!("[take-cleanup] {take_folder} stays: it is still being recorded.")
+}
+
 /// A take left alone because its render history doesn't show it finished.
 pub fn take_cleanup_stays_unfinished(take_folder: impl Display) -> String {
     format!(
@@ -39,7 +44,18 @@ pub fn take_cleanup_stays_unfinished(take_folder: impl Display) -> String {
     )
 }
 
-/// A partial OBS take left alone after its clip finished (#2110): only the
+/// A take left alone because its video stops before it does.
+pub fn take_cleanup_stays_stops_short(
+    take_folder: impl Display,
+    short: native::hlcr::take_meta::StopsShort,
+) -> String {
+    format!(
+        "[take-cleanup] {take_folder} stays: its video stops at frame {} of {}, so it is only deleted by hand (Delete Take).",
+        short.frames, short.of
+    )
+}
+
+/// A partial take left alone after its clip finished (#2110): only the
 /// user deletes it.
 pub fn take_cleanup_stays_partial(
     take_folder: impl Display,
@@ -51,9 +67,12 @@ pub fn take_cleanup_stays_partial(
             format!("OBS started recording {ms} ms after the clip began")
         }
         PartialTake::CutByBatchEnd => "the batch ended while this clip recorded".to_string(),
+        PartialTake::CutByDemoEnd => "its demo stopped while this clip recorded".to_string(),
         PartialTake::Salvaged => "OBS's stop failed at the clip's end".to_string(),
         PartialTake::NotStopped => "Studio never saw OBS stop this recording".to_string(),
         PartialTake::Unreadable => "its OBS state file can't be read".to_string(),
+        PartialTake::SoundUnfinished => "its sound file was never finished".to_string(),
+        PartialTake::Other => "not the whole clip".to_string(),
     };
     format!(
         "[take-cleanup] {take_folder} stays: a partial take ({why}), so it is only deleted by hand (Delete Take)."
@@ -136,6 +155,16 @@ pub fn take_cleanup_room_again(job: impl Display, failed: usize) -> String {
     )
 }
 
+/// The "Making room" warning's note on finished takes kept because their clip
+/// isn't where it was rendered, or nothing when there are none.
+pub fn moved_takes_note(moved_takes: usize) -> String {
+    match moved_takes {
+        0 => String::new(),
+        1 => " 1 finished take stays because its clip isn't where it was rendered (moved or renamed).".to_string(),
+        n => format!(" {n} finished takes stay because their clips aren't where they were rendered (moved or renamed)."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +237,23 @@ mod tests {
         assert!(
             take_cleanup_stays_partial("D:/takes/b0", PartialTake::Unreadable)
                 .contains("(its OBS state file can't be read)")
+        );
+        assert!(
+            take_cleanup_stays_partial("D:/takes/b0", PartialTake::SoundUnfinished)
+                .contains("(its sound file was never finished)")
+        );
+    }
+
+    #[test]
+    fn the_moved_takes_note_counts_them() {
+        assert_eq!(moved_takes_note(0), "");
+        assert_eq!(
+            moved_takes_note(1),
+            " 1 finished take stays because its clip isn't where it was rendered (moved or renamed)."
+        );
+        assert_eq!(
+            moved_takes_note(3),
+            " 3 finished takes stay because their clips aren't where they were rendered (moved or renamed)."
         );
     }
 }

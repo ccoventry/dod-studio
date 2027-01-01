@@ -3,18 +3,24 @@
 // demos are damaged, and which highlights' capture would run into the damage.
 
 import { isDamagedDemo } from './repair_view.js';
+import { isMultiMapDemo } from './queue_multimap.js';
 import { highlightEndSeconds } from './highlight_time.js';
 import { clockFloor } from './time_format.js';
 
-/** The damaged demos among `parts`, in order: `{ demo, index, clock }`, `index`
- *  the demo's place in `parts`, `clock` the damage point as m:ss on the
- *  playback clock. Pure. */
+/** The damaged demos among `parts`, in order: `{ demo, index, clock, map }`,
+ *  `index` the demo's place in `parts`, `clock` the damage point as m:ss on
+ *  the playback clock, which starts over with each map: `map` is the one it is
+ *  in, `{ name, number }`, for a demo of several, else null. Pure. */
 export function damagedParts(parts) {
   return (parts || [])
     .map((demo, index) => ({ demo, index }))
     .filter(({ demo }) => isDamagedDemo(demo))
-    .map(({ demo, index }) => ({ demo, index, clock: clockFloor(demo.damage.read_up_to_secs) }));
+    .map(({ demo, index }) => ({ demo, index, clock: clockFloor(demo.damage.read_up_to_secs), map: damagedMap(demo) }));
 }
+
+/** A demo is read up to its damage, so that is in the last map found in it. */
+const damagedMap = (demo) => (isMultiMapDemo(demo)
+  ? { name: demo.signon_maps.at(-1), number: demo.signon_maps.length } : null);
 
 /** Whether the warning's after-roll note tells the user to repair first, for
  *  what the Repair buttons offer (queue_repair_hint.js's `onOffer`): a repair
@@ -38,9 +44,10 @@ export function captureTail(stopTrail, postRoll) {
  *  `tail` seconds after the last kill reach it. `isVisible(streak)` limits
  *  the count to the highlights the list shows (the Player filter). A
  *  highlight without a playback clock (saved before viewdemo_times) is not
- *  counted. Pure. */
+ *  counted, and none is when the demo is damaged after its first map: the
+ *  highlights are the first map's, and the clock starts over with each. Pure. */
 export function afterRollsHittingDamage(demo, tail, isVisible = () => true) {
-  if (!isDamagedDemo(demo) || !(tail > 0)) return 0;
+  if (!isDamagedDemo(demo) || isMultiMapDemo(demo) || !(tail > 0)) return 0;
   const damageAt = demo.damage.read_up_to_secs;
   return (demo.streaks || []).filter((streak) => {
     if (!isVisible(streak)) return false;

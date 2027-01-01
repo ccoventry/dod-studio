@@ -7,7 +7,8 @@ use super::*;
 /// serde must silently ignore the stale key rather than fail deserialization
 /// — otherwise every existing user's settings would revert to defaults on
 /// their next launch after upgrading. The same goes for
-/// `auto_clear_previews`, dropped with Launch Preview's patched copies (#2269).
+/// `auto_clear_previews`, dropped with Launch Preview's patched copies (#2269),
+/// and `show_test_demos`, which only builds from dev ever saved (#2135).
 #[test]
 fn test_deserialize_ignores_legacy_allocation_strategy_field() {
     let legacy_json = r#"{
@@ -20,7 +21,8 @@ fn test_deserialize_ignores_legacy_allocation_strategy_field() {
         "pre_roll_seconds": 2.0,
         "post_roll_seconds": 0.6,
         "allocation_strategy": "Chronological",
-        "auto_clear_previews": true
+        "auto_clear_previews": true,
+        "show_test_demos": true
     }"#;
 
     let settings: AppSettings = serde_json::from_str(legacy_json)
@@ -32,6 +34,8 @@ fn test_deserialize_ignores_legacy_allocation_strategy_field() {
     assert_eq!(settings.game_folder, "dod");
     // Settings saved before #440 do not start finishing clips on their own.
     assert!(!settings.finish_clips_after_batch);
+    // Unanswered, so the form follows the update check's own box (#1492).
+    assert_eq!(settings.auto_check_hlae, None);
     assert_eq!(settings.finish_codec_obs, "source_copy");
     assert_eq!(settings.finish_codec_video, "render_tab");
     assert_eq!(settings.finish_codec_frames, "render_tab");
@@ -129,31 +133,24 @@ fn dem_open_target_defaults_to_the_analyzer() {
     assert_eq!(restored.kept_json_projects, ["D:/projects/old.json"]);
 }
 
-/// A file saved while Seek Between Clips was experimental (off by default)
-/// gets the new default once; a later choice sticks (#434).
+/// A file from when Seek Between Clips and its Initial Delay were settings
+/// still loads, with the first one saved off or not: every batch seeks now,
+/// so both are ignored.
 #[test]
-fn seek_between_clips_turns_on_once_for_an_older_settings_file() {
-    let file = |extra: &str| -> AppSettings {
-        serde_json::from_str(&format!(
-            r#"{{"hlae_path": "C:/hlae/hlae.exe", "hl_path": "C:/dod/hl.exe", "ffmpeg_path": null,
-                "pinned_folders": [], "language": "en", "capture_fps": 300,
-                "pre_roll_seconds": 2.0, "post_roll_seconds": 0.6{extra}}}"#
-        ))
-        .expect("a settings file")
-    };
-    let mut saved_off = file(r#", "hook_runs_batch": false"#);
-    let _ = saved_off.migrate();
-    assert!(saved_off.hook_runs_batch);
-    assert_eq!(saved_off.settings_migrations, MIGRATIONS);
-
-    let mut turned_off_again = file(r#", "hook_runs_batch": false, "settings_migrations": 1"#);
-    let _ = turned_off_again.migrate();
-    assert!(!turned_off_again.hook_runs_batch);
-
-    // A file from before the setting existed has the new default.
-    let mut older = file("");
-    let _ = older.migrate();
-    assert!(older.hook_runs_batch);
+fn a_file_with_seek_between_clips_saved_off_still_loads() {
+    let mut settings: AppSettings = serde_json::from_str(
+        r#"{"hlae_path": "C:/hlae/hlae.exe", "hl_path": "C:/dod/hl.exe", "ffmpeg_path": null,
+            "pinned_folders": [], "language": "en", "capture_fps": 300,
+            "pre_roll_seconds": 2.0, "post_roll_seconds": 0.6,
+            "hook_runs_batch": false, "initial_delay": 8.0, "settings_migrations": 1}"#,
+    )
+    .expect("a settings file");
+    let _ = settings.migrate();
+    assert_eq!(settings.settings_migrations, MIGRATIONS);
+    assert_eq!(settings.capture_fps, 300);
+    let saved = serde_json::to_value(&settings).expect("settings must serialize");
+    assert_eq!(saved.get("hook_runs_batch"), None);
+    assert_eq!(saved.get("initial_delay"), None);
 }
 
 /// Hidden installs (#931) round-trip; a file from before them hides none.
@@ -326,6 +323,49 @@ fn the_old_bob_name_moves_to_follow_cl_bob_on_load() {
     assert_eq!(
         settings.command_profiles[0].custom_commands[0].command,
         "ds_view_follow_cl_bob 1;cl_bob 0.02"
+    );
+    assert!(!settings.migrate_console_names());
+}
+
+/// `ds_hud_hide_voice_menus` (shipped in 0.2.0 and 0.2.1) moves to
+/// `ds_hud_hide_command_menus` in every list at load, and so does the
+/// pre-#555 name. Clean clips applied before the rename still matches.
+#[test]
+fn the_old_voice_menus_name_moves_to_command_menus_on_load() {
+    let clean_clips = crate::builtin_profiles::builtin_command_profiles()
+        .into_iter()
+        .find(|p| p.name == crate::builtin_profiles::CLEAN_CLIPS_PROFILE)
+        .expect("Clean clips")
+        .init_commands;
+    let applied_before: Vec<String> = clean_clips
+        .iter()
+        .map(|l| l.replace("ds_hud_hide_command_menus", "ds_hud_hide_voice_menus"))
+        .collect();
+    assert_ne!(applied_before, clean_clips);
+    let mut settings = AppSettings {
+        init_commands: applied_before,
+        custom_commands: vec![CustomCommandPayload {
+            command: "DS_Hud_Hide_Voice_Menus 0".to_string(),
+            relation: "After".to_string(),
+            offset_seconds: 0.5,
+        }],
+        command_profiles: vec![CommandProfile {
+            name: "Mine".to_string(),
+            init_commands: vec!["dodstudio_hide_voice_menus 1".to_string()],
+            custom_commands: Vec::new(),
+        }],
+        ..AppSettings::default()
+    };
+
+    assert!(settings.migrate_and_log(|_| {}));
+    assert_eq!(settings.init_commands, clean_clips);
+    assert_eq!(
+        settings.custom_commands[0].command,
+        "ds_hud_hide_command_menus 0"
+    );
+    assert_eq!(
+        settings.command_profiles[0].init_commands,
+        ["ds_hud_hide_command_menus 1"]
     );
     assert!(!settings.migrate_console_names());
 }
@@ -593,6 +633,35 @@ fn only_a_fresh_install_starts_with_finish_clips_on() {
     assert!(saved(r#", "finish_clips_after_batch": true"#));
 }
 
+/// A fresh install renders BT.709 (#2128). An install that already exists
+/// keeps the old output until its user switches: a file from before the
+/// setting, one whose value can't be read, and one that can't be read at all.
+#[test]
+fn only_a_fresh_install_starts_on_bt709_render_colours() {
+    let mut fresh = AppSettings::default();
+    let _ = fresh.migrate();
+    assert_eq!(fresh.render_colours, "bt709");
+    let json = serde_json::to_string(&fresh).unwrap();
+    let restored = crate::settings_keep::read(&json).expect("a fresh install's file");
+    assert_eq!(restored.render_colours, "bt709");
+
+    let saved = |extra: &str| -> String {
+        let mut file = crate::settings_keep::read(&format!(
+            r#"{{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+                "language": "en", "pre_roll_seconds": 5.0, "post_roll_seconds": 1.0{extra}}}"#
+        ))
+        .expect("a settings file");
+        let _ = file.migrate();
+        file.render_colours
+    };
+    assert_eq!(saved(""), "untagged");
+    assert_eq!(saved(r#", "render_colours": 7"#), "untagged");
+    assert_eq!(saved(r#", "render_colours": null"#), "untagged");
+    assert_eq!(saved(r#", "render_colours": "bt709""#), "bt709");
+    let unreadable = crate::settings_load::fresh_after_unreadable();
+    assert_eq!(unreadable.render_colours, "untagged");
+}
+
 /// #1820 changes fresh installs only: a file saved with the old first-run
 /// lines and the flush on keeps them, and a file from before the flush
 /// setting existed keeps the flush on it captured with.
@@ -670,6 +739,15 @@ fn a_blank_settings_file_names_no_copy() {
         panic!("a blank file must read as unreadable");
     };
     assert!(!line.contains("settings.unreadable.json"), "{line}");
+
+    // With a copy from an earlier save, it says where that is.
+    let version = crate::settings_backup::this_version();
+    let copy = dir.path().join(format!("settings.{version}.json"));
+    std::fs::write(&copy, "{}").unwrap();
+    let Loaded::Unreadable(line) = read_file(&path) else {
+        panic!("a blank file must read as unreadable");
+    };
+    assert!(line.contains(&copy.display().to_string()), "{line}");
 }
 
 /// #911: settings migration 2 copied Clean clips into the file as an

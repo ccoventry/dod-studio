@@ -11,6 +11,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { startHighlightReview, stopHighlightReview, logFrontendEvent, checkRunningGame } from './ipc_bridge.js';
 import { ensureSteamReady } from './steam_guard.js';
+import { reviewHookDllRefusal } from './hook_dll_check.js';
 import { buildReviewQueue, countForReview, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS, REVIEW_COVERS } from './review_queue.js';
 import { likelyTicks } from './review_settings.js';
 import { tickedKinds } from './likely_keeps.js';
@@ -20,7 +21,9 @@ import { watchReviewCopies } from './copy_progress.js';
 import { STRINGS } from './strings.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { leaveOutOfReview } from './missing_wads.js';
+import { leaveOutOfReviewNoMap } from './no_map_demos.js';
 import { fileNameOf } from './path_display.js';
+import { CURATION } from './take_index.js';
 
 // The game's REVIEW_END reason when a demo did not load in three minutes and
 // it stopped that load (#1994; native::review_queue::LOAD_TIMEOUT_REASON).
@@ -71,7 +74,7 @@ async function gameRunning() {
  *  - getGamePath(): the hl.exe path as set in Configuration now.
  *  - leaveOutMissingWads(paths, gamePath): missing_wads.js's, resolving to the paths
  *    whose map is missing a WAD file (#1592), said and logged there
- * Returns `{ startReview, isReviewing, isReviewOf, refusePreview, countNow, fillPlayers }`: review_from_game.js starts the
+ * Returns `{ startReview, isReviewing, isReviewOf, refusePreview, countNow, fillPlayers, setAnswersLook }`: review_from_game.js starts the
  * game's own requests with the first (#1142); the second says whether the
  * game may still send answers for highlights in the queue, or a review that
  * was clicked is on its way to it (#1963); the third whether one of those
@@ -80,11 +83,16 @@ async function gameRunning() {
  * which it then says, with Stop. countNow() is how many highlights a click on
  * Review would send now, by the same demos, boxes and rules, before it looks for
  * missing demos and WAD files. fillPlayers() brings the HLTV box's list up to date.
+ * setAnswersLook(look) is the new look's way with the answers (highlights_side.js).
  */
 export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQueueOrder = (paths) => paths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview, getGamePath }) {
   const btn = document.querySelector('#review-highlights-btn');
-  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false, isReviewOf: () => false, refusePreview: () => false, countNow: () => 0, fillPlayers: () => {} };
+  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false, isReviewOf: () => false, refusePreview: () => false, countNow: () => 0, fillPlayers: () => {}, setAnswersLook: () => {} };
   let answers = 0;
+  // The highlights this review's answers landed on.
+  const answered = new Set();
+  // The new look's way with them, or null (setAnswersLook).
+  let answersLook = null;
   let running = false;
   // Reviews being started: their highlights are picked, but the game doesn't have them yet.
   let starting = 0;
@@ -143,9 +151,11 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
     const e = event.payload || {};
     if (e.kind === 'answer') {
       // Read per answer, so the box can be changed mid-review.
-      const tickYes = document.querySelector('#review-tick-yes-cb')?.checked === true;
-      if (applyReviewAnswer(getDemos(), e, { tickYes })) {
+      const tickYes = !!answersLook || document.querySelector('#review-tick-yes-cb')?.checked === true;
+      const streak = applyReviewAnswer(getDemos(), e, { tickYes });
+      if (streak) {
         answers += 1;
+        answered.add(streak);
         onChanged();
       } else {
         // The user gave this answer and it went nowhere: say so in the log
@@ -160,10 +170,13 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       else logFrontendEvent(STRINGS.REVIEW.editNotInQueueLog(e));
     } else if (e.kind === 'ended' && running) {
       running = false;
+      // Counted now: an answer can be changed until the review ends.
+      const marked = (mark) => [...answered].filter((streak) => streak.curation === mark).length;
+      const { more = '', action } = answersLook?.ended({ keeps: marked(CURATION.KEEP), maybes: marked(CURATION.MAYBE) }) ?? {};
       if (e.reason === LOAD_TIMEOUT_REASON) {
-        showToast(STRINGS.REVIEW.loadTimeoutToast(fileNameOf(e.demo || ''), answers), 'warning', 15000);
+        showToast(`${STRINGS.REVIEW.loadTimeoutToast(fileNameOf(e.demo || ''), answers)}${more}`, 'warning', 15000, { action });
       } else {
-        showToast(STRINGS.REVIEW.endedToast(e.reason, answers), 'info', 8000);
+        showToast(`${STRINGS.REVIEW.endedToast(e.reason, answers)}${more}`, 'info', 8000, { action });
       }
     } else if (e.kind === 'refused') {
       // Launch Preview or a seek sent during a review (#880): the game
@@ -226,25 +239,39 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       return why;
     }
     btn.disabled = true;
+    const reviewed = new Set(highlights.map((h) => h.demo));
+    const byPath = new Map(getDemos().map((d) => [d.path, d]));
+    const asked = paths.map((p) => byPath.get(p)).filter(Boolean);
+    const pathsThen = new Map(asked.map((d) => [d, d.path]));
     const named = { paths: highlights.map((h) => h.demo) };
     // The game's own review is never asked about, so its list stands already.
     if (fromGame) onTheWay.add(named);
     try {
+      // Before anything is asked or closed: a game started without the hook
+      // DLL can't run a review (#2273). Only an open game the review goes to
+      // as it is needs no start.
+      const needsStart = !fromGame && (await checkRunningGame())?.state !== 'match';
+      const noHookDll = needsStart && (await reviewHookDllRefusal());
+      if (noHookDll) {
+        showToast(noHookDll, 'error');
+        return noHookDll;
+      }
       // Only the demos with a highlight in this review: one whose file is
       // gone is asked about, and the queue is built again without a skipped
-      // one, or with a located one's new path.
-      const reviewed = new Set(highlights.map((h) => h.demo));
-      const byPath = new Map(getDemos().map((d) => [d.path, d]));
-      const asked = paths.map((p) => byPath.get(p)).filter(Boolean);
-      const settled = await settleMissingDemos(asked.filter((d) => reviewed.has(d.path)), { fromGame });
+      // one, or with a located one's new path. A row can also be pointed at
+      // another file, or leave the queue, while the checks above and the
+      // questions run.
+      const queued = getDemos();
+      const settled = await settleMissingDemos(asked.filter((d) => queued.includes(d) && reviewed.has(pathsThen.get(d))), { fromGame });
       if (!settled.ok) return STRINGS.REVIEW.NOT_STARTED;
       let keptPaths = paths;
-      if (settled.touched) {
-        const now = getDemos();
+      const now = getDemos();
+      if (settled.touched || asked.some((d) => !now.includes(d) || d.path !== pathsThen.get(d))) {
         keptPaths = asked.filter((d) => now.includes(d) && !settled.dropped.has(d)).map((d) => d.path);
         ({ highlights, skipped, notChosen, repeats } = build(now, keptPaths));
         if (highlights.length === 0) {
-          const nothingLeft = STRINGS.REVIEW.nothingLeftAfterSkip(settled.dropped.size);
+          const skips = settled.dropped.size;
+          const nothingLeft = skips > 0 ? STRINGS.REVIEW.nothingLeftAfterSkip(skips) : STRINGS.REVIEW.NOTHING_LEFT_IN_QUEUE;
           showToast(nothingLeft, 'info');
           return nothingLeft;
         }
@@ -252,17 +279,20 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       named.paths = highlights.map((h) => h.demo);
       onTheWay.add(named);
       // A demo whose map is missing a WAD file stops the game as it loads
-      // (#1592): left out, with a line saying which, before the game is sent
-      // anything.
-      const noWads = await leaveOutMissingWads([...new Set(highlights.map((h) => h.demo))], getGamePath());
-      if (noWads.size > 0) {
-        keptPaths = keptPaths.filter((p) => !noWads.has(p));
+      // (#1592), and one damaged before its map starts never loads (#2025):
+      // left out, with a line saying which, before the game is sent anything.
+      const inReview = [...new Set(highlights.map((h) => h.demo))];
+      const noMap = leaveOutOfReviewNoMap(getDemos().filter((d) => inReview.includes(d.path)));
+      const noWads = await leaveOutMissingWads(inReview.filter((p) => !noMap.has(p)), getGamePath());
+      const left = new Set([...noMap, ...noWads]);
+      if (left.size > 0) {
+        keptPaths = keptPaths.filter((p) => !left.has(p));
         ({ highlights, skipped, notChosen, repeats } = build(getDemos(), keptPaths));
-        if (highlights.length === 0) return STRINGS.REVIEW.nothingLeftAfterSkip(noWads.size);
+        if (highlights.length === 0) return STRINGS.REVIEW.nothingLeftAfterSkip(left.size);
       }
       // A game started with other launch settings is closed and started
       // again, if the user says so; otherwise nothing is sent (#666).
-      if (!fromGame && !(await closeGameWithOtherSettings())) return STRINGS.REVIEW.NOT_STARTED;
+      if (!fromGame && !(await closeGameWithOtherSettings(null, { button: btn }))) return STRINGS.REVIEW.NOT_STARTED;
       // Starting the game needs Steam, as for a batch or a preview (#1598);
       // a review sent to a running game doesn't.
       if (!fromGame && !(await gameRunning()) && !(await ensureSteamReady())) {
@@ -285,6 +315,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       running = true;
       reviewedPaths = highlights.map((h) => h.demo);
       answers = 0;
+      answered.clear();
       if (repeats > 0) logFrontendEvent(STRINGS.SAME_HIGHLIGHT.reviewLeftOutLog(repeats));
       showToast(STRINGS.REVIEW.startedToast(started.count, started.launched, skipped), 'success', 8000, {
         action: { label: STRINGS.REVIEW.STOP, onClick: stopFromToast },
@@ -329,5 +360,9 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
     if (running) toastRefused('viewdemo');
     return running;
   };
-  return { startReview, isReviewing: () => running || starting > 0, isReviewOf, refusePreview, countNow, fillPlayers: fillHltvSelect };
+  /** How the new look takes a review's answers, or null for today's way. While one is set a
+   *  Yes is always ticked for capture, and `ended({ keeps, maybes })` gives what the toast at
+   *  the end also says, `{ more, action }`. */
+  const setAnswersLook = (look) => { answersLook = look; };
+  return { setAnswersLook, startReview, isReviewing: () => running || starting > 0, isReviewOf, refusePreview, countNow, fillPlayers: fillHltvSelect };
 }

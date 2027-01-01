@@ -483,6 +483,47 @@ impl ClEntityS {
     }
 }
 
+/// Partial mirror of `tempent_s` (`common/r_efx.h`), up to its entity's
+/// `model`: one of the engine's temporary effects, which `client.dll` moves and
+/// ends each frame in `HUD_TempEntUpdate`.
+#[repr(C)]
+pub struct TempEntS {
+    /// `FTENT_*` bits.
+    pub flags: i32,
+    /// The client clock it ends at.
+    pub die: f32,
+    pub frame_max: f32,
+    /// `x`, `y` and `z`.
+    base: Vec3,
+    pub fade_speed: f32,
+    pub bounce_factor: f32,
+    pub hit_sound: i32,
+    pub hit_callback: *mut c_void,
+    /// Called every frame with `FTENT_CLIENTCUSTOM`; which one tells what
+    /// kind of effect this is.
+    pub callback: *mut c_void,
+    pub next: *mut TempEntS,
+    priority: i32,
+    client_index: i16,
+    tent_offset: Vec3,
+    pub entity: ClEntityS,
+}
+
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(
+    // Each where `client.dll` reads or writes it: the body in a shell casing
+    // (`tempent_fix.rs`), the rest in a dead body or in `HUD_TempEntUpdate`
+    // (`demo_seek/body_clock.rs`).
+    std::mem::offset_of!(TempEntS, die) == 0x4
+        && std::mem::offset_of!(TempEntS, callback) == 0x28
+        && std::mem::offset_of!(TempEntS, next) == 0x2c
+        && std::mem::offset_of!(TempEntS, entity) == 0x44
+        && std::mem::offset_of!(TempEntS, entity.curstate.body) == 0x358
+        && std::mem::offset_of!(TempEntS, entity.curstate.fuser2) == 0x40c
+        && std::mem::offset_of!(TempEntS, entity.origin.z) == 0xb94,
+    "TempEntS's layout doesn't match r_efx.h"
+);
+
 /// Partial mirror of `ref_params_s` (`common/ref_params.h`) up through the
 /// fields used here: the view's vectors, the frame's time, `simorg` and
 /// `nextView`. Its layout is the same as a demo frame's `refparams` block,

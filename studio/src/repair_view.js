@@ -46,6 +46,12 @@ export function isDamagedDemo(demo) {
   return demo?.damage != null;
 }
 
+/** Whether a queued demo's connection stall stops it outside DoD Studio
+ *  (#2297) and nothing else is wrong with it: Repair first puts it right. */
+export function isStalledDemo(demo) {
+  return Number.isFinite(demo?.stall_stop_secs) && !isDamagedDemo(demo);
+}
+
 /** `{ pct, text }` for one RepairProgress: pct 0-100, whole numbers. */
 export function repairProgressView(p) {
   const pct = Math.max(0, Math.min(100, Math.round((p?.fraction || 0) * 100)));
@@ -77,12 +83,14 @@ export function repairProgressBar() {
 /**
  * The Damaged Demos tab's "Breaks at" cell for a demo's first hole: `{ text,
  * title }`. A first hole where the file was cut off before its end
- * (`cut_at_hole`, #1983) says so; a gap ahead of such a cut reads as a gap.
+ * (`cut_at_hole`, #1983) says so; a gap ahead of such a cut reads as a gap,
+ * and a recording that lost only its directory (`all_there`) as no gap.
  * `size(bytes)` words the bytes left unread.
  */
 export function breaksAtCell(hole, size) {
   const R = STRINGS.REPAIR;
   const clock = clockFloor(hole?.after_secs || 0);
+  if (hole?.all_there) return { text: R.NO_GAP, title: R.NO_GAP_TITLE };
   const rest = size(hole?.bytes_unread || 0);
   return hole?.cut_at_hole
     ? { text: R.cutOffAt(clock, rest), title: R.cutOffTitle(clock, hole.missing_end) }
@@ -101,9 +109,11 @@ export function repairResultText(result) {
   const R = STRINGS.REPAIR;
   switch (result?.verdict) {
     case 'repaired': {
-      const kept = result.percent_kept.toFixed(1);
+      // Rounded down, so only a repair that kept all of it says 100.
+      const kept = (Math.floor(result.percent_kept * 10) / 10).toFixed(1);
       const name = fileNameOf(result.written || '');
       if (result.stall_updates > 0 && result.holes.length === 0 && !result.ends_at_last_hole) return R.stallRepaired(name);
+      if (result.holes.length === 0 && !result.ends_at_last_hole) return R.repairedDirectory(name);
       // The break after which nothing could be read is not one of `holes`
       // (each of those has recording on both sides): damage that runs to
       // the end of the file has no gap at all.

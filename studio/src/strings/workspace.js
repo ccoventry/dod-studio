@@ -1,12 +1,20 @@
 // strings/workspace.js: the app's text for the workspace: sessions, the demo queue, teams and the project file.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { withCommas } from '../number_text.js';
 import { counted, plural } from '../plural.js';
+import { mapNames } from '../several_maps.js';
 import { leftOutNote, restSetAside } from './set_aside.js';
 
 // The search for a moved demo ran out of time (or entries) before it had
 // looked everywhere (#1376): said wherever the search's answer is.
 const SEARCH_STOPPED_NOTE = 'The search for it stopped early, so a copy may be in a folder it did not reach. Use Locate… to pick the file.';
+
+// A new demo left out of the queue as an identical copy of a row that can't
+// stand for it (queue_swap.js's COPY_UNUSED).
+const COPY_UNUSED_WHY = { left: ', which is no longer in the queue', 'file-missing': ', whose own file is missing', original: ' itself' };
+const identicalCopyText = ({ file, row, why }) => `${file} is an identical copy of ${row}${COPY_UNUSED_WHY[why]}`;
+const USE_THESE_FILES = 'Use these files';
 
 export const WORKSPACE_STRINGS = {
   WORKSPACE: {
@@ -123,21 +131,25 @@ export const WORKSPACE_STRINGS = {
     REMOVE_DEMO_TITLE: 'Remove demo from queue',
     // #217: a queued demo that recorded more than one map.
     multiMapSplitButton: (count) => `${count} maps · Split`,
-    multiMapSplitTitle: (maps) => `This demo recorded ${maps.length} maps (${maps.join(', ')}). `
+    multiMapSplitTitle: (maps) => `This demo recorded ${maps.length} maps (${mapNames(maps)}). `
       + 'Its highlights and captures use the first map only; the maps after it are left out. '
       + 'Click to split it: each map of a minute or more becomes a demo of its own in the queue, in place of this one. The file itself is kept.',
     MULTI_MAP_ALREADY_SPLIT: 'Already split',
-    multiMapAlreadySplitTitle: (maps, files) => `This demo recorded ${maps.length} maps (${maps.join(', ')}), already split next to it: `
+    // Beside "Already split" on a queued demo (#1735): its maps were split
+    // next to it, but the demo is still queued in their place.
+    MULTI_MAP_ADD_PIECES: 'Add its maps',
+    multiMapAddPiecesTitle: (files) => `Put the maps already split next to this demo (${files.join(', ')}) in its place in the queue, keeping the highlights' marks, notes and status. Nothing is split again.`,
+    multiMapAlreadySplitTitle: (maps, files) => `This demo recorded ${maps.length} maps (${mapNames(maps)}), already split next to it: `
       + `${files.join(', ')}. This row uses the first map only.`,
     MULTI_MAP_SPLITTING: 'This demo is being split.',
     // #2137: a remove refused while a Split or Repair of the demo runs.
-    removeWhileSplitRefused: (name) => `"${name}" stays in the queue while it is being split. Remove it once the split ends.`,
-    removeWhileRepairRefused: (name) => `"${name}" stays in the queue while it is being repaired. Remove it once the repair ends.`,
+    removeWhileSplitRefused: (name) => `"${name}" stays in the queue while it is being split or its maps are added. Remove it once that ends.`,
+    removeWhileRepairRefused: (name) => `"${name}" stays in the queue while it is being repaired or its repair is added. Remove it once that ends.`,
     removeWhileJobsRefused: (count) => `${count} demos stay in the queue while they are being split or repaired. Remove them once that ends.`,
     // Open Project, Open Recent, an open from Explorer and New Session
     // refused while a queued demo's job runs (#2262, queue_demo_jobs.js).
-    projectWhileSplitRefused: (name) => `"${name}" is being split: this project stays open until the split ends.`,
-    projectWhileRepairRefused: (name) => `"${name}" is being repaired: this project stays open until the repair ends.`,
+    projectWhileSplitRefused: (name) => `"${name}" is being split or its maps are added: this project stays open until that ends.`,
+    projectWhileRepairRefused: (name) => `"${name}" is being repaired or its repair is added: this project stays open until that ends.`,
     projectWhileRepairSplitRefused: (name) => `"${name}" is being repaired and split: this project stays open until that ends.`,
     projectWhileJobsRefused: (count) => `${counted(count, 'demo is', 'demos are')} being split or repaired: this project stays open until that ends.`,
     // The same, between two demos of a Split all or Repair all run.
@@ -197,6 +209,9 @@ export const WORKSPACE_STRINGS = {
     needsNewerBuild: (path) => `Not saved: ${path} needs a newer DoD Studio to save over it. Use Save a copy.`,
     newerOnDisk: (path) => `Not saved: a newer DoD Studio saved ${path} after you opened it, and saving here would erase what it added. Save a copy, or open the file again.`,
     writeFailed: (path, err) => `Not saved: could not write ${path}: ${err}`,
+    notAProject: (name) => `${name} isn't a DoD Studio project, or it is damaged, so it wasn't opened. What was open before still is.`,
+    otherVersionToast: (backup) => `This project's file was changed outside this window, most likely by a second DoD Studio window. Your version is saved, and the other one is kept as ${backup}`,
+    otherVersionNote: (backup) => `It was saved at the same moment, most likely by another DoD Studio window: that version is kept as ${backup}`,
     CANT_CHECK: 'could not check whether the file is there',
     NO_BACKUP_NAME: 'no backup could be made without overwriting an earlier one',
     noMigrationStep: (schema) => `This build has no way to update a project from format ${schema}.`,
@@ -221,10 +236,10 @@ export const WORKSPACE_STRINGS = {
     },
     toast: (names, count) =>
       `${count === 1 ? 'A saved setting' : `${count} saved settings`} couldn't be read by this version and show${count === 1 ? 's' : ''} the default: ${names}. ${count === 1 ? 'It stays' : 'They stay'} in the settings file until you change ${count === 1 ? 'it' : 'them'}.`,
-    // The whole settings file couldn't be read, so Studio started with a new
-    // install's settings, finishing clips aside (#1820, #440). The activity log names the file and its copy.
+    // The whole settings file couldn't be read: a new install's settings (#1820), but for finishing clips
+    // (#440) and render colours (#2128). The activity log names the file and its copy.
     RESET_TOAST:
-      "Studio's settings file couldn't be read, so your settings were reset to a new install's, with Finish clips automatically off. The activity log says where a copy of the old file is kept.",
+      "Studio's settings file couldn't be read, so your settings were reset to a new install's, with Finish clips automatically off and render colours as in older versions. The activity log says where a copy of the old file is kept.",
   },
   // After a .json project loads (#528, project_convert.js).
   PROJECT_CONVERT: {
@@ -288,6 +303,7 @@ export const WORKSPACE_STRINGS = {
       `${picked} isn't the same file as the ${name} this row was last scanned from, which ${damaged ? 'was damaged' : "couldn't be matched to all your marks"}.`
       + `${sameStart ? '' : " Its size or start is different, so use it only if it's the same recording, not another demo."}\n\nUse it? It's scanned in this row's place. Your marks, notes and kill ranges go to the highlights found in it, and the rest stay with the demo.`,
     LOCATE_RESCAN_CONFIRM: 'Scan it here',
+    demosInUse: (names) => `${names.length === 1 ? names[0] : counted(names.length, 'demo', 'demos')} can't be pointed at another file now: a review is using ${plural(names.length, 'it', 'them')}, or a batch from before DoD Studio closed is still being checked. Try again once that is done.`,
     locateAlreadyQueued: (name) => `That file is already in the queue as ${name}. Pick this demo's own file, or remove one of the two rows first.`,
     missingDemosToast: (names, searchStopped = false) => {
       const shown = names.slice(0, 3).join(', ');
@@ -335,10 +351,20 @@ export const WORKSPACE_STRINGS = {
       const more = entries.length > 3 ? ` and ${entries.length - 3} more` : '';
       return `Not added: the protocol-47 original${entries.length === 1 ? '' : 's'} Studio kept when it converted ${entries.length === 1 ? 'a demo' : 'demos'} in place: ${shown}${more}. The converted demo is the same recording and plays in the game.`;
     },
+    // Files left out as copies of one that isn't in the queue after all: it
+    // couldn't be read, or its row left while the scan ran.
+    copiesGoneToast: (entries) => {
+      const shown = entries.slice(0, 3).map(({ name, other }) => `${name} (looks like a copy of ${other})`).join(', ');
+      const more = entries.length > 3 ? ` and ${entries.length - 3} more` : '';
+      const others = new Set(entries.map(({ other }) => other)).size;
+      return `Not added: ${shown}${more}. The other ${plural(others, 'file', 'files')} couldn't be read or ${plural(others, 'has', 'have')} left the queue, so add ${plural(entries.length, 'this one', 'these')} on ${plural(entries.length, 'its', 'their')} own.`;
+    },
+    identicalCopiesFailedToast: (count) => `Not added: ${counted(count, 'identical copy of a demo', 'identical copies of demos')} already in the queue. Studio couldn't ask about ${plural(count, 'it', 'them')}; View Logs has the reason.`,
+    identicalCopiesFailedLog: (count, err) => `[copies] could not ask about ${counted(count, 'identical copy', 'identical copies')} the scan left out: ${err}`,
     IDENTICAL_COPIES_TITLE: 'Already in the queue',
     IDENTICAL_COPIES_MESSAGE: "These files are identical copies of demos already in the queue, under another name. They weren't added as new rows, which would capture every highlight twice.",
     IDENTICAL_COPIES_QUESTION: 'Point those rows at these files instead? They keep their highlights, statuses and notes.',
-    IDENTICAL_COPIES_SWITCH: 'Use these files',
+    IDENTICAL_COPIES_SWITCH: USE_THESE_FILES,
     IDENTICAL_COPIES_KEEP: 'Keep the queued files',
     identicalCopyQueuedMissing: (folder) => `in ${folder} (the queued file is missing)`,
     IDENTICAL_COPY_SAME_FOLDER: 'in the same folder as the queued file',
@@ -399,7 +425,7 @@ export const WORKSPACE_STRINGS = {
     splitNarrowedLog: (time, player, piece) => `[split]   ${time} ${player}: its Kill Range spans two highlights in ${piece}; kept on the one holding most of its kills`,
     splitUncarriedLog: (time, player, timeline, reason, work, aside) => `[split]   ${aside ? 'SET ASIDE' : 'NOT KEPT'} ${time} ${player} (${timeline}): ${reason}. ${work}`,
     SPLIT_UNCARRIED_REASON: {
-      'no-piece': 'its map was not written as a demo of its own (shorter than a minute), or the piece did not scan',
+      'no-piece': 'its map was not written as a demo of its own (shorter than a minute)',
       'not-found': 'no highlight in the split demo has the same player and kills',
       'other-moment': 'the same player and kills are there only at another moment, or in another recording',
       ambiguous: 'the same player and kills fit more than one highlight',
@@ -414,15 +440,54 @@ export const WORKSPACE_STRINGS = {
       notes && `Note: "${notes}"`,
     ].filter(Boolean).join('; '),
     queueSplitFailed: (name, err) => `Could not split ${name}: ${err}`,
+    // A Split refused while a repair of the same demo runs (queue_split.js).
+    queueSplitBusyRepair: (name) => `${name} isn't split: a repair of it is running. Try again once it ends.`,
     // The queue's line while a split runs (#951).
     queueSplitHead: (name) => `Splitting ${name}`,
     QUEUE_SPLIT_ADDING: 'adding its maps to the queue',
     queueSplitDoneLine: (elapsed, leftOut = 0, already = 0) => `Done in ${elapsed}: split 1 demo${already ? `; ${counted(already, 'map', 'maps')} already split` : ''}${leftOut ? `; ${counted(leftOut, 'map', 'maps')} under a minute left out` : ''}`,
+    // The scan of the maps was cancelled or failed: the demo's row stays
+    // (queue_swap.js, #1735).
+    queueSplitKept: (name) => `${name} stays in the queue: its maps were saved next to it, but their scan did not finish. Press Add its maps on its row to add them.`,
+    queueSplitKeptLog: (name, elapsed) => `[split] queue: ${name} kept in the queue after ${elapsed}, its maps not put in its place`,
+    // Add its maps: a row whose maps are already split next to it puts
+    // those files in its place, without splitting again (queue_split.js).
+    queueAddPiecesHead: (name) => `Adding the maps of ${name}`,
+    queueAddPiecesDoneLine: (elapsed) => `Done in ${elapsed}: added the maps of 1 demo`,
+    queueAddPiecesStartLog: (name, count) => `[split] queue: adding the ${count} map${count === 1 ? '' : 's'} already split next to ${name}`,
+    queueAddPiecesEndLog: (name, elapsed) => `[split] queue: ${name} swapped for its maps in ${elapsed}`,
+    // Add its maps refused while a repair of the same demo runs (queue_split.js).
+    queueAddPiecesBusyLog: (name) => `[split] queue: Add its maps for ${name} not started: a repair of it is running. Try again once it ends.`,
+    // queue_swap.js: the new demos' scan ended, but not every file is in the
+    // queue (deleted since, there but not added, as one the scan couldn't
+    // read, `unread`, or left out as `copies`, `[{ file, row, why }]`,
+    // identical copies of a row that can't stand for them), so the original
+    // stays; or queued identical copies took the place of their files (#2444);
+    // or the original's row had already left the queue, so nothing is carried.
+    // `button`: the one on the row that finishes it while every file is there and whole.
+    queueSwapMissingLog: (name, files) => `[queue] ${name} kept in the queue: ${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} not in the queue after the scan (deleted or moved?); the demos it added were taken back out`,
+    queueSwapUnreadLog: (name, files) => `[queue] ${name} kept in the queue: ${files.join(', ')} ${files.length === 1 ? 'was' : 'were'} not added by the scan (could not be read?); the demos it added were taken back out`,
+    queueSwapCopyLog: (name, copies) => `[queue] ${name} kept in the queue: left out of the scan as identical copies: ${copies.map(identicalCopyText).join(', ')}; the demos it added were taken back out`,
+    queueSwapStandInLog: (name, copies) => `[queue] ${name}: ${copies.map(({ file, row }) => `${row}, in the queue already, is identical to ${file} and stands for it`).join('; ')}`,
+    queueKeptMissing: (name, button, files, copies = [], unread = []) => {
+      const why = [
+        files.length > 0 && `${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} no longer next to it`,
+        unread.length > 0 && `${unread.join(', ')} couldn't be added to the queue`,
+        ...copies.map(identicalCopyText),
+      ].filter(Boolean);
+      const next = files.length + unread.length === 0 && copies.every((c) => c.why !== 'original')
+        ? ` To finish, press ${button} on its row${copies.some((c) => c.why === 'file-missing') ? ` and choose ${USE_THESE_FILES}` : ''}.` : '';
+      return `${name} stays in the queue: ${why.join(', and ')}, so nothing was put in its place.${next}`;
+    },
+    queueSwapRowGoneLog: (name) => `[queue] ${name} had left the queue before its new demos were in; nothing was carried to them`,
     // #217: the activity log's lines when picks are in demos with several
     // maps: one per demo naming what is captured and what is left out, or
     // one count when there are more than queue_split.js's FIRST_MAP_LINES_MAX.
     captureFirstMapOnlyDemo: (name, maps) => {
       const rest = maps.slice(1);
+      if (rest.every((map) => map === maps[0])) {
+        return `[capture] ${name} recorded ${maps[0]} ${maps.length} times: capturing the first only (split the demo to capture the rest)`;
+      }
       return `[capture] ${name} recorded ${maps.length} maps: capturing ${maps[0]} only; `
         + `${rest.join(', ')} ${rest.length === 1 ? 'is' : 'are'} left out (split the demo to capture ${rest.length === 1 ? 'it' : 'them'})`;
     },
@@ -430,6 +495,7 @@ export const WORKSPACE_STRINGS = {
       + `split ${plural(n, 'it', 'them')} to capture the maps after it`,
     RELOCATE_CANCEL_PLAIN: 'Cancel',
     LOAD_PROJECT_ERROR: 'Error loading project session.',
+    SCAN_HOLDS_PROJECT: 'Demos are being scanned: this project stays open until they are in it. Cancel Scan stops the scan.',
 
     // The queue's progress line through a scan (#951): queue_progress.js.
     SCAN_STARTING: 'Looking for demos…',
@@ -442,14 +508,15 @@ export const WORKSPACE_STRINGS = {
     projectOpenedLine: (n) => `Opened the project: ${n} demo${n === 1 ? '' : 's'}`,
     lookingForMissingDemos: (n) => `Looking for ${n} missing demo${n === 1 ? '' : 's'}…`,
     lookingLine: (folders, demos, last) => {
-      const n = (x) => Number(x || 0).toLocaleString('en-US');
+      const n = (x) => withCommas(x || 0);
       const was = last > 0 ? ` (about ${n(last)} last time)` : '';
       return `Looking for demos: ${n(folders)} folder${folders === 1 ? '' : 's'}${was}, ${n(demos)} demo${demos === 1 ? '' : 's'} found`;
     },
-    // Then 64 KB of each, to skip demos already queued and identical copies.
-    keyingLine: (done, total) => {
-      const n = (x) => Number(x || 0).toLocaleString('en-US');
-      return `Checking which demos are new: ${n(done)} of ${n(total)}`;
+    // Then 64 KB of each, to skip demos already queued and identical copies; all of
+    // `whole`, one that looks like another (#1584).
+    keyingLine: (done, total, whole = null) => {
+      const n = (x) => withCommas(x || 0);
+      return `Checking which demos are new: ${n(done)} of ${n(total)}${whole ? `, reading all of ${whole} to tell it from a copy` : ''}`;
     },
     scanDoneLine: (elapsed, { added = 0, rescanned = 0, unchanged = 0, leftOut = 0, replaced = 0 } = {}) => {
       const parts = [
@@ -480,7 +547,7 @@ export const WORKSPACE_STRINGS = {
     scanCapToast: (cap) => {
       const parts = [];
       if (cap.depth) parts.push(`folders more than ${cap.max_depth} levels down were not read`);
-      if (cap.entries) parts.push(`the walk stopped after ${Number(cap.max_entries).toLocaleString('en-US')} files and folders`);
+      if (cap.entries) parts.push(`the walk stopped after ${withCommas(cap.max_entries)} files and folders`);
       return `Some demos may be missing: ${parts.join(', and ')}. Add a folder further down to scan the rest.`;
     },
     scanCancelledToast: (count) =>

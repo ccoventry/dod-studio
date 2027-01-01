@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vite
 // close request, so each runs close_guard.js's prepareToQuit first and goes
 // on only when it resolves true; Download & Install asks again once the
 // download ends, before the install closes Studio, and neither runs while a
-// Review is running (#2206).
+// Review is running or a project is being saved (#2206).
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ setTitle: async () => {} }) }));
 vi.mock('./ipc_bridge.js', () => ({
@@ -24,10 +24,14 @@ const toast = vi.hoisted(() => {
   const state = { closing: false };
   return { state, setClosing: vi.fn((on) => { state.closing = on; }), isClosing: () => state.closing, showToast: vi.fn() };
 });
+vi.mock('./plain_window.js', () => ({ createPlainWindow: () => ({ open: vi.fn() }) }));
 vi.mock('./toast.js', () => toast);
+const { isSavingProject } = vi.hoisted(() => ({ isSavingProject: vi.fn(() => false) }));
+vi.mock('./project_file_writes.js', () => ({ isSavingProject }));
 
 const { initUpdater } = await import('./updater_pane.js');
 const { downloadUpdate, installUpdate, restartApp } = await import('./ipc_bridge.js');
+const { STRINGS } = await import('./strings.js');
 const { showToast, setClosing, state: closingState } = toast;
 
 const elements = {};
@@ -52,6 +56,8 @@ beforeEach(() => {
   batchGuard.refuseDuringBatch.mockClear();
   isReviewing.mockReset();
   isReviewing.mockReturnValue(false);
+  isSavingProject.mockReset();
+  isSavingProject.mockReturnValue(false);
   showToast.mockClear();
   setClosing.mockClear();
   closingState.closing = false;
@@ -96,6 +102,17 @@ describe('Restart to Apply (#2206)', () => {
     expect(showToast).toHaveBeenCalledTimes(1);
     expect(prepareToQuit).not.toHaveBeenCalled();
     expect(restartApp).not.toHaveBeenCalled();
+  });
+
+  it('while a project is still being saved says so and does not restart, then does once it is done', async () => {
+    isSavingProject.mockReturnValueOnce(true);
+    await click('#restart-to-apply-btn');
+    expect(showToast).toHaveBeenCalledWith(STRINGS.UPDATE_MODAL.PROJECT_SAVING_TOAST, 'warning');
+    expect(prepareToQuit).not.toHaveBeenCalled();
+    expect(restartApp).not.toHaveBeenCalled();
+    prepareToQuit.mockResolvedValueOnce(true);
+    await click('#restart-to-apply-btn');
+    expect(restartApp).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -163,6 +180,16 @@ describe('Download & Install (#2206)', () => {
     await Promise.resolve();
     expect(installUpdate).not.toHaveBeenCalled();
     expect(prepareToQuit).toHaveBeenCalledTimes(1);
+  });
+
+  it('installs nothing when a save started during the download is still being written', async () => {
+    prepareToQuit.mockResolvedValue(true);
+    isSavingProject.mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await click('#download-install-update-btn');
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledWith(STRINGS.UPDATE_MODAL.PROJECT_SAVING_TOAST, 'warning'));
+    await Promise.resolve();
+    expect(downloadUpdate).toHaveBeenCalledTimes(1);
+    expect(installUpdate).not.toHaveBeenCalled();
   });
 
   it('while a Review runs says so and downloads nothing', async () => {

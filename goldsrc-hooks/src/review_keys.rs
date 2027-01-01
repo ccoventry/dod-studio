@@ -33,6 +33,11 @@
 //! to the game as before. A taken key never reaches its bind (Y is
 //! `messagemode`, Space `+jump` and S `+moveback` in DoD's default config).
 //!
+//! Every other key goes to the game and runs its bind, but for one that opens
+//! the chat line ([`opens_chat`]): chat takes the keyboard, and the review's
+//! keys would do nothing until ESC, with no word on why. Nobody reads what is
+//! said in a demo, so such a key does nothing while the review takes keys.
+//!
 //! For [`review::LOCKOUT`](crate::review) after a highlight starts playing
 //! (after an answer, Replay, Back or Next too, since each starts one) the
 //! keys that answer or move between highlights (Y, M, N, R, B, Space, PgUp,
@@ -55,6 +60,10 @@
 //! console, in chat (`messagemode`) or in any box of the game's windows
 //! never gets here, and can't answer. No bind is written: the game saves
 //! binds into `config.cfg`, which is the user's.
+//!
+//! The engine's number for a key says where it sits, not what it says;
+//! `review_key_places` tells the two apart, so each action is on the key with
+//! its letter on any keyboard, and the box shows what that key says (#1799).
 //!
 //! Once a key's press is taken, the rest of that press is too: its
 //! autorepeat and its release, even after the answer has moved the review
@@ -93,10 +102,12 @@
     allow(dead_code, reason = "the draw and key hook are 32-bit only")
 )]
 
+use std::ffi::CStr;
 use std::sync::RwLock;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU8, AtomicU32, Ordering};
 
 use crate::names::console_name;
+use crate::review_key_places as places;
 use crate::setting::Setting;
 
 /// `ds_ui_review_keys 1` (default): while a highlight plays and at its end,
@@ -160,10 +171,11 @@ impl Action {
     }
 }
 
-/// One key: the engine's key number, its name on the box, the button's word
-/// and what it does.
+/// One key: the engine's key number and its name on an English keyboard (on
+/// the player's own, `review_key_places` says which key it is and what that
+/// one says, #1799), the button's word and what it does.
 pub(crate) struct Key {
-    code: i32,
+    pub code: i32,
     pub label: &'static str,
     pub word: &'static str,
     action: Action,
@@ -201,8 +213,8 @@ pub(crate) const XRAY_KEY: Key = key(b'x', "X", "X-ray", Action::Xray);
 
 /// The engine's key numbers for the Up and Down arrows (`K_UPARROW`,
 /// `K_DOWNARROW` in the SDK's `keydefs.h`).
-const KEY_UP_ARROW: i32 = 128;
-const KEY_DOWN_ARROW: i32 = 129;
+pub(crate) const KEY_UP_ARROW: i32 = 128;
+pub(crate) const KEY_DOWN_ARROW: i32 = 129;
 
 /// Up and Down: one step faster or slower (#1437). DoD's default config binds
 /// them to `+forward` and `+back`, which move an HLTV demo's free-roaming
@@ -227,8 +239,8 @@ pub(crate) const SPEED_KEYS: [Key; 2] = [
 
 /// The engine's key numbers for Page Down and Page Up (`K_PGDN`, `K_PGUP` in
 /// the SDK's `keydefs.h`).
-const KEY_PAGE_DOWN: i32 = 149;
-const KEY_PAGE_UP: i32 = 150;
+pub(crate) const KEY_PAGE_DOWN: i32 = 149;
+pub(crate) const KEY_PAGE_UP: i32 = 150;
 
 /// PgDn and PgUp: the first highlight of the next or previous demo (#1601),
 /// down the queue as PgDn goes down a page. DoD's default config binds them
@@ -254,7 +266,7 @@ pub(crate) const DEMO_KEYS: [Key; 2] = [
 
 /// Every key the review takes: the buttons' in order, then [`FORM_KEY`],
 /// [`XRAY_KEY`], the [`SPEED_KEYS`] and the [`DEMO_KEYS`].
-fn all_keys() -> impl Iterator<Item = &'static Key> {
+pub(crate) fn all_keys() -> impl Iterator<Item = &'static Key> {
     KEYS_LIST
         .iter()
         .chain([&FORM_KEY, &XRAY_KEY])
@@ -373,10 +385,10 @@ trait Inputs {
     /// Milliseconds on a clock that wraps after 49 days, which the
     /// `wrapping_sub` of its callers handles.
     fn now_ms(&self) -> u32;
-    /// Whether the key is down on the keyboard now ([`key_is_down`]).
+    /// Whether the key is down on the keyboard now ([`places::is_down`]).
     fn is_down(&self, key: i32) -> bool;
     /// Whether the key was pressed on the keyboard for the game since the
-    /// last look ([`key_pressed`]).
+    /// last look ([`places::is_pressed`]).
     fn pressed(&self, key: i32) -> bool;
     fn report(&self, line: &str);
 }
@@ -394,13 +406,13 @@ impl Inputs for System {
     }
 
     fn is_down(&self, key: i32) -> bool {
-        key_is_down(key)
+        places::is_down(key)
     }
 
     fn pressed(&self, key: i32) -> bool {
         // Asked first, so a press typed in another window is used up here
         // rather than counted once the game comes back to the front.
-        key_pressed(key) && crate::behind_imports::game_in_front()
+        places::is_pressed(key) && crate::behind_imports::game_in_front()
     }
 
     fn report(&self, line: &str) {
@@ -408,11 +420,66 @@ impl Inputs for System {
     }
 }
 
-/// `HUD_Key_Event`'s check: `true` swallows the key. A key that isn't one of
-/// ours costs a lookup in [`all_keys`]; one of ours a few atomic loads, and a
-/// keyboard query only while it is in [`UNSEEN_UP`].
-pub fn key_event(down: i32, key: i32) -> bool {
-    key_event_with(&System, down != 0, key)
+/// `HUD_Key_Event`'s check: `true` swallows the key, given by the engine's
+/// number for where it sits: one of the review's, or one whose `bind` opens
+/// the chat line while the review takes keys ([`chat_key_event`]). A key that
+/// isn't one of ours costs a look at the keyboard layout and a lookup among
+/// the review keys' places, and its bind is read only while the review takes
+/// keys; one of ours a few atomic loads more, and a keyboard query only while
+/// it is in [`UNSEEN_UP`].
+pub fn key_event<'a>(down: i32, number: i32, bind: impl FnOnce() -> Option<&'a CStr>) -> bool {
+    follow_layout();
+    places::review_key(number).is_some_and(|key| key_event_with(&System, down != 0, key))
+        || chat_key_event(down != 0, number, bind)
+}
+
+/// The engine's number of the key whose press [`chat_key_event`] took last,
+/// until it comes up, or [`NO_KEY`]. Of two held at once, only the last.
+static CHAT_KEY: AtomicI32 = AtomicI32::new(NO_KEY);
+const NO_KEY: i32 = -1;
+
+/// Whether to keep this key from the game: the press of one that opens the
+/// chat line while the review takes keys, and the release of that press. The
+/// engine runs all of a `+` bind again as its key comes up, so the release
+/// of `+attack; messagemode` would open the chat line too. The release of a
+/// press the game got goes to the game, so that its `-attack` runs.
+fn chat_key_event<'a>(down: bool, number: i32, bind: impl FnOnce() -> Option<&'a CStr>) -> bool {
+    let taken = down
+        && KeyMode::from_code(MODE.load(Ordering::Relaxed)) != KeyMode::Off
+        && bind().is_some_and(opens_chat);
+    if taken {
+        CHAT_KEY.store(number, Ordering::Relaxed);
+        return true;
+    }
+    // A press the game gets forgets the one before, whose release never came.
+    let was_taken = CHAT_KEY
+        .compare_exchange(number, NO_KEY, Ordering::Relaxed, Ordering::Relaxed)
+        .is_ok();
+    !down && was_taken
+}
+
+/// Whether a key bound to `bind` opens the chat line (`messagemode` to
+/// everyone, `messagemode2` to the team), by itself or among other commands.
+/// An alias that runs one of them isn't seen.
+fn opens_chat(bind: &CStr) -> bool {
+    bind.to_bytes().split(|&b| b == b';').any(|command| {
+        command
+            .split(|b| b.is_ascii_whitespace() || *b == b'"')
+            .find(|word| !word.is_empty())
+            .is_some_and(|name| {
+                name.eq_ignore_ascii_case(b"messagemode")
+                    || name.eq_ignore_ascii_case(b"messagemode2")
+            })
+    })
+}
+
+/// Takes in a keyboard layout switched since the last call, but not while a
+/// taken key is still down: the rest of that press comes in under the number
+/// it began with, so its repeats and release still find it.
+fn follow_layout() {
+    if HELD.load(Ordering::Relaxed) == 0 {
+        places::follow_layout();
+    }
 }
 
 fn key_event_with(inputs: &impl Inputs, down: bool, key: i32) -> bool {
@@ -485,7 +552,7 @@ const MAX_FRAME_MS: u32 = 250;
 ///   next press after a pause, with no release posted in between, counts;
 /// - `pressed` says the key hasn't been pressed on the keyboard since the
 ///   last look: a real press after a release the game missed (#1320) counts,
-///   a quick tap already let go included ([`key_pressed`]).
+///   a quick tap already let go included ([`places::is_pressed`]).
 ///
 /// The review's [`KeyMode`] doesn't matter: a held answer key a tool posts
 /// stays one press after the review ends, rather than its repeats opening
@@ -518,24 +585,6 @@ fn paused_ms(frame_ms: u32, mode: KeyMode) -> u32 {
     }
 }
 
-/// The Windows virtual-key code of an engine key number: a letter's is its
-/// upper-case ASCII code, Space's 0x20, the arrows' `VK_UP` and `VK_DOWN`,
-/// Page Up's `VK_PRIOR` and Page Down's `VK_NEXT`.
-fn virtual_key(key: i32) -> Option<i32> {
-    match key {
-        KEY_UP_ARROW => return Some(0x26),
-        KEY_DOWN_ARROW => return Some(0x28),
-        KEY_PAGE_UP => return Some(0x21),
-        KEY_PAGE_DOWN => return Some(0x22),
-        _ => {}
-    }
-    match u8::try_from(key).ok()? {
-        c @ b'a'..=b'z' => Some(i32::from(c.to_ascii_uppercase())),
-        b' ' => Some(0x20),
-        _ => None,
-    }
-}
-
 /// The bits of `held` whose key `is_down` says is up.
 fn up_now(held: u32, is_down: impl Fn(i32) -> bool) -> u32 {
     all_keys()
@@ -550,33 +599,6 @@ fn released(held: u32, up_before: u32, is_down: impl Fn(i32) -> bool) -> (u32, u
     let up = up_now(held, is_down);
     let drop = up & up_before;
     (drop, up & !drop)
-}
-
-#[link(name = "user32")]
-unsafe extern "system" {
-    fn GetAsyncKeyState(key: i32) -> i16;
-}
-
-/// Whether the key is down on the keyboard now, whichever window has it. A
-/// key with no virtual-key code counts as down, so its bit waits for its
-/// release as before. Each query also clears the key's pressed-since bit
-/// ([`key_pressed`]); a key enters [`UNSEEN_UP`] only after two of these
-/// found it up, so the press that took it no longer reads as a new one there.
-fn key_is_down(key: i32) -> bool {
-    // Safety: a plain query; the high bit is set while the key is down.
-    virtual_key(key).is_none_or(|vk| unsafe { GetAsyncKeyState(vk) } < 0)
-}
-
-/// Whether the key is down on the keyboard now or was pressed since the last
-/// query of it: `GetAsyncKeyState`'s low bit, so a real tap let go before
-/// the engine handled its down still counts (#1758). A key a tool posts to
-/// the window sets neither. Windows documents the low bit as shared: another
-/// program's query of the key can take it first, and then a tap that fits
-/// between two frames is swallowed once (#1799). A key with no virtual-key
-/// code counts as pressed, so it never enters a posted hold.
-fn key_pressed(key: i32) -> bool {
-    // Safety: a plain query.
-    virtual_key(key).is_none_or(|vk| unsafe { GetAsyncKeyState(vk) } as u16 & 0x8001 != 0)
 }
 
 /// Drops the [`HELD`] bit of every taken key found up at two polls in a row
@@ -685,7 +707,7 @@ fn report_posted_holds(inputs: &impl Inputs) {
         let seconds =
             f64::from(last.wrapping_sub(POSTED_SINCE[i].load(Ordering::Relaxed))) / 1000.0;
         inputs.report(&posted_hold_end_line(
-            key.label,
+            &places::label(key),
             downs,
             seconds,
             logged & bit != 0,
@@ -714,12 +736,12 @@ fn posted_hold_end_line(label: &str, downs: u32, seconds: f64, start_logged: boo
     }
 }
 
-/// The labels of the keys in `bits`, joined by commas.
+/// What the keys in `bits` say on this keyboard, joined by commas.
 fn key_names(bits: u32) -> String {
     all_keys()
         .enumerate()
         .filter(|(i, _)| bits & (1 << i) != 0)
-        .map(|(_, k)| k.label)
+        .map(|(_, k)| places::label(k))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -813,19 +835,6 @@ pub(crate) fn publish(panel: Option<Panel>, mode: KeyMode) {
     }
 }
 
-/// The line under the keys, each key in the key colour, then what it does:
-/// E opens the kill range and note form (#1139), X turns X-ray on or off,
-/// Up and Down change the speed (#1437), PgUp and PgDn move by demo (#1601),
-/// ESC opens the menu on the Review tab, as before. The action is `None` for
-/// ESC, which always works.
-pub(crate) const LAST_LINE: [(&str, &str, Option<Action>); 5] = [
-    (FORM_KEY.label, FORM_KEY.word, Some(Action::Form)),
-    (XRAY_KEY.label, XRAY_KEY.word, Some(Action::Xray)),
-    ("Up/Down", "speed", Some(Action::Faster)),
-    ("PgUp/PgDn", "demo", Some(Action::NextDemo)),
-    ("ESC", "Review tab", None),
-];
-
 /// How many of a key line's keys go on each row when the line is wider than
 /// `max` (#1601): `widths` are each key and its word, `gap` the space
 /// between two. A key is never split from its word, and one wider than
@@ -863,6 +872,7 @@ pub unsafe fn draw() {
     {
         let Ok(panel) = PANEL.try_read() else { return };
         let Some(panel) = panel.as_ref() else { return };
+        follow_layout();
         // Safety: the caller's.
         unsafe { draw::panel(panel) };
     }

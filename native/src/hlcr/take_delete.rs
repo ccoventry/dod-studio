@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use crate::hlcr::take_meta::{self, SessionMeta};
 use crate::hlcr::{scanner, take_record};
 use crate::shared::paths::take_key;
-use crate::sys::file_in_use::{IN_USE_PAUSE, IN_USE_TRIES, retry_while_in_use};
+use crate::sys::file_in_use::{IN_USE_PAUSE, IN_USE_TRIES, open_to_delete, retry_while_in_use};
 
 /// One take, checked and measured, ready to go to the Recycle Bin.
 #[derive(Debug, Clone, PartialEq)]
@@ -321,7 +321,7 @@ pub fn recycle_take(deletion: &TakeDeletion) -> Result<(), String> {
         if tries >= IN_USE_TRIES {
             return Err(crate::messages::take_delete::could_not_recycle(
                 deletion.take_folder.display(),
-                errors.join("; "),
+                why_not_recycled(&failed, errors.join("; ")),
             ));
         }
         tries += 1;
@@ -406,54 +406,134 @@ pub fn delete_take_permanently(
 ) -> Result<TakeDeletion, String> {
     let plan = plan_take_deletion(take_folder, capture_dirs)?;
     keep_record(&plan)?;
-    for path in &plan.recycle {
-        let removed = if plan.removes_block {
-            remove_take_file_last(path)
-        } else {
-            remove_path(path)
-        };
-        removed.map_err(|e| crate::messages::take_delete::could_not_delete(path.display(), e))?;
-    }
+    contents_in_delete_order(&plan.recycle)
+        .and_then(|contents| {
+            check_none_held(&contents)?;
+            remove_contents(&contents)
+        })
+        .map_err(|(path, e)| crate::messages::take_delete::could_not_delete(path.display(), e))?;
     Ok(plan)
 }
 
-/// Removes a block folder with its `dodstudio_take.json` going last: a file
-/// locked partway (a player holding a frame) stops the delete with the file
-/// still beside what is left, so leftover frames still render at their own
-/// rate and a retry keeps a record of the real file, not a blank one.
-fn remove_take_file_last(block: &Path) -> std::io::Result<()> {
-    if is_link(block) {
-        return remove_path(block);
+/// A path of a take that couldn't be listed or removed, and why.
+type Refused = (PathBuf, std::io::Error);
+
+/// Every file and link in `paths` (`TakeDeletion::recycle`: a take's block
+/// folder, its take folder, or that one's entries), then every folder, each
+/// after what it holds. The files are in `removal_turn`'s order, from the
+/// last name back across the streams: a delete that stops partway (a file
+/// opened after `check_none_held`, Studio closing) then leaves a take the
+/// scan lists and a delete accepts, its streams cut at the same frame with
+/// no gap. The `dodstudio_take.json` of a block goes last, so a retry keeps
+/// a record of the real file, not a blank one.
+fn contents_in_delete_order(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Refused> {
+    let mut files = Vec::new();
+    let mut folders = Vec::new();
+    for path in paths {
+        let walk = walkdir::WalkDir::new(path)
+            .follow_root_links(false)
+            .contents_first(true);
+        for entry in walk {
+            let entry = entry.map_err(|e| (path.clone(), e.into()))?;
+            if entry.file_type().is_dir() {
+                folders.push(entry.into_path());
+            } else {
+                files.push(entry.into_path());
+            }
+        }
     }
-    remove_all_but_take_files(block)?;
-    retry_while_in_use(|| std::fs::remove_dir_all(block))
+    files.sort_by(|a, b| {
+        let turns = removal_turn(a).cmp(&removal_turn(b));
+        turns.then_with(|| (b.file_name(), b).cmp(&(a.file_name(), a)))
+    });
+    files.extend(folders);
+    Ok(files)
 }
 
-/// Removes everything under `dir` but `dodstudio_take.json` files, and the
-/// folders that leaves empty. Links are removed as links, never followed.
-fn remove_all_but_take_files(dir: &Path) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let file_type = entry.file_type()?;
-        if file_type.is_dir() && !file_type.is_symlink() {
-            remove_all_but_take_files(&path)?;
-            // Still holds a take file when it can't go: that goes last.
-            let _ = std::fs::remove_dir(&path);
-        } else if file_type.is_symlink()
-            || !entry.file_name().eq_ignore_ascii_case(take_meta::TAKE_FILE)
-        {
-            remove_path(&path)?;
-        }
+/// Fails with the first of `contents` another program holds, before any is
+/// removed: a take cut down to some of its frames would still pass for a
+/// whole one, to render or to judge a finished clip by.
+fn check_none_held(contents: &[PathBuf]) -> Result<(), Refused> {
+    for path in contents {
+        #[cfg(test)]
+        held_for_test(path).map_err(|e| (path.clone(), e))?;
+        retry_while_in_use(|| open_to_delete(path)).map_err(|e| (path.clone(), e))?;
     }
     Ok(())
 }
 
-/// Removes one entry of a take's file list. A link is removed as a link,
-/// never followed: `remove_dir_all` doesn't follow links inside a folder, and
-/// a link at the top is unlinked here rather than walked.
+/// Why `paths` are still there after the Recycle Bin's last try: the first
+/// file in them that can't be removed now ([`first_kept`]), with the reason,
+/// as a permanent delete names it. Windows' own words (`shell_error`) name no
+/// file, so they only stand when none is found.
+fn why_not_recycled(paths: &[PathBuf], shell_error: String) -> String {
+    match paths.iter().find_map(first_kept) {
+        Some((path, e)) => crate::messages::take_delete::kept_by_a_file(path.display(), e),
+        None => shell_error,
+    }
+}
+
+/// The first file at or under `path` that can't be removed now, or `path`
+/// when it can't be listed. `None` for a path that has gone meanwhile.
+fn first_kept(path: &PathBuf) -> Option<Refused> {
+    let contents = match contents_in_delete_order(std::slice::from_ref(path)) {
+        Ok(contents) => contents,
+        Err((_, e)) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(refused) => return Some(refused),
+    };
+    contents.into_iter().find_map(|path| {
+        #[cfg(test)]
+        if let Err(e) = held_for_test(&path) {
+            return Some((path, e));
+        }
+        open_to_delete(&path).err().map(|e| (path, e))
+    })
+}
+
+/// Removes `contents` for good, in order. Fails with the path that couldn't
+/// go.
+fn remove_contents(contents: &[PathBuf]) -> Result<(), Refused> {
+    for path in contents {
+        remove_path(path).map_err(|e| (path.clone(), e))?;
+    }
+    Ok(())
+}
+
+/// Which turn a take's file goes in: its pictures and all else first, then
+/// the sound, while every stream still has the first frame it is known by,
+/// then those frames, then Studio's own files, the take file last. A video
+/// goes with the pictures: it is the bulk of its take, and one that stays
+/// keeps its sound.
+fn removal_turn(file: &Path) -> u8 {
+    let name = file.file_name().unwrap_or_default();
+    if name.eq_ignore_ascii_case(take_meta::TAKE_FILE) {
+        4
+    } else if take_meta::is_metadata(name) {
+        3
+    } else if name.eq_ignore_ascii_case(scanner::FIRST_FRAME) {
+        2
+    } else if file
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+    {
+        1
+    } else {
+        0
+    }
+}
+
+/// Removes one file, link or folder of a take; one already gone is done. A
+/// link is removed as a link, never followed: `remove_dir_all` doesn't follow
+/// links inside a folder, and a link at the top is unlinked here rather than
+/// walked.
 fn remove_path(path: &Path) -> std::io::Result<()> {
-    let file_type = std::fs::symlink_metadata(path)?.file_type();
+    #[cfg(test)]
+    held_for_test(path)?;
+    let file_type = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta.file_type(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
     if file_type.is_symlink() {
         // A directory link or junction on Windows needs `remove_dir`.
         return std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path));
@@ -464,6 +544,24 @@ fn remove_path(path: &Path) -> std::io::Result<()> {
         retry_while_in_use(|| std::fs::remove_file(path))
     }
 }
+
+#[cfg(test)]
+thread_local! {
+    /// A file this test thread can't delete, as one another program has open.
+    static HELD: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn held_for_test(path: &Path) -> std::io::Result<()> {
+    if HELD.with(|held| held.borrow().as_deref() == Some(path)) {
+        return Err(std::io::Error::other("held open for a test"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "take_delete_stopped_tests.rs"]
+mod stopped_tests;
 
 #[cfg(test)]
 mod tests {
@@ -685,27 +783,26 @@ mod tests {
             outcome: take_meta::RenderOutcome::Started,
             output_path: String::new(),
             output_size_bytes: None,
+            stops_short: None,
             error: None,
+            take: None,
+            take_recorded_unix_ms: None,
         };
         take_meta::write(
             &block,
             &take_meta::SessionMeta {
-                renders: vec![attempt],
+                renders: vec![attempt.clone()],
                 ..take_meta::SessionMeta::new("s", 120)
             },
         )
         .unwrap();
         let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
-        take_meta::record_render_end(
-            &take,
-            7,
-            "all",
-            take_meta::RenderOutcome::Finished,
-            "D:/out.mp4",
-            None,
-            None,
-        )
-        .unwrap();
+        let ended = take_meta::RenderAttempt {
+            outcome: take_meta::RenderOutcome::Finished,
+            output_path: "D:/out.mp4".to_string(),
+            ..attempt
+        };
+        take_meta::record_render_end(&take, &ended).unwrap();
         keep_record(&plan).unwrap();
         let kept = take_record::read(&block).unwrap();
         assert_eq!(kept.renders[0].outcome, take_meta::RenderOutcome::Finished);
@@ -735,6 +832,56 @@ mod tests {
         assert_eq!(take_meta::recorded_fps(&take), Some(120));
         drop(held);
         assert_eq!(take_record::read(&block).map(|m| m.capture_fps), Some(120));
+    }
+
+    /// The Recycle Bin's error for a file in use names none, so the message
+    /// says which it is; its own words stand when no file is held.
+    #[test]
+    fn a_take_the_recycle_bin_refuses_names_the_file_that_is_held() {
+        let (_capture, take) = capture_with_take("recycle_names_held");
+        let paths = [take.parent().unwrap().to_path_buf()];
+        let windows_words = || "Some operations were aborted".to_string();
+        assert_eq!(why_not_recycled(&paths, windows_words()), windows_words());
+        let frame = take.join("all").join("00001.bmp");
+        HELD.with(|held| *held.borrow_mut() = Some(frame.clone()));
+        let why = why_not_recycled(&paths, windows_words());
+        // One path gone since the last try doesn't hide the held one.
+        let some_gone = [take.join("gone.wav"), take.join("all")];
+        let why_with_one_gone = why_not_recycled(&some_gone, windows_words());
+        HELD.with(|held| *held.borrow_mut() = None);
+        assert_eq!(why, format!("{}: held open for a test", frame.display()));
+        assert_eq!(why_with_one_gone, why);
+        assert_eq!(
+            why_not_recycled(&some_gone[..1], windows_words()),
+            windows_words()
+        );
+        // A path that can't be listed is named with its reason: no file name
+        // holds a NUL, so this one is refused on every system.
+        let unlistable = PathBuf::from("a\0b");
+        let why = why_not_recycled(std::slice::from_ref(&unlistable), windows_words());
+        let named = format!("{}: ", unlistable.display());
+        assert!(why.starts_with(&named), "{why:?}");
+    }
+
+    /// The same through Windows. Only the held frame is handed over, so
+    /// nothing of the test can end up in the bin.
+    #[cfg(windows)]
+    #[test]
+    fn a_recycle_stopped_by_a_locked_frame_names_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _records = records("recycle_locked");
+        let (capture, take) = capture_with_take("recycle_locked");
+        let mut plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        let frame = take.join("all").join("00001.bmp");
+        plan.recycle = vec![frame.clone()];
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&frame)
+            .unwrap();
+        let why = recycle_take(&plan).unwrap_err();
+        drop(held);
+        assert!(why.contains(&frame.display().to_string()), "{why}");
     }
 
     /// #2013: a frame another program has open for a moment (a virus scan,
@@ -909,6 +1056,20 @@ mod tests {
         delete_take_permanently(&take, &dirs(&capture)).unwrap();
         assert!(!block.exists());
         assert!(take_record::read(&block).is_some(), "history kept");
+    }
+
+    /// The take file's partial, left by a crash mid-write, is Studio's own
+    /// file: the block still goes whole.
+    #[test]
+    fn a_partial_take_file_does_not_keep_the_block() {
+        let _records = records("partial");
+        let (capture, take) = capture_with_take("partial");
+        let block = take.parent().unwrap().to_path_buf();
+        take_meta::write(&block, &take_meta::SessionMeta::new("s", 120)).unwrap();
+        std::fs::write(block.join(take_meta::TAKE_FILE_PARTIAL), b"{\"form").unwrap();
+        delete_take_permanently(&take, &dirs(&capture)).unwrap();
+        assert!(!block.exists());
+        assert_eq!(take_record::read(&block).map(|m| m.capture_fps), Some(120));
     }
 
     #[test]

@@ -3,6 +3,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { checkForUpdate, downloadUpdate, installUpdate, restartApp, getAppVersion, isDebugBuild, localGitBranch } from './ipc_bridge.js';
 import { notify } from './os_notifications.js';
 import { STRINGS } from './strings.js';
+import { isSavingProject } from './project_file_writes.js';
+import { createPlainWindow } from './plain_window.js';
 import { showUpdateChip, updateButtonsView, RECHECK_MS } from './update_chip.js';
 import { updateDownloadLine, showBytes, showSliding } from './download_progress.js';
 import { showPendingNotes } from './whats_new.js';
@@ -246,18 +248,15 @@ async function beginDownloadAndInstall(readyToInstall) {
  *  keeps sending its answers into the open project, after any prompt. */
 export async function initUpdater({ settings, persistSettings, batchGuard, prepareToQuit, isReviewing = () => false }) {
   const modal = document.querySelector('#update-modal');
+  const view = modal && createPlainWindow(modal, document.querySelector('#update-modal-close-btn'));
   displayCurrentVersion();
   batchGuard?.onChange(showBatchHold);
 
   for (const id of ['#update-check-btn', '#update-chip']) {
     document.querySelector(id)?.addEventListener('click', () => {
-      if (modal) modal.style.display = 'flex';
+      view?.open();
     });
   }
-
-  document.querySelector('#update-modal-close-btn')?.addEventListener('click', () => {
-    if (modal) modal.style.display = 'none';
-  });
 
   for (const id of ['#config-update-channel', '#config-auto-check-updates', '#config-notify-updates']) {
     document.querySelector(id)?.addEventListener('change', () => persistSettings?.());
@@ -266,11 +265,17 @@ export async function initUpdater({ settings, persistSettings, batchGuard, prepa
   document.querySelector('#check-updates-now-btn')
     ?.addEventListener('click', () => checkForUpdatesNow());
 
-  // A batch or a Review that would lose work if Studio ended now (#2206).
+  // A batch, a Review or a save still being written that would lose work if
+  // Studio ended now (#2206). The unsaved-project prompt can't see that save:
+  // it can be of a project that isn't open any more, on a slow drive.
   const refuseNow = () => {
     if (batchGuard?.refuseDuringBatch()) return true;
-    if (!isReviewing()) return false;
-    showToast(STRINGS.UPDATE_MODAL.REVIEW_RUNNING_TOAST, 'warning');
+    if (isReviewing()) {
+      showToast(STRINGS.UPDATE_MODAL.REVIEW_RUNNING_TOAST, 'warning');
+      return true;
+    }
+    if (!isSavingProject()) return false;
+    showToast(STRINGS.UPDATE_MODAL.PROJECT_SAVING_TOAST, 'warning');
     return true;
   };
   // Asked before the download and again before the install, which closes

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { WORK, movedUids, moveWork, moveWorkOverSaved } from './covered_demo_work.js';
+import { WORK, movedUids, moveWork, moveWorkOverSaved, moveWorkWinning } from './covered_demo_work.js';
 import { streakUid } from './take_index.js';
 import { demoOf, highlightOf } from './test_fixtures/recording_copies.js';
 
@@ -174,6 +174,18 @@ describe('moveWorkOverSaved', () => {
     expect(over({ curation: 'Keep', notes: 'a' }, { curation: 'Keep', notes: 'a' }).gaveWay).toBeNull();
   });
 
+  it('says which saved parts filled in, and a second copy\'s work wins over just those (#2616)', () => {
+    const to = { kills: [1, 2, 3], curation: 'Maybe', notes: 'saved', start_index: 1, end_index: 2 };
+    const first = moveWorkOverSaved({ kills: [1, 2, 3], notes: 'first' }, to, 0);
+    expect(to).toMatchObject({ curation: 'Maybe', notes: 'first', start_index: 1, end_index: 2 });
+    expect(first.stillSaved).toEqual(new Set([WORK.MARK, WORK.RANGE]));
+    const second = moveWorkOverSaved({ kills: [1, 2, 3], curation: 'Keep', notes: 'second' }, to, 0, { savedParts: first.stillSaved });
+    expect(to).toMatchObject({ curation: 'Keep', start_index: 1, end_index: 2 });
+    expect(to.notes).toMatch(/first[^]*second/);
+    expect(second.gaveWay.parts).toEqual([WORK.MARK]);
+    expect(second.stillSaved).toEqual(new Set([WORK.RANGE]));
+  });
+
   it('a tick in the project wins over a saved Skip', () => {
     const { to, gaveWay } = over({ selected: true }, { curation: 'Skip' });
     expect(to.selected).toBe(true);
@@ -188,5 +200,35 @@ describe('movedUids', () => {
     const moves = gone.streaks.map((from, i) => ({ from, to: keeper.streaks[i], keeper, at: 0 }));
     expect([...movedUids(gone, moves)]).toEqual([0, 1].map((i) => [
       streakUid(gone.path, gone.streaks[i]), streakUid(keeper.path, keeper.streaks[i])]));
+  });
+});
+
+describe("moveWorkWinning, when the user chose the original's work (#1735)", () => {
+  const winning = (from, to) => {
+    const [a, b] = [highlightOf(1, from), highlightOf(1, to)];
+    return { to: b, ...moveWorkWinning(a, b, 0) };
+  };
+
+  it("puts the winner's mark, Kill Range and clip name there, joins the notes, and says what gave way", () => {
+    const { to, behind, own } = winning(
+      { curation: 'Skip', notes: 'mine', clipName: 'a', start_index: 1 },
+      { curation: 'Keep', notes: 'theirs', clipName: 'b', end_index: 1, selected: true },
+    );
+    expect(to).toMatchObject({ curation: 'Skip', notes: 'mine / theirs', clipName: 'a', start_index: 1, end_index: 2, selected: false });
+    expect(behind).toEqual([WORK.MARK, WORK.RANGE, WORK.CLIP_NAME, WORK.TICK]);
+    expect(own).toMatchObject({ curation: 'Keep', notes: 'theirs', clipName: 'b', end_index: 1, selected: true });
+  });
+
+  it('keeps what only the other had', () => {
+    const { to, behind } = winning({ curation: 'Keep' }, { notes: 'theirs', clipName: 'b', start_index: 1 });
+    expect(to).toMatchObject({ curation: 'Keep', notes: 'theirs', clipName: 'b', start_index: 1, end_index: 2 });
+    expect(behind).toEqual([]);
+  });
+
+  it('leaves a status a capture set over one set by hand', () => {
+    const { to, overruled } = winning({ status: 'Pending', statusByHand: true }, { status: 'Captured' });
+    expect(to.status).toBe('Captured');
+    expect(to.statusByHand).toBeUndefined();
+    expect(overruled).toEqual({ status: 'Pending', byHand: true });
   });
 });

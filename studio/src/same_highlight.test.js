@@ -218,6 +218,43 @@ describe('a demo whose kill clock does not tick', () => {
     expect(findSameHighlights([a, b]).repeats.size).toBe(0);
   });
 
+  // The bad copy's messages still carry the server's clock, `viewdemo_times` (#920).
+  const onServer = (demo) => {
+    const times = KILLS.map((k) => k.map(([secs]) => secs + 303.5));
+    demo.streaks.forEach((s, i) => { s.viewdemo_times = times[i]; });
+    return demo;
+  };
+  const stuck = (demo) => {
+    demo.streaks.forEach((s) => s.kills.forEach((k) => { k[1] = 0.000932483; }));
+    return demo;
+  };
+
+  it('matches its good copy on the server\'s clock, and is the one left out (#1590)', () => {
+    const good = onServer(piece('good.dem'));
+    const bad = { ...stuck(onServer(piece('bad.dem'))), no_camera_data: true, modified_unix_secs: 1 };
+    [[good, bad], [bad, good]].forEach((demos) => {
+      const { repeats } = findSameHighlights(demos);
+      expect(repeats.size).toBe(3);
+      bad.streaks.forEach((s, i) => expect(repeats.get(s)).toMatchObject({ kept: good.streaks[i], at: 0 }));
+    });
+  });
+
+  it('matches nothing at other server times, without them, or when they are stuck too', () => {
+    const good = onServer(piece('good.dem'));
+    const later = stuck(onServer(piece('bad.dem')));
+    later.streaks.forEach((s) => { s.viewdemo_times = s.viewdemo_times.map((t) => t + 0.5); });
+    const none = stuck(piece('bad.dem'));
+    const frozen = stuck(onServer(piece('bad.dem')));
+    frozen.streaks.forEach((s) => { s.viewdemo_times = s.viewdemo_times.map(() => 303.5); });
+    [later, none, frozen].forEach((bad) => expect(findSameHighlights([good, bad]).repeats.size).toBe(0));
+    expect(findSameHighlights([piece('old-scan.dem'), stuck(onServer(piece('bad.dem')))]).repeats.size).toBe(0);
+  });
+
+  it('matches no HLTV demo that way: two proxies share the server\'s clock', () => {
+    const hltv = (demo) => ({ ...demo, is_pov: false, recorder_id: undefined });
+    expect(findSameHighlights([hltv(onServer(piece('one.dem'))), hltv(stuck(onServer(piece('two.dem'))))]).repeats.size).toBe(0);
+  });
+
   it('matches nothing against a good copy either', () => {
     expect(findSameHighlights([ticks(frozen('bad.dem', KILLS)), piece('good-1.dem')]).repeats.size).toBe(0);
   });
@@ -304,6 +341,39 @@ describe('answers on the two copies', () => {
   });
 });
 
+describe('two left-out copies and a kept one with no answer (#1590)', () => {
+  // The longest is kept until one has work of its own to tie on length.
+  const three = () => ['long.dem', 'a.dem', 'b.dem'].map((name, i) => {
+    const demo = { ...piece(name), playback_frames: [292194, 100000, 90000][i] };
+    if (i > 0) demo.streaks[1] = highlight(KILLS[1].slice(0, 3));
+    return demo;
+  });
+  const elsewhere = (...answers) => {
+    const demos = three();
+    answers.forEach((answer, i) => Object.assign(demos[i + 1].streaks[1], answer));
+    const { repeats, conflicts, answeredElsewhere } = findSameHighlights(demos);
+    expect(repeats.get(demos[1].streaks[1]).kept).toBe(demos[0].streaks[1]);
+    expect(conflicts.size).toBe(0);
+    return { demos, shown: answeredElsewhere.get(demos[0].streaks[1]) };
+  };
+
+  it('gives both answers, and no mark, when they were marked differently', () => {
+    const { demos, shown } = elsewhere({ curation: 'Keep', notes: 'x' }, { curation: 'Skip' });
+    expect(shown.curation).toBeUndefined();
+    expect(shown.differ.map(({ demo, curation, notes }) => [demo, curation, notes])).toEqual([[demos[1], 'Keep', 'x'], [demos[2], 'Skip', '']]);
+  });
+
+  it('gives the mark they agree on, whatever their notes', () => {
+    expect(elsewhere({ curation: 'Keep', notes: 'x' }, { curation: 'Keep' }).shown).toMatchObject({ curation: 'Keep', notes: 'x' });
+  });
+
+  it('gives a mark over another copy\'s note alone', () => {
+    const { demos, shown } = elsewhere({ notes: 'only a note' }, { curation: 'Maybe' });
+    expect(shown).toMatchObject({ demo: demos[2], curation: 'Maybe' });
+    expect(elsewhere({ notes: 'only a note' }).shown).toMatchObject({ curation: null, notes: 'only a note' });
+  });
+});
+
 describe('a demo whose kill clock barely ticks', () => {
   // Kills at different ticks on two times only (0.0009 s and 0.0010 s).
   const twoTimes = (name) => {
@@ -368,6 +438,13 @@ describe('the pieces of a demo in a queue (#2076)', () => {
     const table = splitPieceTable([queued('m_split2_flash', 'dod_flash')]);
     expect(mapsWithPieces({ path: 'E:\\m.dem', signon_maps: maps }, table)).toEqual({ have: 1, of: 2, held: [1] });
     expect(mapsWithPieces({ path: 'E:\\m.dem', signon_maps: ['dod_flash'] }, table)).toBe(null);
+  });
+
+  it('mapsWithPieces knows a map by its name without its folder (#2273)', () => {
+    const table = splitPieceTable([queued('m_split2_y', 'sub/dod_y')]);
+    for (const second of ['dod_y', 'sub/dod_y']) {
+      expect(mapsWithPieces({ path: 'E:\\m.dem', signon_maps: ['dod_anzio', second] }, table)).toEqual({ have: 1, of: 2, held: [1] });
+    }
   });
 });
 

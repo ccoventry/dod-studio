@@ -4,11 +4,13 @@
 
 mod batch_problem;
 mod clip_summary;
+mod demo_end;
 mod game_freeze;
 mod killfeed_layout;
 
 pub use batch_problem::BatchProblem;
 pub use clip_summary::ClipSummary;
+pub(super) use demo_end::DemoEnd;
 pub use game_freeze::GameFreeze;
 
 use super::EngineEvent;
@@ -20,6 +22,53 @@ use std::sync::{Arc, atomic::AtomicBool, mpsc::Sender};
 /// (#2388): news about the game, never a sign of the batch's progress.
 pub(crate) fn is_game_freeze(label: &str) -> bool {
     game_freeze::parse(label).is_some()
+}
+
+/// Why the hook refused to start a batch, if `label` says so.
+pub(super) fn batch_refusal(label: &str) -> Option<String> {
+    batch_problem::refusal(label)
+}
+
+/// Whether `label` says that the hook's batch skipped a demo and goes on.
+pub(super) fn is_skipped_demo(label: &str) -> bool {
+    batch_problem::is_skipped_demo(label)
+}
+
+/// Why the demo that played stopped, if `label` is the game's word that one
+/// did.
+pub(super) fn demo_end(label: &str) -> Option<DemoEnd> {
+    demo_end::parse(label)
+}
+
+/// The hook's news about a demo's data (`goldsrc-hooks`' `demo_damage.rs`) and
+/// how the kill feed draws (`deathmsg/layout_report.rs`).
+const SIDE_NEWS: [&str; 4] = [
+    "DEMO_DAMAGED",
+    "DEMO_ENTITY_LIMIT",
+    "DEMO_FORCED_HLTV",
+    "KILLFEED_LAYOUT",
+];
+
+/// Whether `label` is the hook's news about the game, a demo, the kill feed
+/// or a review (`REVIEW` and its `REVIEW_` kin, `crate::review_queue`), or the
+/// engine's own line that a demo ended: it
+/// comes whether or not the batch moves, so it is never a sign of the batch's
+/// progress.
+pub(super) fn is_side_news(label: &str) -> bool {
+    let head = label.split('\t').next().unwrap_or_default().trim();
+    is_game_freeze(label)
+        || SIDE_NEWS.contains(&head)
+        || head == "REVIEW"
+        || head.starts_with("REVIEW_")
+        || demo_end(label).is_some()
+}
+
+/// The demo `label` says the hook's batch skipped (#2025): its number,
+/// 1-based, and how many the batch has.
+pub(crate) fn skipped_demo(label: &str) -> Option<(u32, u32)> {
+    let problem = batch_problem::parse(label)?;
+    let (demo, of, _) = batch_problem::skipped(&problem.line)?;
+    Some((demo, of))
 }
 
 /// The listener's event for one console marker, if it has one: progress,
@@ -183,13 +232,17 @@ pub(super) fn console_log_len(path: &Path) -> u64 {
 /// by a previous run is normal and its markers are history.
 /// `LogTailer::at_end` is what stops a stale `START_RECORD` firing a
 /// recording the moment this begins.
+///
+/// `patched`: the batch plays patched demos, so the engine's own line that one
+/// ended is a marker too ([`demo_end`]).
 pub(super) fn start_readers(
     log_path: &Path,
+    patched: bool,
     marker_tx: Sender<crate::obs::Marker>,
     tail_cancel: &Arc<AtomicBool>,
     marker_gate: &Arc<crate::obs::MarkerGate>,
 ) -> std::io::Result<()> {
-    let tailer = crate::obs::LogTailer::at_end(log_path);
+    let tailer = crate::obs::LogTailer::at_end(log_path).reading_engine_ends(patched);
     let cancel = Arc::clone(tail_cancel);
     let gate = Arc::clone(marker_gate);
     let log_marker_tx = marker_tx.clone();

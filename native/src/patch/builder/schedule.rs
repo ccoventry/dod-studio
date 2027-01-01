@@ -5,8 +5,10 @@
 //! the job's other tick-keyed list.
 
 use super::*;
+use std::ops::Range;
 
-/// One svc_director STUFFTEXT event per highlight, labelled as the highlight
+/// One svc_director STUFFTEXT event per highlight, at its Kill Range's first
+/// kill, labelled as the highlight
 /// table shows it ("#<row>: <kill_count> kills: <timeline_string>"), plus the
 /// MATCH_START and DEMO_END markers, sorted by tick.
 pub(super) fn director_events(group: &HighlightGroup) -> Vec<(i32, String)> {
@@ -16,7 +18,7 @@ pub(super) fn director_events(group: &HighlightGroup) -> Vec<(i32, String)> {
         .enumerate()
         .map(|(i, (_, s))| {
             let label = format!("#{}: {} kills: {}", i + 1, s.kill_count, s.timeline_string);
-            (s.start_tick, label)
+            (first_kill_frame(s), label)
         })
         .collect();
 
@@ -64,6 +66,29 @@ pub(super) struct ClipWindow {
     /// The post-roll reached the demo's last ten frames and was cut to
     /// `exit_frame`; the hand-over then runs at `exit_frame` too.
     pub cut_at_demo_end: bool,
+}
+
+/// The parts of a demo that play at normal speed: from each clip's speed drop
+/// to its post-roll's end, where the fast-forward's own line comes ahead of a
+/// later clip's command on that tick. One part over clips that run straight on
+/// (`chained_to_previous`, [`Blocks`]).
+pub(super) fn real_time_stretches(
+    windows: &[ClipWindow],
+    chained_to_previous: &[bool],
+) -> Vec<Range<i32>> {
+    let mut parts: Vec<Range<i32>> = Vec::new();
+    for (window, &chained) in windows.iter().zip(chained_to_previous) {
+        let end = window.post_roll_end_tick;
+        let start = match parts.last() {
+            Some(before) if chained => before.start,
+            _ => window.speed_drop_tick,
+        };
+        if chained {
+            parts.pop();
+        }
+        parts.push(start..end);
+    }
+    parts
 }
 
 /// Places one block's stages: the record bounds a start lead before its first
@@ -231,16 +256,13 @@ pub(super) fn past_demo_end_note(
         CommandRelation::Before => ("before", window.first_kill_frame),
         CommandRelation::After => ("after", window.last_kill_frame),
     };
-    Some(format!(
-        "⚠️ **Scheduled command not written:** `{}` was set {:.1}s {} the highlight at frame {}, \
-         which is past the end of `{}` (it ends at frame {}). The highlights match the file; \
-         shorten the offset to have it run.",
+    Some(crate::messages::schedule::set_past_the_demos_end(
         crate::game_config::command_mask::masked(&custom.command),
         custom.offset,
         how,
         anchor,
         std::path::Path::new(&streak.source_demo).display(),
-        window.last_frame
+        window.last_frame,
     ))
 }
 
@@ -268,26 +290,20 @@ pub(super) fn fast_forward_note(
     ) {
         return None;
     }
+    use crate::messages::schedule as say;
     let (where_, fix) = if target_tick < window.speed_drop_tick {
         (
-            "before playback drops back to real time",
-            format!(
-                "keep the offset under the {:.1}s pre-roll, or raise the pre-roll",
-                config.pre_roll_seconds
-            ),
+            say::BEFORE_REAL_TIME,
+            say::keep_inside_the_pre_roll(config.record_start_lead + config.pre_roll_seconds),
         )
     } else {
         (
-            "after the post-roll ends and fast-forward resumes",
-            format!(
-                "keep the offset under the {:.1}s post-roll, or raise the post-roll",
-                config.post_roll_seconds
-            ),
+            say::AFTER_THE_POST_ROLL,
+            say::keep_inside_the_post_roll(config.record_stop_trail + config.post_roll_seconds),
         )
     };
-    Some(crate::messages::schedule::runs_during_fast_forward(
+    Some(say::runs_during_fast_forward(
         crate::game_config::command_mask::masked(&custom.command),
-        relation_label(&custom.relation).to_lowercase(),
         custom.offset,
         if matches!(custom.relation, CommandRelation::Before) {
             "before"
@@ -316,6 +332,12 @@ pub(super) struct ChainJob<'a> {
     pub spectate: Option<String>,
 }
 
+/// The Initial Delay (`PatcherConfig::initial_delay`: how long a patched demo
+/// plays before its first fast-forward), in demo ticks.
+fn initial_delay_ticks(config: &PatcherConfig, demo_fps: f32) -> i32 {
+    (config.initial_delay * demo_fps) as i32
+}
+
 /// A chain job's scheduled commands as they are built.
 ///
 /// Commands are kept in the order they are pushed, and [`Self::into_sorted`]
@@ -324,6 +346,8 @@ pub(super) struct ChainJob<'a> {
 pub(super) struct JobSchedule<'a> {
     config: &'a PatcherConfig,
     job: ChainJob<'a>,
+    /// Whether the demo opens with a fast-forward towards clip 1.
+    fast_forwards_to_clip_1: bool,
     commands: Vec<(i32, String)>,
 }
 
@@ -331,15 +355,36 @@ impl<'a> JobSchedule<'a> {
     /// Starts the schedule with what runs once the demo has loaded: the
     /// fast-forward towards clip 1, the camera on an HLTV demo's player, and
     /// the DEMO_START and first NEXT_CLIP markers.
-    pub fn start(config: &'a PatcherConfig, job: ChainJob<'a>) -> Self {
+    ///
+    /// They run at the Initial Delay, or with clip 1's speed drop when that
+    /// comes no later (`clip_1_speed_drop`, a kill in the recording's first
+    /// seconds), and then without the fast-forward: there is nothing to skip,
+    /// and one behind the speed drop would run on through clip 1's recording
+    /// with nothing drawn. The markers never come after clip 1's own: a
+    /// DEMO_START ends the clip recording as one that never stopped
+    /// (goldsrc-hooks `clip_log.rs`).
+    ///
+    /// The Initial Delay is for patched demos. The hook waits for the demo
+    /// itself, so in a seeking batch it never holds the fast-forward back:
+    /// that starts a tick ahead of the speed drop at the latest, whenever
+    /// there is anything ahead of it.
+    pub fn start(config: &'a PatcherConfig, job: ChainJob<'a>, clip_1_speed_drop: i32) -> Self {
+        let latest_opening = if config.hook_runs_batch {
+            (clip_1_speed_drop - 1).max(0)
+        } else {
+            clip_1_speed_drop
+        };
+        let opening_tick = initial_delay_ticks(config, job.demo_fps).min(latest_opening);
         let mut schedule = JobSchedule {
             config,
             job,
+            fast_forwards_to_clip_1: clip_1_speed_drop > opening_tick,
             commands: Vec::new(),
         };
-        let initial_delay_ticks = (config.initial_delay * schedule.job.demo_fps) as i32;
-        schedule.push(initial_delay_ticks, "sys_fast_forward");
-        schedule.push_spectate(initial_delay_ticks);
+        if schedule.fast_forwards_to_clip_1 {
+            schedule.push(opening_tick, "sys_fast_forward");
+        }
+        schedule.push_spectate(opening_tick);
 
         // One marker per demo, at its very first scheduled tick — the engine's
         // own live signal that this demo has started playing. Read back by
@@ -353,13 +398,13 @@ impl<'a> JobSchedule<'a> {
             schedule.job.total,
             schedule.job.clip_count
         );
-        schedule.push_echos(initial_delay_ticks, &demo_start);
+        schedule.push_echos(opening_tick, &demo_start);
 
-        // Fast-forward towards clip 1 starts at the very same tick as
-        // DEMO_START above — playback has nothing to do before it. Read back
+        // The run-up to clip 1, if there is any, starts at the very same tick
+        // as DEMO_START above — playback has nothing to do before it. Read back
         // as `MarkerKind::NextClip` for the "fast-forwarding to clip N of M"
         // OS notification (issue #98).
-        schedule.push_next_clip(initial_delay_ticks, 1);
+        schedule.push_next_clip(opening_tick, 1);
         schedule
     }
 
@@ -380,6 +425,38 @@ impl<'a> JobSchedule<'a> {
         }
     }
 
+    /// Puts the camera on the player again for a clip 1 that nothing
+    /// fast-forwards to. Its other lines may run on the demo's very first
+    /// frame, where `ds_spec_target` does nothing while the spectator view or
+    /// the player isn't up yet. Once before the kill (at the Initial Delay or
+    /// the record start, else halfway to it), and at an Initial Delay after
+    /// that: a Scheduled Command that moves the camera is left alone where it
+    /// can be.
+    ///
+    /// A seeking batch goes without the Initial Delay's. Its hook waits for the
+    /// demo to settle, but such a batch can fall back to patching without a new
+    /// plan.
+    fn push_spectate_again(&mut self, window: &ClipWindow) {
+        let delay = if self.config.hook_runs_batch {
+            0
+        } else {
+            initial_delay_ticks(self.config, self.job.demo_fps)
+        };
+        let speed_drop = window.speed_drop_tick;
+        let kill = window.first_kill_frame as i32;
+        let first = [delay, window.record_start_tick]
+            .into_iter()
+            .filter(|&tick| tick > speed_drop && tick < kill)
+            .min()
+            .unwrap_or((speed_drop + kill) / 2);
+        if first > speed_drop {
+            self.push_spectate(first);
+        }
+        if delay > first && delay < window.record_stop_tick {
+            self.push_spectate(delay);
+        }
+    }
+
     /// The NEXT_CLIP marker announcing clip `clip_number` (1-based).
     fn push_next_clip(&mut self, tick: i32, clip_number: usize) {
         let text = format!(
@@ -392,14 +469,17 @@ impl<'a> JobSchedule<'a> {
         self.push_echos(tick, &text);
     }
 
-    /// Every Scheduled Command for one block, each after its CUSTOM_CMD
-    /// marker, logging a note for any that runs during fast-forward.
+    /// Every Scheduled Command for block `clip_index`, each after its CUSTOM_CMD
+    /// marker, logging [`Self::off_speed_note`]'s note for any that has one.
     ///
     /// One that lands past the demo's last frame is left out, with its marker,
     /// and logged: the patcher could not write it anyway (#1192).
+    /// `real_time` is the job's [`real_time_stretches`].
     pub fn push_custom_commands(
         &mut self,
+        clip_index: usize,
         window: &ClipWindow,
+        real_time: &[Range<i32>],
         frame_times: &[f32],
         streak: &CaptureStreak,
     ) {
@@ -417,11 +497,67 @@ impl<'a> JobSchedule<'a> {
                 target_tick
             );
             self.push_echos(target_tick, &marker);
-            if let Some(note) = fast_forward_note(config, custom, target_tick, window) {
+            if let Some(note) =
+                self.off_speed_note(custom, target_tick, clip_index, window, real_time)
+            {
                 crate::log_markdown(&note);
             }
             self.push(target_tick, custom.command.clone());
         }
+    }
+
+    /// The note to log when block `clip_index`'s Scheduled Command at
+    /// `target_tick` doesn't run in the clip's normal-speed stretch: that it
+    /// never runs, once the demo's last block has handed over (the hook reads
+    /// no line after its `next`, and a patched demo has made way for the next),
+    /// else [`fast_forward_note`]'s. `None` when there is nothing to say, as
+    /// in the batch's first demo ahead of a clip 1 that nothing fast-forwards
+    /// to. A later patched demo still opens in the fast-forward that the one
+    /// before it ended in. Nor is there in any other clip's part of `real_time`
+    /// ([`real_time_stretches`]).
+    pub(super) fn off_speed_note(
+        &self,
+        custom: &crate::patch::CustomCommand,
+        target_tick: i32,
+        clip_index: usize,
+        window: &ClipWindow,
+        real_time: &[Range<i32>],
+    ) -> Option<String> {
+        if self.is_last_clip(clip_index) && target_tick > self.hand_over_tick(window) {
+            let command = crate::game_config::command_mask::masked(&custom.command);
+            return Some(if window.cut_at_demo_end {
+                // To a tick ahead of the hand-over: a command on the record
+                // stop runs a tick later (`custom_command_tick`), and the
+                // demo's end can put both on one tick.
+                let held = self.hand_over_tick(window) - 1 - window.last_kill_frame as i32;
+                crate::messages::schedule::never_runs_past_the_demos_end(
+                    command,
+                    custom.offset,
+                    (held as f32 / self.job.demo_fps.max(1.0)).max(0.0),
+                )
+            } else {
+                crate::messages::schedule::never_runs_after_the_last_clip(
+                    command,
+                    custom.offset,
+                    self.config.record_stop_trail + self.config.post_roll_seconds,
+                )
+            });
+        }
+        if self.job.index == 0
+            && clip_index == 0
+            && !self.fast_forwards_to_clip_1
+            && target_tick < window.speed_drop_tick
+        {
+            return None;
+        }
+        if real_time.iter().any(|part| part.contains(&target_tick)) {
+            return None;
+        }
+        fast_forward_note(self.config, custom, target_tick, window)
+    }
+
+    fn is_last_clip(&self, clip_index: usize) -> bool {
+        clip_index + 1 == self.job.clip_count
     }
 
     /// Block `clip_index`'s stages, from the drop out of fast-forward to the
@@ -464,6 +600,10 @@ impl<'a> JobSchedule<'a> {
 
             // At Sound Flush (Stage 1.5)
             self.push(sound_flush, "sys_sound");
+        }
+
+        if i == 0 && !self.fast_forwards_to_clip_1 {
+            self.push_spectate_again(window);
         }
 
         // OBS starts each take's recording on its AUDIO_SYNC
@@ -513,8 +653,28 @@ impl<'a> JobSchedule<'a> {
             }
         }
 
-        if i == self.job.clip_count - 1 {
+        if self.is_last_clip(i) {
             self.push_hand_over(window);
+        }
+    }
+
+    /// The echoes announcing the batch's end, after its last job's post-roll;
+    /// empty for every other job.
+    fn batch_complete_echos(&self, window: &ClipWindow) -> Vec<(i32, String)> {
+        if self.job.index + 1 == self.job.total {
+            build_safe_echos(window.post_roll_end_tick, "BATCH_COMPLETE")
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Where the job's last block hands over to the next demo: its
+    /// post-roll's end, once any BATCH_COMPLETE echoes have run.
+    fn hand_over_tick(&self, window: &ClipWindow) -> i32 {
+        if window.cut_at_demo_end {
+            window.exit_frame
+        } else {
+            window.post_roll_end_tick + self.batch_complete_echos(window).len() as i32
         }
     }
 
@@ -522,27 +682,13 @@ impl<'a> JobSchedule<'a> {
     /// next chain demo or ends the batch. The batch's last job announces
     /// BATCH_COMPLETE first and hands over once those echoes have run.
     fn push_hand_over(&mut self, window: &ClipWindow) {
-        let post_roll_end = window.post_roll_end_tick;
-        let next_alias = format!("{}_next", self.job.demo_name);
+        let echos = self.batch_complete_echos(window);
+        self.commands.extend(echos);
         // At Absolute EOF
-        if self.job.index == self.job.total - 1 {
-            let echos = build_safe_echos(post_roll_end, "BATCH_COMPLETE");
-            let echos_len = echos.len() as i32;
-            self.commands.extend(echos);
-            let final_tick = if window.cut_at_demo_end {
-                window.exit_frame
-            } else {
-                post_roll_end + echos_len
-            };
-            self.push(final_tick, next_alias);
-        } else {
-            let final_tick = if window.cut_at_demo_end {
-                window.exit_frame
-            } else {
-                post_roll_end
-            };
-            self.push(final_tick, next_alias);
-        }
+        self.push(
+            self.hand_over_tick(window),
+            format!("{}_next", self.job.demo_name),
+        );
     }
 
     /// A BREADCRUMB echo every [`crate::patch::BREADCRUMB_INTERVAL_TICKS`]
@@ -550,12 +696,37 @@ impl<'a> JobSchedule<'a> {
     pub fn push_breadcrumbs(&mut self, total_demo_frames: i32) {
         let mut step = 0;
         while step < total_demo_frames {
-            self.push(
-                step,
-                format!("echo \"[dod-studio] BREADCRUMB - Tick {}\"", step),
-            );
+            self.push_breadcrumb(step);
             step += crate::patch::BREADCRUMB_INTERVAL_TICKS;
         }
+    }
+
+    /// The breadcrumbs inside one clip, [`crate::patch::CLIP_BREADCRUMB_SECS`]
+    /// apart, between its first frame and its last. The game runs them with
+    /// the frame they sit on, as it does a player's recorded key presses, so
+    /// they take no frame of the clip.
+    pub fn push_clip_breadcrumbs(&mut self, window: &ClipWindow) {
+        let fps = if self.job.demo_fps > 0.0 {
+            self.job.demo_fps
+        } else {
+            100.0
+        };
+        let step = ((fps * crate::patch::CLIP_BREADCRUMB_SECS) as i32).max(1);
+        let mut tick = window.record_start_tick.saturating_add(step);
+        while tick < window.record_stop_tick {
+            // One is there already (`push_breadcrumbs`).
+            if tick % crate::patch::BREADCRUMB_INTERVAL_TICKS != 0 {
+                self.push_breadcrumb(tick);
+            }
+            tick += step;
+        }
+    }
+
+    fn push_breadcrumb(&mut self, tick: i32) {
+        self.push(
+            tick,
+            format!("echo \"[dod-studio] BREADCRUMB - Tick {tick}\""),
+        );
     }
 
     /// The finished schedule, sorted by tick (stably, see [`JobSchedule`]).

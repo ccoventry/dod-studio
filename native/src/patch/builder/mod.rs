@@ -8,6 +8,7 @@
 // helper cfg's aliases), `timing` (tick walks, roll floors, block merging),
 // `speed` (the fast-forward and normal-speed aliases), `kill_gaps` (long
 // gaps between kills recorded sped up, #831), `alloc` (drive allocation),
+// `session_folders` (the empty session folders of a refused batch),
 // `workspace` (junctions and the legacy channel-based worker spawner),
 // `safe_stem` (the playdemo-safe name of a demo copy).
 // Calls std::fs::create_dir_all and std::thread::spawn — native-only.
@@ -29,6 +30,7 @@ pub mod planned_kills;
 mod route_links;
 mod safe_stem;
 mod schedule;
+mod session_folders;
 mod speed;
 mod timing;
 mod workspace;
@@ -52,8 +54,9 @@ use safe_stem::NAME_ROOM;
 pub use safe_stem::playdemo_safe_stem;
 use schedule::{
     ChainJob, ClipWindow, JobSchedule, clip_window, director_events, frame_times_for,
-    log_post_roll_cut,
+    log_post_roll_cut, real_time_stretches,
 };
+use session_folders::NewSessionFolders;
 pub use speed::*;
 pub use timing::*;
 pub use workspace::*;
@@ -185,9 +188,13 @@ pub const IN_EYE: &str = "spec_mode 4";
 pub const RUN_IN_BACKGROUND: &str = "ds_capture_run_in_background";
 
 /// Bytes one recording block is expected to need on its capture drive: the
-/// figure `build_batch_queue` routes blocks to drives by.
+/// figure `build_batch_queue` routes blocks to drives by. A take with the HUD
+/// as streams of its own is billed for them ([`with_hud_streams`]) where HLAE
+/// writes the picture to disk; OBS captures one picture, and an AGR take's
+/// pictures all go to FFmpeg's null muxer.
 fn block_byte_estimate(config: &PatcherConfig, streak: &CaptureStreak, demo_fps: f32) -> u64 {
-    let anchor_duration = ((streak.end_tick - streak.start_tick) as f32) / demo_fps.max(1.0);
+    let recorded_frames = last_kill_frame(streak) - first_kill_frame(streak);
+    let anchor_duration = recorded_frames as f32 / demo_fps.max(1.0);
     let clip_duration_secs = config.calculate_total_capture_duration(anchor_duration);
     if config.capture_mode == crate::patch::CaptureMode::Agr {
         crate::sys::disk::calculate_agr_bytes(config.effective_agr_fps(), clip_duration_secs)
@@ -204,19 +211,35 @@ fn block_byte_estimate(config: &PatcherConfig, streak: &CaptureStreak, demo_fps:
         && config.ffmpeg_capture_codec != crate::patch::types::CaptureCodec::RawVideo
     {
         // A compressed take, not raw frames (#1096).
-        crate::sys::disk::calculate_lossless_video_bytes(
+        let picture = crate::sys::disk::calculate_lossless_video_bytes(
             config.resolution_width,
             config.resolution_height,
             config.capture_fps,
             clip_duration_secs,
+        );
+        with_hud_streams(
+            config,
+            picture,
+            crate::sys::disk::LOSSLESS_SEPARATE_HUD_FACTOR,
         )
     } else {
-        crate::sys::disk::calculate_raw_sequence_bytes(
+        let picture = crate::sys::disk::calculate_raw_sequence_bytes(
             config.resolution_width,
             config.resolution_height,
             config.capture_fps,
             clip_duration_secs,
-        )
+        );
+        with_hud_streams(config, picture, crate::sys::disk::RAW_SEPARATE_HUD_FACTOR)
+    }
+}
+
+/// `picture_bytes` for a take whose HUD stays in the picture, `factor` times
+/// that when HLAE writes it as streams of its own.
+fn with_hud_streams(config: &PatcherConfig, picture_bytes: u64, factor: f64) -> u64 {
+    if crate::game_config::separate_hud(config) {
+        (picture_bytes as f64 * factor) as u64
+    } else {
+        picture_bytes
     }
 }
 
@@ -249,6 +272,13 @@ pub fn estimate_batch_capture_blocks(
 /// which every batch sets from `PatcherConfig::keep_game_behind`.
 pub const STAY_BEHIND: &str = "ds_capture_stay_behind";
 
+/// The console line that sets it for a batch. Off is 2, not 0: 0 leaves HLAE
+/// taking the game window's title bar off as each clip starts, which can shift
+/// the clip's first frames (goldsrc-hooks `hlae_window.rs`).
+pub fn stay_behind_line(keep_game_behind: bool) -> String {
+    format!("{STAY_BEHIND} {}", if keep_game_behind { 1 } else { 2 })
+}
+
 /// On a capture batch's game launch line, with `keep_game_behind` on: the hook
 /// DLL keeps the window behind from the moment it opens, before the pipe can
 /// carry the setting (goldsrc-hooks `hlae_window::START_BEHIND_FLAG`; keep the
@@ -266,13 +296,16 @@ pub const START_BEHIND_ARG: &str = "-dodstudio_start_behind";
 /// and movie.cfg have run (#705), and `GameHandoff`'s settle wait covers the
 /// delay. Every chain job carries `init_commands` and `sys_autodir` itself
 /// ([`final_init_commands`]). Without the DLL nothing else covers the first
-/// two, so the primer stays.
+/// two, so the primer stays. Studio's batches always have the hook DLL: one
+/// without it is refused before launch (studio's
+/// `capture_guards::require_hook_dll`, #2409), so `false` here is only the
+/// path for a config with no hook DLL, which Studio no longer starts.
 pub fn plays_primer(hook_dll: bool) -> bool {
     !hook_dll
 }
 
-/// Builds a capture batch: one [`PatchJob`] per demo and player whose
-/// highlights `raw_streaks` lists (plus the primer first when
+/// Builds a capture batch: one [`PatchJob`] per demo and player (and slot, on
+/// an HLTV demo) whose highlights `raw_streaks` lists (plus the primer first when
 /// [`plays_primer`]), each block routed to a capture drive, and the helper
 /// cfg every job's scheduled commands call into. Returns the jobs in play
 /// order and the headroom left on each capture drive the batch records to.
@@ -290,24 +323,29 @@ pub fn plays_primer(hook_dll: bool) -> bool {
 /// the link takes the next name.
 /// Logs a warning for rolls shorter than the capture needs, a note for each
 /// Scheduled Command that runs during fast-forward and each post-roll cut at
-/// a demo's end.
+/// a demo's end, and whether the takes record sound (#2300).
 ///
 /// Errors when `game_path` has no parent folder or `primary_media_dir` is
 /// unset (`NotFound`), when a block fits on no capture drive, when a drive a
 /// block is routed to gets no capture link (every name taken, or the link
 /// can't be made, #2350), and when a folder or the helper cfg can't be made.
+/// The session folders it made go again then ([`NewSessionFolders`]).
 pub fn build_batch_queue(
     raw_streaks: Vec<CaptureStreak>,
     config: &PatcherConfig,
     global_arrays: &std::collections::HashMap<std::path::PathBuf, std::sync::Arc<Vec<f32>>>,
 ) -> Result<(Vec<PatchJob>, Vec<crate::patch::types::DriveHeadroom>), std::io::Error> {
-    build_batch_queue_with(
+    let _configs_read_once = crate::game_config::hold_followed_execs(config);
+    let planned = build_batch_queue_with(
         raw_streaks,
         config,
         global_arrays,
         alloc::plannable_free_bytes,
         RouteLinks::Make(OtherBatches::now()),
-    )
+    )?;
+    // A capture batch's own line: a watch records nothing (#2300).
+    crate::game_config::sound_export::log_sound_export(config);
+    Ok(planned)
 }
 
 /// Whether a batch's build makes the folder links beside `hl.exe` that the
@@ -360,6 +398,9 @@ pub(super) fn build_batch_queue_with(
     free_of: impl FnMut(&std::path::Path) -> Option<u64>,
     route_links: RouteLinks,
 ) -> Result<(Vec<PatchJob>, Vec<crate::patch::types::DriveHeadroom>), std::io::Error> {
+    // Each config is read once for the whole plan, also when no caller holds
+    // them (`hold_followed_execs`), so every demo's jobs agree.
+    let _configs_read_once = crate::game_config::hold_followed_execs(config);
     let passes = plan_batch(&raw_streaks, config);
     warn_short_rolls(config);
 
@@ -379,6 +420,7 @@ pub(super) fn build_batch_queue_with(
         alloc::log_windows_drive_folders(&config.capture_directories, keep_free);
     }
     drives.note_windows_drive(windows_keep_free);
+    let new_folders = NewSessionFolders::before_the_build(config);
     let session_dir = make_session_dir(config)?;
     // OBS mode records through no link: the game only echoes a marker at a
     // block's start and OBS writes its own file (`helper_cfg`).
@@ -471,6 +513,7 @@ pub(super) fn build_batch_queue_with(
         ));
     }
     let drive_headroom = drives.headroom(utilized_drives, &config.capture_directories);
+    new_folders.keep();
     Ok((jobs, drive_headroom))
 }
 
@@ -546,6 +589,14 @@ fn announce_capture_mode(config: &PatcherConfig) {
     if config.capture_mode == crate::patch::CaptureMode::Agr {
         crate::log_markdown(&crate::messages::agr_capture(config.effective_agr_fps()));
     }
+
+    let writes_streams = matches!(
+        config.capture_mode,
+        crate::patch::CaptureMode::FrameSequence | crate::patch::CaptureMode::DirectToVideo
+    );
+    if writes_streams && crate::game_config::separate_hud(config) {
+        crate::log_markdown(crate::messages::SEPARATE_HUD_CAPTURE);
+    }
 }
 
 /// The patched demo stem of chain job `job_idx` (0-based):
@@ -597,11 +648,12 @@ fn primer_job(
     (job, alias_line)
 }
 
-/// Builds chain job `job_idx` from one planned pass (one demo and player's
-/// highlights, already cut into blocks): routes each block to a drive in
-/// `drives`, schedules every clip, and appends the job's route and `_next`
-/// aliases to `helper_cfg`. Errors when a block fits on no drive or a
-/// capture directory's path can't be made absolute.
+/// Builds chain job `job_idx` from one planned pass (the highlights of one
+/// demo and player, and slot on an HLTV demo, already cut into blocks):
+/// routes each block to a drive in `drives`, schedules every clip, and
+/// appends the job's route and `_next` aliases to `helper_cfg`. Errors when a
+/// block fits on no drive or a capture directory's path can't be made
+/// absolute.
 fn chain_job(
     batch: &BatchContext,
     job_idx: usize,
@@ -620,8 +672,8 @@ fn chain_job(
 
     // An HLTV demo's camera follows no one by itself (#247): every clip
     // puts it on the highlight's player, by number (slot + 1), and the
-    // lock keeps it there through their death. A job is one player's
-    // highlights (grouped by demo and player).
+    // lock keeps it there through their death. A job's highlights all come
+    // from one slot (`group_highlights`), so the first one's is every clip's.
     let spectate = first
         .spectated
         .then(|| format!("{SPEC_TARGET} {}", first.player_index + 1));
@@ -775,22 +827,32 @@ fn schedule_clips(
 ) -> Vec<(i32, String)> {
     let config = batch.config;
     let demo_fps = job.demo_fps;
-    let mut schedule = JobSchedule::start(config, job);
+    let windows: Vec<ClipWindow> = cut
+        .streaks
+        .iter()
+        .map(|streak| {
+            let frame_times = frame_times_for(streak, batch.global_arrays);
+            clip_window(streak, frame_times, config, demo_fps)
+        })
+        .collect();
+    let real_time = real_time_stretches(&windows, &cut.chained_to_previous);
+    let clip_1_speed_drop = windows.first().map_or(0, |window| window.speed_drop_tick);
+    let mut schedule = JobSchedule::start(config, job, clip_1_speed_drop);
     let ramp_speed = config.kill_gaps.ramp_speed();
 
-    for (i, streak) in cut.streaks.iter().enumerate() {
+    for (i, (streak, window)) in cut.streaks.iter().zip(&windows).enumerate() {
         let frame_times = frame_times_for(streak, batch.global_arrays);
-        let window = clip_window(streak, frame_times, config, demo_fps);
         if window.cut_at_demo_end {
             log_post_roll_cut(i, streak);
         }
 
         // On the clock the hook records on (`viewdemo_clock`), from the
-        // same highlights `runtime_batch` builds it from: `frame_times`
-        // stops at the demo's loading segment and never reaches a clip's
-        // frames.
-        let clock =
-            crate::patch::viewdemo_clock::clock_for(&streak.source_demo, batch.highlights).ok();
+        // same highlights and kills `runtime_batch` builds it from:
+        // `frame_times` stops at the demo's loading segment and never
+        // reaches a clip's frames.
+        let clock = crate::patch::viewdemo_clock::clock_for(&streak.source_demo, batch.highlights)
+            .map(|clock| clock.of_clip(&cut.kill_frames[i]))
+            .ok();
         let timeline = kill_gaps::Timeline {
             frame_times,
             fps: demo_fps,
@@ -813,13 +875,14 @@ fn schedule_clips(
             block.record_start_tick = window.record_start_tick;
             block.record_stop_tick = window.record_stop_tick;
             block.ramped_gaps = ramps.len();
-            block.plan = take_plan(&timeline, &window, &cut.kill_frames[i], &ramps, ramp_speed)
-                .map(|plan| with_recording_lead(plan, &timeline, &window, config.capture_mode))
-                .map(|plan| with_kills(plan, batch, &cut.sources[i], &timeline, &window));
+            block.plan = take_plan(&timeline, window, &cut.kill_frames[i], &ramps, ramp_speed)
+                .map(|plan| with_recording_lead(plan, &timeline, window, config.capture_mode))
+                .map(|plan| with_kills(plan, batch, &cut.sources[i], &timeline, window));
         }
 
-        schedule.push_custom_commands(&window, frame_times, streak);
-        schedule.push_clip_stages(i, &window, &cut.chained_to_previous, &ramps);
+        schedule.push_custom_commands(i, window, &real_time, frame_times, streak);
+        schedule.push_clip_stages(i, window, &cut.chained_to_previous, &ramps);
+        schedule.push_clip_breadcrumbs(window);
     }
 
     schedule.push_breadcrumbs(total_demo_frames);
@@ -925,6 +988,9 @@ mod grouping_tests;
 
 #[cfg(test)]
 mod blocks_tests;
+
+#[cfg(test)]
+mod first_clip_tests;
 
 #[cfg(test)]
 mod golden_tests;

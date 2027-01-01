@@ -18,6 +18,7 @@ use serde::Serialize;
 use tauri::{Emitter, Manager};
 
 use crate::capture_manager::SerializedStreak;
+use crate::render_live_ffmpeg::{resolve_ffmpeg, resolve_off_worker};
 
 /// Every test batch's session id starts with this.
 pub const SESSION_PREFIX: &str = "obs_test_";
@@ -220,7 +221,7 @@ async fn analyze_take(
     }
     .ok_or_else(|| crate::messages::obs_test_no_video(&folder))?;
     native::log_markdown(&crate::messages::obs_test::analyze_started(video.display()));
-    let ffmpeg = crate::render_live_ffmpeg::resolve_ffmpeg(ffmpeg_path.as_ref());
+    let ffmpeg = resolve_off_worker(ffmpeg_path, resolve_ffmpeg).await;
     let cancel = Arc::clone(&state.cancel);
     let emitter = app.clone();
     let mut progress = move |done: u64, total: u64| {

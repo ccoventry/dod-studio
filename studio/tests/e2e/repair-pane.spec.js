@@ -23,7 +23,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/tests/e2e/repair-pane.html');
   await page.waitForFunction(() => window.__harnessReady === true);
   await page.evaluate((found) => {
-    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => new Promise((resolve) => { window.__finishFind = () => resolve(found); });
+    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => new Promise((resolve) => { window.__finishFind = (rest = {}) => resolve({ demos: found, empty: [], bad_start: [], unread: [], ...rest }); });
   }, found);
   await page.fill('#audit-target-folder-input', 'C:\\demos');
 });
@@ -70,13 +70,40 @@ test('a row\'s Repair shows its step as it goes, then what was lost and where it
   await expect(row.locator('.repair-result')).toHaveAttribute('title', 'Gaps, in time since the recording started: 0:39–1:08 (29 s)');
   await expect(row.locator('.split-progress')).toHaveCount(0);
   await expect(row.locator('.repair-show-btn')).toHaveText('Show in folder');
+  // So Repair Checked, pressed later, writes no second repair of it.
+  await expect(row.locator('.repair-tick')).not.toBeChecked();
   await expect(page.locator('#footer-audit-summary')).toHaveText('Damaged demos: 2 | Repaired: 1');
+});
+
+test('a demo the queue repairs meanwhile is not repaired a second time, and its row says why (#1735)', async ({ page }) => {
+  await find(page);
+  await page.evaluate(async (path) => {
+    const { DEMO_JOB, beginDemoJob } = await import('/src/queue_demo_jobs.js');
+    window.__endQueueJob = beginDemoJob(path, DEMO_JOB.REPAIR);
+  }, ONE);
+  const row = page.locator('#repair-body tr').nth(0);
+  await row.locator('.repair-row-btn').click();
+  await expect(row.locator('.repair-result')).toHaveText('Not started: the demo queue is repairing or splitting this demo now. Try again once that ends.');
+  expect(await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'repair_demo_cmd').length)).toBe(0);
+  await page.evaluate(() => window.__endQueueJob());
+});
+
+test("the maps chip's tooltip names each map, and one map recorded twice once", async ({ page }) => {
+  await page.evaluate((found) => {
+    const maps = [['dod_anzio', 'dod_anzio'], ['dod_anzio', 'dod_flash']];
+    const multi = found.map((d, i) => ({ ...d, maps: maps[i] }));
+    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => new Promise((resolve) => { window.__finishFind = () => resolve({ demos: multi, empty: [], bad_start: [], unread: [] }); });
+  }, found);
+  await find(page);
+  const chip = (i) => page.locator('#repair-body tr').nth(i).locator('.split-demo-meta');
+  await expect(chip(0)).toHaveAttribute('title', 'dod_anzio each time');
+  await expect(chip(1)).toHaveAttribute('title', 'dod_anzio, dod_flash');
 });
 
 test('while a row\'s Repair runs, its Repair & Split waits, so the demo is repaired once', async ({ page }) => {
   await page.evaluate((found) => {
     const multi = found.map((d) => ({ ...d, maps: ['dod_anzio', 'dod_pandemic_aim'] }));
-    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => new Promise((resolve) => { window.__finishFind = () => resolve(multi); });
+    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => new Promise((resolve) => { window.__finishFind = () => resolve({ demos: multi, empty: [], bad_start: [], unread: [] }); });
     window.__holdRepair();
   }, found);
   await find(page);
@@ -88,6 +115,44 @@ test('while a row\'s Repair runs, its Repair & Split waits, so the demo is repai
   await expect(row.locator('.repair-split-btn')).toBeEnabled();
   const calls = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'repair_demo_cmd').length);
   expect(calls).toBe(1);
+});
+
+test('a demo repaired and split from its row is unticked', async ({ page }) => {
+  await page.evaluate(([demo, repaired]) => {
+    const piece = (index) => ({ index, path: `C:\\demos\\x_split${index + 1}.dem`, map: 'dod_a', seconds: 900, size_bytes: 1 });
+    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => ({ demos: [{ ...demo, maps: ['dod_a', 'dod_b'] }], empty: [], bad_start: [], unread: [] });
+    window.__mockInvokeHandlers.repair_demo_cmd = () => ({ ...repaired, written: 'C:\\demos\\x_repaired.dem' });
+    window.__mockInvokeHandlers.split_demo_auto = () => ({ written: [piece(0), piece(1)], already: [], cut_short: [], left_out: [], cancelled: false });
+  }, [found[0], REPAIRED]);
+  await page.click('#repair-find-btn');
+  const row = page.locator('#repair-body tr').nth(0);
+  await expect(row.locator('.repair-tick')).toBeChecked();
+  await row.locator('.repair-split-btn').click();
+  await expect(page.locator('#footer-audit-summary')).toHaveText('Damaged demos: 1 | Repaired: 1');
+  await expect(row.locator('.repair-tick')).not.toBeChecked();
+});
+
+// During its split step the backend no longer counts the repair as running.
+test("a row's Repair & Split is known to the rest of Studio until it ends, and waits for one started in the Demo Analyzer", async ({ page }) => {
+  await page.evaluate((found) => {
+    const multi = found.map((d) => ({ ...d, maps: ['dod_anzio', 'dod_pandemic_aim'] }));
+    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => new Promise((resolve) => { window.__finishFind = () => resolve({ demos: multi, empty: [], bad_start: [], unread: [] }); });
+    window.__holdRepair();
+  }, found);
+  await find(page);
+  const row = page.locator('#repair-body tr').nth(0);
+  const isKnown = () => page.evaluate(async (path) => (await import('/src/queue_demo_jobs.js')).isRepairedOutside({ path }), ONE);
+  await page.evaluate(async (path) => { window.__endOutside = (await import('/src/queue_demo_jobs.js')).beginOutsideRepair(path); }, ONE);
+  await row.locator('.repair-split-btn').click();
+  await expect(row.locator('.repair-result')).toHaveText('Not started: a repair of this demo is already running.');
+  await page.evaluate(() => window.__endOutside());
+
+  await row.locator('.repair-split-btn').click();
+  await expect.poll(isKnown).toBe(true);
+  await page.waitForFunction(() => typeof window.__finishRepair === 'function');
+  await page.evaluate(() => window.__finishRepair({ verdict: 'refused', written: null, holes: [], seconds_lost: 0, percent_kept: 0, ends_at_last_hole: false, reasons: ['x'] }));
+  await expect(row.locator('.repair-result')).toContainText('Not saved');
+  expect(await isKnown()).toBe(false);
 });
 
 test('Repair Checked repairs only the ticked demos, and says when a repair was not saved', async ({ page }) => {
@@ -151,4 +216,42 @@ test("a row's Repair that finds nothing to cut out is remembered, so the queue s
   await expect(page.locator('#repair-body tr').nth(0).locator('.repair-result')).toContainText('Not damaged');
   const answer = await page.evaluate(async (one) => (await import('/src/repair_status.js')).repairableStatus.last(one), ONE);
   expect(answer).toBe(false);
+});
+
+test('Cancel during Repair Checked stops the run, not only the demo it is on', async ({ page }) => {
+  await page.evaluate(() => {
+    // As repair_demo_cmd ends once cancel_demo_repair is asked for it.
+    window.__mockInvokeHandlers.repair_demo_cmd = () => new Promise((resolve) => {
+      window.__mockInvokeHandlers.cancel_demo_repair = () => resolve({
+        verdict: 'cancelled', written: null, holes: [], seconds_lost: 0, percent_kept: 100, ends_at_last_hole: false, reasons: [],
+      });
+    });
+  });
+  await find(page);
+  await page.locator('#repair-body tr').nth(1).locator('.repair-tick').check();
+  await page.click('#repair-checked-btn');
+  await expect(page.locator('#repair-status')).toContainText('Repairing 1 of 2');
+  await page.click('#repair-cancel-btn');
+  await expect(page.locator('#repair-status')).toHaveText('Cancelled: repaired 0 of 2 demos.');
+  const calls = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'repair_demo_cmd').map((c) => c.args.path));
+  expect(calls).toEqual([ONE]);
+});
+
+test('a demo repaired before starts unticked, so Repair Checked writes no second copy of it', async ({ page }) => {
+  await find(page);
+  const ticks = page.locator('#repair-body .repair-tick');
+  await expect(ticks.nth(0)).toBeChecked();
+  await expect(ticks.nth(1)).not.toBeChecked();
+});
+
+test('files that hold no demo or could not be read are named, never called fine', async ({ page }) => {
+  await page.click('#repair-find-btn');
+  await page.waitForFunction(() => typeof window.__finishFind === 'function');
+  await page.evaluate(() => window.__finishFind({
+    demos: [], empty: ['C:\\demos\\zeros.dem'], bad_start: ['C:\\demos\\start.dem'], unread: [{ path: 'C:\\demos\\held.dem', error: 'in use' }],
+  }));
+  await expect(page.locator('#repair-status')).toHaveText('No gap or missing end in the files that could be read. '
+    + '1 file has no demo in it (empty, only zeros, or cut off at the very start), so there is nothing to repair: zeros.dem. '
+    + "1 file doesn't start like a demo, which Repair can't mend: start.dem. Its recording may still be there, so keep it. "
+    + "1 file couldn't be read, so it wasn't checked: held.dem (in use).");
 });

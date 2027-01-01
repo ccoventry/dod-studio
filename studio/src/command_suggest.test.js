@@ -9,6 +9,7 @@ import {
   DEMO_FILTER_LINE_CONTAINS, DEMO_FILTER_WORD_STARTS_WITH,
 } from './command_suggest.js';
 import { DODSTUDIO_NAMES } from './console_commands_data.js';
+import { STRINGS } from './strings.js';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -47,6 +48,7 @@ describe('suggestions (#215)', () => {
     // #1847: the old bob name, whole or begun, lists only its new name.
     expect(suggestions('ds_view_use').map((s) => s.name)).toEqual(['ds_view_follow_cl_bob']);
     expect(acceptSuggestion('ds_view_use_cl_bob 1', 'ds_view_follow_cl_bob')).toBe('ds_view_follow_cl_bob 1');
+    expect(suggestions('ds_hud_hide_vo').map((s) => s.name)).toEqual(['ds_hud_hide_command_menus']);
   });
 
   it('stops at the limit', () => {
@@ -81,17 +83,17 @@ describe('suggestions (#215)', () => {
     }
   });
 
-  it("says when the game drops a name from a demo (#679), in either list, with Seek Between Clips off", () => {
+  it("says when the game drops a name from a demo (#679), in either list, where a batch can't seek", () => {
     for (const scheduled of [false, true]) {
       const note = tierNote('mirv_matte_setcolor', { scheduled, seeks: false });
       expect(note.level).toBe('noop');
       expect(note.text).toContain("'_set'");
-      expect(note.text).toContain('Seek Between Clips is off');
+      expect(note.text).toContain("can't jump to each clip in this game");
     }
     expect(tierNote('kill', { scheduled: true, seeks: false }).text).toContain("'kill'");
   });
 
-  it('says nothing about the demo filter while Seek Between Clips is on: the hook runs both lists', () => {
+  it('says nothing about the demo filter for a batch that seeks: the hook runs both lists', () => {
     for (const scheduled of [false, true]) {
       expect(tierNote('exec', { scheduled })).toBeNull();
       expect(tierNote('exec', { scheduled, seeks: true })).toBeNull();
@@ -149,6 +151,19 @@ describe('typing', () => {
   it('a taken name replaces the first word and keeps the rest', () => {
     expect(acceptSuggestion('mirv_fo', 'mirv_fov')).toBe('mirv_fov ');
     expect(acceptSuggestion('mirv 90', 'mirv_fov')).toBe('mirv_fov 90');
+  });
+});
+
+describe('a command that does nothing in Initial Commands', () => {
+  it('has a reason of its own in the warning', () => {
+    for (const name of NOOP_IN_INIT) expect(STRINGS.CFG.NOOP_REASONS[name], name).toBeTruthy();
+  });
+
+  it('says whose jumps ds_demo_seek_skip_between is for', () => {
+    const { level, text } = tierNote('ds_demo_seek_skip_between', { scheduled: false });
+    expect(level).toBe('noop');
+    expect(text).toContain('jumps you type');
+    expect(tierNote('mirv_movie_filename', { scheduled: false }).text).toContain('sets it before');
   });
 });
 

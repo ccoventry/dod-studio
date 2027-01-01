@@ -10,7 +10,7 @@
 //! builds: the take holds the gap at exactly the speed, every frame after the
 //! ramp matches a 1x take of the same moment, and the sound stays in step.
 //!
-//! Only the hook's batch (Seek Between Clips) can do it: `dem_speed` scales
+//! Only the hook's batch (a seeking one) can do it: `dem_speed` scales
 //! the demo player's clock, and a patched demo played with `playdemo` has
 //! none. A batch that ends up patched keeps its gaps ([`keep_gaps`]).
 
@@ -123,7 +123,7 @@ pub(super) fn sped_up(ramps: &[Ramp], speed: f32, offset: impl Fn(i32) -> f64) -
 /// Takes every ramp out of `jobs`, for a batch that is patched rather than
 /// run by the hook: there `dem_speed` does nothing, so its gaps are kept.
 /// Returns how many ramps came out; the caller says so in the activity log
-/// ([`kept_gaps_message`]).
+/// ([`crate::messages::kill_gaps::kept_at_real_time`]).
 pub fn keep_gaps(jobs: &mut [PatchJob]) -> usize {
     let mut removed = 0;
     for job in jobs.iter_mut() {
@@ -145,17 +145,6 @@ pub fn keep_block_gaps(block: &mut CaptureBlock) {
     if let Some(plan) = &mut block.plan {
         plan.sped_up.clear();
     }
-}
-
-/// The activity log's line for a patched batch that kept `ramps` gaps it
-/// would have fast-forwarded.
-pub fn kept_gaps_message(ramps: usize) -> String {
-    format!(
-        "ℹ️ **Gaps kept at real time** — Fast-forward gaps between kills needs Seek Between \
-         Clips, and this batch is patched, so {ramps} gap{} {} recorded at real time.",
-        if ramps == 1 { "" } else { "s" },
-        if ramps == 1 { "is" } else { "are" }
-    )
 }
 
 #[cfg(test)]
@@ -285,11 +274,5 @@ mod tests {
                 (400, "sys_record_stop".to_string())
             ]
         );
-    }
-
-    #[test]
-    fn the_kept_gaps_line_counts_them() {
-        assert!(kept_gaps_message(1).contains("1 gap is recorded"));
-        assert!(kept_gaps_message(3).contains("3 gaps are recorded"));
     }
 }

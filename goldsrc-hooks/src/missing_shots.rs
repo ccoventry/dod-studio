@@ -103,6 +103,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU64, 
 
 use crate::engine::{self, ClEngineFuncsPartial, ClEntityS, EventHandlerFn, ModelSPartial};
 use crate::names::console_name;
+use crate::plural::plural;
 use crate::setting::Setting;
 
 /// The one switch for every path (see the module docs). Registered in
@@ -909,9 +910,10 @@ fn stand_in(slot: usize, entity: &ClEntityS, weapon: Option<usize>, held: *mut M
 pub fn status_line() -> Option<String> {
     let played = PLAYED.load(Ordering::Relaxed);
     (WANTED.load(Ordering::Relaxed) || played != 0).then(|| {
+        let had_event = HAD_EVENT.load(Ordering::Relaxed);
         format!(
-            "missing gunshots: {played} played, {} rounds had their own event, {} skipped (weapon not known)",
-            HAD_EVENT.load(Ordering::Relaxed),
+            "missing gunshots: {played} played, {had_event} {} own event, {} skipped (weapon not known)",
+            plural(had_event, "round had its", "rounds had their"),
             UNKNOWN_WEAPON.load(Ordering::Relaxed),
         )
     })

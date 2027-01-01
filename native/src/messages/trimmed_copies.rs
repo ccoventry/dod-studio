@@ -1,6 +1,12 @@
-//! Errors of the trimmed copy cache (`patch/trimmed_copies.rs`).
+//! Errors and activity-log lines of the trimmed copy cache
+//! (`patch/trimmed_copies.rs`).
 
+use crate::patch::entity_trim::{Tier, Trimmed};
+use crate::patch::trimmed_copies::Engine;
+use crate::utils::plural::{counted, plural};
 use std::fmt::Display;
+use std::path::Path;
+use std::time::Duration;
 
 /// The trimmed copy could not be saved.
 pub fn could_not_be_saved(path: impl Display, err: impl Display) -> String {
@@ -63,9 +69,37 @@ pub fn damaged_over(peak: u32, repairable: bool) -> String {
     )
 }
 
+/// A copy was just made, `took` after it started.
+pub fn made(
+    demo: impl Display,
+    engine: &Engine,
+    t: &Trimmed,
+    path: &Path,
+    took: Duration,
+) -> String {
+    let sprites = t.count_of(Tier::Sprite);
+    format!(
+        "✂️ **Trimmed copy** — `{demo}` has up to {} entities in one snapshot, and the {} engine closes at more than {}. \
+         The game plays a copy with {} left out of every snapshot (up to {} now): \
+         {} invisible, {sprites} {} (fog and glows), {} far from where anyone played. \
+         Saved as `{}` in {:.1} s; the original is unchanged.",
+        t.peak_before,
+        engine.name(),
+        engine.limit,
+        counted(t.dropped.len(), "static entity", "static entities"),
+        t.peak_after,
+        t.count_of(Tier::Invisible),
+        plural(sprites, "sprite", "sprites"),
+        counted(t.count_of(Tier::Decoration), "decoration", "decorations"),
+        path.display(),
+        took.as_secs_f64()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::patch::entity_trim::Dropped;
 
     #[test]
     fn a_damaged_demos_lines_say_what_was_counted_and_name_repair_only_when_it_helps() {
@@ -85,5 +119,55 @@ mod tests {
              Repair it if it won't open from the game's console. \
              A clip past the cut has nothing to capture."
         );
+    }
+
+    #[test]
+    fn the_made_line_keeps_its_wording() {
+        let dropped = |index, tier| Dropped {
+            index,
+            tier,
+            model: "*1".to_string(),
+            distance_units: 0.0,
+        };
+        let trimmed = Trimmed {
+            bytes: Vec::new(),
+            peak_before: 300,
+            peak_after: 250,
+            dropped: vec![
+                dropped(1, Tier::Invisible),
+                dropped(2, Tier::Sprite),
+                dropped(3, Tier::Sprite),
+                dropped(4, Tier::Decoration),
+            ],
+        };
+        let engine = Engine {
+            limit: 256,
+            maps_dir: None,
+        };
+        assert_eq!(
+            made(
+                "a.dem",
+                &engine,
+                &trimmed,
+                Path::new("a_trimmed.dem"),
+                Duration::from_millis(1540)
+            ),
+            format!(
+                "✂️ **Trimmed copy** — `a.dem` has up to 300 entities in one snapshot, and the {} engine closes at more than 256. The game plays a copy with 4 static entities left out of every snapshot (up to 250 now): 1 invisible, 2 sprites (fog and glows), 1 decoration far from where anyone played. Saved as `a_trimmed.dem` in 1.5 s; the original is unchanged.",
+                engine.name()
+            )
+        );
+        let one = Trimmed {
+            dropped: vec![dropped(2, Tier::Sprite)],
+            ..trimmed
+        };
+        let took = Duration::from_secs(1);
+        let line = made("a.dem", &engine, &one, Path::new("b.dem"), took);
+        for part in [
+            " 1 static entity left out",
+            " 0 invisible, 1 sprite (fog and glows), 0 decorations far",
+        ] {
+            assert!(line.contains(part), "{line}");
+        }
     }
 }

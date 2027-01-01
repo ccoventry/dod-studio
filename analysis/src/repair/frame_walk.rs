@@ -8,6 +8,8 @@
 
 use dod::le::u32_at;
 
+use super::directory::{directory_at_end, follows_a_section_end, lost_directory};
+
 /// The demo header in front of the first frame.
 pub(crate) const DEMO_HEADER_SIZE: usize = 544;
 /// Where the header keeps the directory's offset.
@@ -160,9 +162,9 @@ pub(crate) fn only_zeros_from(bytes: &[u8], at: usize) -> bool {
 }
 
 /// Whether the frame at `at` is one the file's end at `end` cut short: what
-/// is left is less than a frame header or only zeros, or the header has a frame's type and
-/// time and its body runs past `end`. A gap's rubble is not (#1983): its
-/// header does not read, or its body ends before `end`.
+/// is left is less than a frame header or only zeros, or the header has a
+/// frame's type and time and its body runs past `end`. A gap's rubble is not
+/// (#1983): its header does not read, or its body ends before `end`.
 pub(crate) fn cut_short_at(bytes: &[u8], at: usize, end: usize) -> bool {
     if end.saturating_sub(at) < FRAME_HEADER_SIZE || only_zeros_from(bytes, at) {
         return true;
@@ -250,16 +252,20 @@ fn stopped_copy_end(bytes: &[u8]) -> Option<usize> {
 
 /// Where the frames end: at the directory when the header names one inside
 /// the file, else at the end of the file (an unfinalised demo, or a directory
-/// lost with the end of the file). The frames of a copy that stopped at full
-/// size end where its zeros start ([`stopped_copy_end`]), as if the file had
-/// been cut off there, as the analyzer's tolerant parse reads it. Otherwise
-/// the frame the copy stopped in keeps its header and reads with a body of
-/// zeros, which the repair took for a join (#2059).
+/// lost with the end of the file). Damage to those four bytes can name any
+/// place in the recording, so where no directory reads at the address the one
+/// at the end of the file counts, and without that the address is believed
+/// only right behind the frame that closes a recording. The frames of a copy
+/// that stopped at full size end where its zeros start ([`stopped_copy_end`]),
+/// as if the file had been cut off there, as the analyzer's tolerant parse
+/// reads it. Otherwise the frame the copy stopped in keeps its header and reads
+/// with a body of zeros, which the repair took for a join (#2059).
 pub(crate) fn frames_end(bytes: &[u8]) -> usize {
+    let named = || directory_offset(bytes).filter(|&at| at > DEMO_HEADER_SIZE && at <= bytes.len());
     stopped_copy_end(bytes)
-        .or_else(|| {
-            directory_offset(bytes).filter(|&at| at > DEMO_HEADER_SIZE && at <= bytes.len())
-        })
+        .or_else(|| named().filter(|_| !lost_directory(bytes)))
+        .or_else(|| directory_at_end(bytes))
+        .or_else(|| named().filter(|&at| follows_a_section_end(bytes, at)))
         .unwrap_or(bytes.len())
 }
 
@@ -269,17 +275,23 @@ pub(crate) fn frames_end(bytes: &[u8]) -> usize {
 /// the second as entry 1's opening frame, which ends entry 1 at once: the
 /// result parses, and holds 32 frames out of half a million.
 pub(crate) fn entry0_end(bytes: &[u8], end: usize) -> Option<usize> {
+    let mut pos = first_section_end(bytes, end)?;
+    while bytes.get(pos) == Some(&NEXT_SECTION) {
+        match frame_end(bytes, pos, end) {
+            Some(next) => pos = next,
+            None => break,
+        }
+    }
+    Some(pos)
+}
+
+/// The end of the first `NextSection` frame.
+pub(crate) fn first_section_end(bytes: &[u8], end: usize) -> Option<usize> {
     let mut pos = DEMO_HEADER_SIZE;
     loop {
         let t = *bytes.get(pos)?;
         pos = frame_end(bytes, pos, end)?;
         if t == NEXT_SECTION {
-            while bytes.get(pos) == Some(&NEXT_SECTION) {
-                match frame_end(bytes, pos, end) {
-                    Some(next) => pos = next,
-                    None => break,
-                }
-            }
             return Some(pos);
         }
     }

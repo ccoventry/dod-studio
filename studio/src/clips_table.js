@@ -7,6 +7,7 @@
 import { el } from './shell_nodes.js';
 import { clipRow } from './clip_row.js';
 import { caretOf } from './clip_details.js';
+import { isTypedOn, settleNumberCaret } from './redraw_focus.js';
 import { shiftTickStreaks } from './streak_range_tick.js';
 import { STRINGS } from './strings.js';
 
@@ -90,10 +91,12 @@ export function createClipsTable(list, { details, same, onTick, onAction, onMenu
     const box = document.activeElement;
     const inList = list.contains(box);
     const caret = inList ? caretOf(box) : null;
+    const typed = inList && isTypedOn(box);
     move();
     if (!inList || box === document.activeElement || !list.contains(box)) return;
     box.focus({ preventScroll: true });
     if (caret) box.setSelectionRange(...caret);
+    if (box.type === 'number') settleNumberCaret(box, typed);
   }
 
   /** Draws `clips` in order; `viewOf(clip)` is clip_view.js's. */
@@ -112,7 +115,18 @@ export function createClipsTable(list, { details, same, onTick, onAction, onMenu
     drawn = next;
   }
 
+  /** Opens `streak`'s details, drawn with the next draw(), which must list it, and
+   *  brings its row into sight then. */
+  function openOn(streak) {
+    openStreak = streak;
+    requestAnimationFrame(() => {
+      const row = drawn.get(streak)?.row;
+      row?.scrollIntoView({ block: 'start' });
+      row?.querySelector('.clip-open').focus({ preventScroll: true });
+    });
+  }
+
   list.setAttribute('role', 'list');
   list.setAttribute('aria-label', S.LIST_LABEL);
-  return { draw, openStreak: () => openStreak, close: () => { openStreak = null; } };
+  return { draw, openStreak: () => openStreak, close: () => { openStreak = null; }, openOn };
 }

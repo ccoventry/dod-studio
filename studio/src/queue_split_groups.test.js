@@ -8,12 +8,13 @@ const h = vi.hoisted(() => ({ written: [] }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('./ipc_bridge.js', () => ({
   logFrontendEvent: vi.fn(), splitDemoAuto: async () => ({ written: h.written, left_out: [], cancelled: false }), demoSplitStatus: vi.fn(), demoRepairable: vi.fn(),
+  filesExist: vi.fn(async (paths) => paths.map(() => true)),
 }));
 vi.mock('./split_pane.js', () => ({ SHORT_MAP_SECONDS: 60 }));
 vi.mock('./split_carry.js', async (orig) => ({
   ...(await orig()), matchSplitHighlights: () => ({ carried: [], joined: [], setAside: [], holder: null }), carryReport: () => ({ log: [], toast: null }),
 }));
-vi.mock('./set_aside_work.js', () => ({ applyMatchedWork: () => new Map() }));
+vi.mock('./set_aside_work.js', async (orig) => ({ ...(await orig()), applyMatchedWork: () => new Map() }));
 vi.mock('./take_index.js', () => ({ renameUidsInTakeIndex: vi.fn() }));
 vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
@@ -25,20 +26,22 @@ const { createQueueSplit } = await import('./queue_split.js');
 
 const demo = (name) => ({ path: `C:\\demos\\${name}.dem`, name: `${name}.dem`, file_key: `key-${name}`, streaks: [] });
 
-// `leaveOut` names pieces the scan skips, as it does a file deleted since
-// it was written.
+// `leaveOut` names pieces the scan skips, as it does one queued already, or a
+// file deleted since it was written.
 function make(queued, order, leaveOut = []) {
   const t = { demos: queued, replaceInGroup: vi.fn((gone, piece) => order.push(['replace', gone.name, piece.name])) };
   t.split = createQueueSplit({
     getDemos: () => t.demos,
     removeDemo: (d) => { t.demos = t.demos.filter((x) => x !== d); },
-    // The scan queues the new demos, runs the hook, then its grouping.
-    scan: async (paths, { beforeGrouping }) => {
-      const added = paths.filter((p) => !leaveOut.includes(p)).map((path) => demo(path.replace(/^.*\\|\.dem$/g, '')));
-      t.demos.push(...added);
-      beforeGrouping?.(added);
+    // The scan queues the new demos, runs the hook, then its grouping, and
+    // resolves as queue_scan.js's scanFor does.
+    scan: async (paths, { beforeGrouping, onAdded }) => {
+      const scanned = paths.filter((p) => !leaveOut.includes(p));
+      t.demos.push(...scanned.map((path) => demo(path.replace(/^.*\\|\.dem$/g, ''))));
+      onAdded?.(scanned);
+      beforeGrouping?.([], { cancelled: false });
       order.push('grouping');
-      return true;
+      return { ok: true, cancelled: false, copies: [], added: scanned };
     },
     getTakeIndex: () => ({}),
     refreshQueue: vi.fn(),
@@ -87,12 +90,13 @@ describe('splitting a grouped queued demo', () => {
     expect(t.replaceInGroup).not.toHaveBeenCalled();
   });
 
-  it('touches no group when the first map\'s piece is not among the demos the scan added', async () => {
+  it('touches no group and keeps the row when the first map\'s piece is not in the queue after the scan', async () => {
     const p2 = demo('p2');
     h.written = [{ path: 'C:\\demos\\p2_dod_anzio.dem', index: 0 }];
     const order = [];
     const t = make([p2], order, ['C:\\demos\\p2_dod_anzio.dem']);
-    expect(await t.split.splitQueuedDemo(p2)).toBe(true);
+    expect(await t.split.splitQueuedDemo(p2)).toBe(false);
     expect(t.replaceInGroup).not.toHaveBeenCalled();
+    expect(t.demos).toEqual([p2]);
   });
 });

@@ -123,6 +123,28 @@ describe('the steps before Studio ends (#2206)', () => {
   });
 });
 
+describe('review marks that cannot be saved before an update ends Studio (#2439)', () => {
+  it('stops when the user keeps Studio open, without trying the settings or asking Studio to end', async () => {
+    const app = { ...project(false), flushReviewLibrary: async () => false };
+    expect(await prepareToQuit(app)).toBe(false);
+    expect(app.persistAppSettings).not.toHaveBeenCalled();
+    expect(ipc.drainFrontendLog).not.toHaveBeenCalled();
+    expect(toast.showToast).not.toHaveBeenCalled();
+  });
+
+  it('a settings save that fails after that stops once more, though it had stopped a press before', async () => {
+    const app = { ...project(false), persistAppSettings: async () => ({ failed: true, error: 'disk full' }) };
+    app.flushReviewLibrary = vi.fn(async () => true);
+    const press = createPrepareToQuit(app);
+    expect(await press()).toBe(false);
+    app.flushReviewLibrary.mockResolvedValueOnce(false);
+    expect(await press()).toBe(false);
+    expect(await press()).toBe(false);
+    expect(await press()).toBe(true);
+    expect(toast.showToast).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('a settings save that fails before an update ends Studio (#2206, #2012)', () => {
   const notSaved = (reason) => [
     STRINGS.UPDATE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed(reason)), 'error', 0, { sticky: true },

@@ -82,14 +82,19 @@
 //! - `run_in_background`: `ds_capture_run_in_background`, full speed while
 //!   another window has the foreground (capture without the screen).
 //! - `hlae_window`: `ds_capture_stay_behind`, the game window stays behind
-//!   the user's windows while a batch records.
+//!   the user's windows while a batch records (1), or comes to the front with
+//!   its title bar on (2).
+//! - `capture_window_size`: with that at 2, a game window the user resized
+//!   gets back the size it captures.
+//! - `other_desktop`: a game started on a Windows desktop of its own never
+//!   takes the pointer from the desktop in use; no setting.
 //! - `scoreboard`: the `ds_hud_hide_scoreboard` cvar -- stop a POV demo's
 //!   recorded TAB presses from putting the scoreboard over the shot, without
 //!   editing `ScoreBoard.res`. Full design write-up in
 //!   `docs/goldsrc_scoreboard.md`.
 //! - `voice`: the `ds_sound_mute_voice_commands` cvar -- silence "fire in the
 //!   hole!" and the rest, without overwriting the game's own `.wav` files.
-//! - `voice_menus`: the `ds_hud_hide_voice_menus` cvar -- hide the
+//! - `voice_menus`: the `ds_hud_hide_command_menus` cvar -- hide the
 //!   numbered voice-command menus and the hand-signal command menu a POV
 //!   demo's player opened; and the menu half of `ds_hud_hide_plugin_text`,
 //!   every other `ShowMenu` menu (#342).
@@ -163,8 +168,9 @@
 //!   same reason; `GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX=0` turns it off.
 //! - `demo_directory_reset`: a demo cut off before its end loads after another
 //!   demo, not only as the session's first: `Core.dll`'s directory count read
-//!   starts from 0, not the last demo's count (#1983). Every engine build,
-//!   7561 included. On by default;
+//!   starts from 0, not the last demo's count (#1983). And one with two
+//!   section marks in a row plays past them, up to the cut (#2273). Every
+//!   engine build, 7561 included. On by default;
 //!   `GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET=0` turns it off.
 //! - `demo_old_updates`: `viewdemo` plays through a long stall in a recorder's
 //!   connection, where the server named a packet it no longer had and
@@ -268,11 +274,19 @@
 //!   while the DLL is loaded, since joining a VAC-secured server with it
 //!   loaded is a ban risk (issue #451). `connect local` (`map`) still works;
 //!   `GOLDSRC_HOOKS_ALLOW_CONNECT=1` turns it off.
+//! - `map_model_guard`: leave out a map model that isn't loaded, which crashes
+//!   the game in `client.dll` where DoD draws the map's models (issue #1495).
+//! - `map_name_guard`: answer the spectator panel's question for the map's
+//!   name with no map loaded, which crashes the game in `client.dll` when a
+//!   demo ends by itself (issue #1965).
+//! - `hud_sprite_guard`: skip a HUD sprite the game has already unloaded,
+//!   which crashes it when a demo loads while an objective icon shows (issue
+//!   #2480).
 //! - `restart_guard`: refuse `_restart`, as a change of video mode ends in it:
 //!   the engine would come back in the same process without this DLL and HLAE,
 //!   or crash (issues #2353, #2354).
-//! - `spec_mode_guard`: drop `spec_mode` while no map is loaded, which
-//!   crashes the game in `client.dll` (issue #1965).
+//! - `spec_mode_guard`: drop `spec_mode` while no map is loaded, where there
+//!   is nothing to look at (issue #1965).
 //! - `world_shaders`: the `ds_map_allow_shaders` cvar -- let the 25th
 //!   Anniversary engine draw the world through `platform/gl_shaders` during
 //!   demo playback, which its `sv_allow_shaders` gate otherwise forbids.
@@ -347,6 +361,7 @@ mod batch;
 mod batch_end;
 mod behind_imports;
 mod build_id;
+mod capture_window_size;
 mod center_text;
 mod chat_position;
 mod clan_text;
@@ -417,6 +432,7 @@ mod hltv_fov;
 mod hltv_messages;
 mod hltv_print_fix;
 mod hud_sprite_edges;
+mod hud_sprite_guard;
 mod hud_sprite_lod;
 mod hud_sprites;
 mod hudelement;
@@ -429,6 +445,8 @@ mod lookahead;
 mod map_cfgs;
 mod map_file_leak;
 mod map_light;
+mod map_model_guard;
+mod map_name_guard;
 mod map_old_build;
 mod map_sounds;
 mod map_text;
@@ -445,6 +463,7 @@ mod old_name_notice;
 mod old_names;
 mod old_protocol;
 mod opengl;
+mod other_desktop;
 mod overview_hd;
 mod overview_map;
 mod overview_marker;
@@ -467,6 +486,7 @@ mod player_names;
 mod player_overrides;
 mod player_table;
 mod plugin_text;
+mod plural;
 mod pmove_guard;
 mod position;
 mod pov_crosshair_gap;
@@ -480,6 +500,7 @@ mod review_ask;
 mod review_form;
 mod review_header;
 mod review_in_player;
+mod review_key_places;
 mod review_keys;
 mod review_load;
 mod review_lock;
@@ -580,7 +601,8 @@ fn spec_match_pov_start() -> i32 {
 static TEXTURE_HIRES_ENABLED: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32 {
-    // Before the game opens its window.
+    // Both before the game opens its window.
+    other_desktop::guard_pointer_if_other();
     hlae_window::start_behind_if_asked();
     // First, so the file is there before GameUI reads the main menu.
     if env_flag("GOLDSRC_HOOKS_GAME_MENU", true) {
@@ -606,6 +628,11 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
     // Only frees memory the game never uses again, so on unless asked not to.
     map_file_leak::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_MAP_FILE_LEAK_FIX", true),
+        Ordering::Relaxed,
+    );
+    // A crash fix rather than a capture setting, so on unless asked not to.
+    hud_sprite_guard::ENABLED.store(
+        env_flag("GOLDSRC_HOOKS_HUD_SPRITE_GUARD", true),
         Ordering::Relaxed,
     );
     hull_trace_guard::ENABLED.store(
@@ -662,6 +689,16 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
     // unless asked not to.
     forcehltv_camera::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_FORCEHLTV_CAMERA", true),
+        Ordering::Relaxed,
+    );
+    // A crash fix, so on unless asked not to.
+    map_model_guard::ENABLED.store(
+        env_flag("GOLDSRC_HOOKS_MAP_MODEL_GUARD", true),
+        Ordering::Relaxed,
+    );
+    // A crash fix, so on unless asked not to.
+    map_name_guard::ENABLED.store(
+        env_flag("GOLDSRC_HOOKS_MAP_NAME_GUARD", true),
         Ordering::Relaxed,
     );
     // A crash fix, so on unless asked not to.
@@ -800,6 +837,12 @@ fn install_fixes() {
     hltv_print_fix::install();
     // hw.dll, once; before the first demo, which is the one it may catch.
     demo_damage::install();
+    // Before any map loads; looks at the code itself, so a reloaded
+    // client.dll gets it again.
+    map_model_guard::install();
+    // Before any map loads; asks the entry itself, so a reloaded client.dll
+    // gets it again.
+    map_name_guard::install();
     // Before any map loads, so before the first demo's InitHUD.
     pmove_guard::install();
     // Before any map loads, so before the first HUD sprite is uploaded.
@@ -864,6 +907,18 @@ mod tests {
             "unset GOLDSRC_HOOKS_SPEC_MATCH_POV to run this test"
         );
         assert_eq!(spec_match_pov_start(), anim_fix::LEVEL_OFF);
+    }
+
+    /// Read from the source, as the test below does and for the same reason:
+    /// the game's desktop is looked up before the start-up watch, which hooks
+    /// the modules that take part.
+    #[test]
+    fn the_worker_thread_looks_up_the_desktop_first() {
+        let source = include_str!("lib.rs");
+        let worker = source.split("fn worker_thread(").nth(1).unwrap();
+        let desktop = worker.find("other_desktop::guard_pointer_if_other();");
+        let behind = worker.find("hlae_window::start_behind_if_asked();");
+        assert!(desktop.is_some() && desktop < behind);
     }
 
     /// `worker_thread` is not callable from a test, so its source is read:

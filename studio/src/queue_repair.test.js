@@ -13,6 +13,8 @@ vi.mock('./repair_status.js', () => ({ noteRepairFailed: vi.fn(), noteRepairResu
 vi.mock('./cut_off_demos.js', () => ({ setCutOffRepair: (repair) => { h.cutOffRepair = repair; } }));
 vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
+// Whose marks to use, when a queued copy's differ (queue_marks_question.js).
+vi.mock('./themed_confirm_turn.js', () => ({ confirmInTurn: vi.fn(async () => 'queued'), waitMs: vi.fn() }));
 vi.mock('./queue_progress.js', () => ({
   SPLIT_SHARE: 70, nest: vi.fn(), placed: vi.fn(),
   queueProgress: vi.fn(() => ({ begin: vi.fn(), show: vi.fn(), end: vi.fn(), ms: () => 0 })),
@@ -23,8 +25,9 @@ const { repairDemo, logFrontendEvent } = await import('./ipc_bridge.js');
 const { listen } = await import('@tauri-apps/api/event');
 const { repairThenSplit } = await import('./repair_split.js');
 const { showToast } = await import('./toast.js');
+const { confirmInTurn } = await import('./themed_confirm_turn.js');
 const { queueProgress } = await import('./queue_progress.js');
-const { DEMO_JOB, demoJobOf, holdDemoJobsForRescan } = await import('./queue_demo_jobs.js');
+const { DEMO_JOB, beginDemoJob, beginOutsideRepair, busyRemoveText, demoJobOf, holdDemoJobsForRescan } = await import('./queue_demo_jobs.js');
 const { noteRepairFailed, noteRepairResult } = await import('./repair_status.js');
 const { ALREADY_REPAIRING, repairError } = await import('./repair_error.js');
 const { STRINGS } = await import('./strings.js');
@@ -32,11 +35,11 @@ const { fileNameOf } = await import('./path_display.js');
 
 const damaged = { path: 'C:/demos/damaged.dem', name: 'damaged.dem', streaks: [] };
 
-function queueRepair() {
+function queueRepair(scan = vi.fn()) {
   return createQueueRepair({
     getDemos: () => [damaged],
     removeDemo: vi.fn(),
-    scan: vi.fn(),
+    scan,
     getTakeIndex: () => ({}),
     refreshQueue: vi.fn(),
     renderQueue: vi.fn(),
@@ -73,7 +76,7 @@ describe('repairing a queued demo', () => {
     await createQueueRepair({
       getDemos: () => demos,
       removeDemo: () => demos.splice(0, 1),
-      scan: vi.fn(async () => { demos.push(written); }),
+      scan: vi.fn(async () => { demos.push(written); return { ok: true, cancelled: false, added: [written.path] }; }),
       getTakeIndex: () => ({}),
       refreshQueue: vi.fn(),
       renderQueue: vi.fn(),
@@ -109,6 +112,82 @@ describe('repairing a queued demo', () => {
     job.fail(new Error('test'));
     expect(await repair).toBe(false);
     expect(demoJobOf(damaged)).toBeNull();
+  });
+
+  it('keeps the demo from being removed while its Add its repair runs, and lets it go once that ends (#1735)', async () => {
+    let end;
+    const scan = vi.fn(() => new Promise((resolve) => { end = resolve; }));
+    const adding = queueRepair(scan).addQueuedRepair(damaged, 'C:/demos/damaged_repaired.dem');
+    await vi.waitFor(() => expect(scan).toHaveBeenCalled());
+    expect(demoJobOf(damaged)).toBe(DEMO_JOB.REPAIR);
+    end({ ok: true, cancelled: true, added: [] });
+    expect(await adding).toBe(true);
+    expect(demoJobOf(damaged)).toBeNull();
+  });
+
+  // The game's damaged-demo notice calls repairQueuedDemo directly, past
+  // the row's buttons' check (queue_repair_hint.js isSplitting).
+  it('refuses a repair while a split job of the demo runs, and registers nothing (#1735)', async () => {
+    const endSplit = beginDemoJob(damaged.path, DEMO_JOB.SPLIT);
+    try {
+      expect(await queueRepair().repairQueuedDemo(damaged)).toBe(false);
+      expect(repairDemo).not.toHaveBeenCalled();
+      expect(logFrontendEvent).toHaveBeenCalledWith(expect.stringContaining('damaged.dem not repaired'));
+      // The notice has no bar showing the split, so the refusal toasts too.
+      expect(showToast).toHaveBeenCalledWith(
+        "damaged.dem isn't repaired: it is being split or its maps are being added. Try again once that ends.", 'info', 8000);
+      expect(demoJobOf(damaged)).toBe(DEMO_JOB.SPLIT);
+    } finally {
+      endSplit();
+    }
+    expect(demoJobOf(damaged)).toBeNull();
+  });
+
+  // The backend counts a repair as running only while it writes, and the
+  // notice calls repairQueuedDemo past the row's own check.
+  it("a second repair starts nothing while the first one's scan waits (#1735)", async () => {
+    let end;
+    const scan = vi.fn(() => new Promise((resolve) => { end = resolve; }));
+    repairDemo.mockResolvedValueOnce({ verdict: 'repaired', written: 'C:/demos/damaged_repaired.dem', holes: [], percent_kept: 98, seconds_lost: 1 });
+    const { repairQueuedDemo, repairAndSplitQueuedDemo, addQueuedRepair } = queueRepair(scan);
+    const first = repairQueuedDemo(damaged);
+    await vi.waitFor(() => expect(scan).toHaveBeenCalled());
+    expect(await repairQueuedDemo(damaged)).toBe(ALREADY_REPAIRING);
+    expect(await repairAndSplitQueuedDemo(damaged)).toBe(ALREADY_REPAIRING);
+    expect(await addQueuedRepair(damaged, 'C:/demos/damaged_repaired.dem')).toBe(ALREADY_REPAIRING);
+    expect(repairDemo).toHaveBeenCalledTimes(1);
+    expect(repairThenSplit).not.toHaveBeenCalled();
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenLastCalledWith(STRINGS.REPAIR.alreadyRunningFor('damaged.dem'), 'info', 8000);
+    end({ ok: true, cancelled: true, added: [] });
+    expect(await first).toBe(true);
+    expect(demoJobOf(damaged)).toBeNull();
+  });
+
+  // The Demo Analyzer's or the Damaged Demos tab's: during its split the
+  // backend no longer counts it as running.
+  it('starts nothing while a Repair & Split of the file runs outside the queue', async () => {
+    const endOutside = beginOutsideRepair('c:\\demos\\DAMAGED.dem');
+    const { repairQueuedDemo, repairAndSplitQueuedDemo } = queueRepair();
+    expect(await repairQueuedDemo(damaged)).toBe(ALREADY_REPAIRING);
+    expect(await repairAndSplitQueuedDemo(damaged)).toBe(ALREADY_REPAIRING);
+    expect(repairDemo).not.toHaveBeenCalled();
+    expect(repairThenSplit).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenLastCalledWith(STRINGS.REPAIR.alreadyRunningFor('damaged.dem'), 'info', 8000);
+    endOutside();
+    repairDemo.mockRejectedValueOnce(new Error('test'));
+    await repairQueuedDemo(damaged);
+    expect(repairDemo).toHaveBeenCalledTimes(1);
+  });
+
+  it('names adding its repair in the remove refusal while Add its repair runs (#1735)', async () => {
+    let end;
+    const scan = vi.fn(() => new Promise((resolve) => { end = resolve; }));
+    const adding = queueRepair(scan).addQueuedRepair(damaged, 'C:/demos/damaged_repaired.dem');
+    await vi.waitFor(() => expect(scan).toHaveBeenCalled());
+    expect(busyRemoveText([damaged])).toContain('its repair is added');
+    end({ ok: true, cancelled: true, added: [] });
+    await adding;
   });
 });
 
@@ -151,8 +230,10 @@ describe("Repair & Split onto a piece already in the queue", () => {
     repairThenSplit.mockResolvedValueOnce({ result, written: [first, second], already: there ? [first] : [], leftOut: [] });
     const end = vi.fn();
     queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end, ms: () => 0 });
+    const demos = [original, piece];
+    const scan = vi.fn(async (_paths, { onAdded }) => { demos.push({ path: second.path, streaks: [] }); onAdded([second.path]); return { ok: true, cancelled: false, added: [second.path] }; });
     await createQueueRepair({
-      getDemos: () => [original, piece], removeDemo: vi.fn(), scan: vi.fn(), getTakeIndex: () => ({}),
+      getDemos: () => demos, removeDemo: vi.fn(), scan, getTakeIndex: () => ({}),
       refreshQueue: vi.fn(), renderQueue: vi.fn(),
     }).repairAndSplitQueuedDemo(original);
     expect(own.curation).toBe('Keep');
@@ -162,6 +243,43 @@ describe("Repair & Split onto a piece already in the queue", () => {
     expect(logFrontendEvent.mock.calls.map((c) => c[0])).toContainEqual(expect.stringMatching(
       /cut_repaired_split1_armory\.dem was already in the queue and kept its own Review mark\. The split demo had: Review: Skip; /));
     expect(end.mock.calls.at(-1)[1]).toMatch(there ? /split it into 2; 1 map already split$/ : /: repaired 1 demo and split it into 2$/);
+  });
+});
+
+// The question is asked with both rows still queued (queue_marks_question.js).
+describe("Add its repair onto a queued copy whose marks differ from the original's (#1735)", () => {
+  function setUp() {
+    const player = { player_index: 3, target_player: 'm00cat', steam_id: '76561197972576011' };
+    const kills = [[9000, 90, 'K98'], [9300, 93, 'BAR']];
+    const original = { path: 'C:/demos/cut.dem', tickrate: 100, streaks: [{ ...player, kills, curation: 'Skip' }] };
+    const own = { ...player, kills, curation: 'Keep' };
+    const copy = { path: 'C:/demos/cut_repaired.dem', tickrate: 100, streaks: [own] };
+    const q = { demos: [original, copy] };
+    const { addQueuedRepair } = createQueueRepair({
+      getDemos: () => q.demos, removeDemo: (d) => { q.demos = q.demos.filter((x) => x !== d); },
+      scan: vi.fn(async () => ({ ok: true, cancelled: false, added: [] })),
+      getTakeIndex: () => ({}), refreshQueue: vi.fn(), renderQueue: vi.fn(), copies: { remember: vi.fn() },
+    });
+    return { original, own, copy, q, add: () => addQueuedRepair(original, copy.path) };
+  }
+
+  it("choosing the original's puts its mark on the copy", async () => {
+    const { own, copy, q, add } = setUp();
+    confirmInTurn.mockResolvedValueOnce('original');
+    expect(await add()).toBe(copy);
+    expect(q.demos).toEqual([copy]);
+    expect(own.curation).toBe('Skip');
+    expect(logFrontendEvent.mock.calls.map((c) => c[0])).toContainEqual(expect.stringContaining(
+      "the damaged demo's work replaced the Review mark of cut_repaired.dem, as chosen. It had: Review: Keep"));
+  });
+
+  it('Cancel keeps both rows and says so', async () => {
+    const { original, own, copy, q, add } = setUp();
+    confirmInTurn.mockResolvedValueOnce(false);
+    expect(await add()).toBe(true);
+    expect(q.demos).toEqual([original, copy]);
+    expect(own.curation).toBe('Keep');
+    expect(showToast).toHaveBeenLastCalledWith(STRINGS.COVERED_DEMOS.marksCancelled('cut.dem'), 'warning', 10000);
   });
 });
 

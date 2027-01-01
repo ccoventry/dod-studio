@@ -50,6 +50,46 @@ test('on the Studio tab, Alt + F then ArrowDown moves in File and leaves the que
   await expect(page.locator('#master-demo-table-body tr', { hasText: 'second.dem' })).not.toHaveClass(/table-row-selected/);
 });
 
+for (const [how, open, before] of [
+  ['picked with the keys gives the focus back to where it was before the menu', async (page) => {
+    await page.locator('#add-folder-btn').focus();
+    await page.keyboard.press('Alt+h');
+    await page.locator('#whats-new-menu-btn').focus();
+    await page.keyboard.press('Enter');
+  }, 'add-folder-btn'],
+  ['picked with the keys gives the focus back to Help when it was reached with Tab', async (page) => {
+    await page.locator('#help-menu-btn').focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('ArrowDown');
+    await page.locator('#whats-new-menu-btn').focus();
+    await page.keyboard.press('Enter');
+  }, 'help-menu-btn'],
+  ['picked with Tab and Enter gives the focus back to Help when it was reached with Tab', async (page) => {
+    await page.locator('#help-menu-btn').focus();
+    await page.keyboard.press('Enter');
+    const item = page.locator('#whats-new-menu-btn');
+    await expect.poll(async () => {
+      await page.keyboard.press('Tab');
+      return item.evaluate((el) => el === document.activeElement);
+    }).toBe(true);
+    await page.keyboard.press('Enter');
+  }, 'help-menu-btn'],
+  ['opened with the mouse and closed with Esc leaves no focus ring on Help', async (page) => {
+    await page.locator('#help-menu-btn').click();
+    await page.locator('#whats-new-menu-btn').click();
+  }, ''],
+]) {
+  test(`What's New ${how} (part of #2273)`, async ({ page }) => {
+    await open(page);
+    const modal = page.locator('#whats-new-modal');
+    await expect(modal).toBeVisible();
+    expect(await modal.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(modal).toBeHidden();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.id ?? '')).toBe(before);
+  });
+}
+
 test('Esc closes a menu the keys opened and leaves no focus on its hidden items', async ({ page }) => {
   await page.keyboard.press('Alt+h');
   const help = page.locator('.menu-dropdown[data-menu="help"]');
@@ -179,12 +219,10 @@ test('a dialog that comes up over an open menu takes Esc, and the menu closes', 
   await page.keyboard.press('Alt+h');
   const help = page.locator('.menu-dropdown[data-menu="help"]');
   await expect(help).toHaveClass(/open/);
-  await page.evaluate(() => { document.querySelector('#about-modal').style.display = 'flex'; });
-  await page.evaluate(() => {
-    window.__escSeen = 0;
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.__escSeen += 1; });
-  });
+  const about = page.locator('#about-modal');
+  await about.evaluate((el) => { el.style.display = 'flex'; });
   await page.keyboard.press('Escape');
   await expect(help).not.toHaveClass(/open/);
-  expect(await page.evaluate(() => window.__escSeen)).toBe(1);
+  // One press for both: kept by the menu, it would leave the dialog open.
+  await expect(about).toBeHidden();
 });

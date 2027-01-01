@@ -5,12 +5,15 @@
 // so the two can't disagree. Render is this page's: it renders the ticked clips that are
 // captured already.
 
+import { askForMissing, asksFor, missingFor, refreshMissing } from './capture_needs.js';
 import { button, el, find, icon, panelOf } from './shell_nodes.js';
+import { isCaptureBusy, isCaptureStarting } from './capture_pane.js';
 import { capturedBefore, RUN, runState, waitingText } from './clips_page_logic.js';
 import { hasExportDir, isRenderBatchRunning, renderJobs } from './render_pane.js';
 import { JOB_STATUS } from './render_jobs.js';
 import { STRINGS } from './strings.js';
 import { placesNow } from './place_names.js';
+import { onSetupRead } from './setup_shared.js';
 
 const S = STRINGS.CLIPS_PAGE;
 const DOWN_ICON = 'M7 10l5 5 5-5';
@@ -90,8 +93,15 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
 
   function press() {
     if (main.getAttribute('aria-disabled') === 'true') return;
-    if (renderOnly) render(toRender());
-    else find('#start-capture-btn').click();
+    const { mode, count: clips } = state();
+    // It asks for itself (clips_page.js).
+    if (renderOnly) return render(toRender());
+    askForMissing({
+      mode, label: S.runNow(MODES[mode].label, clips),
+      notReady: captureReason,
+      run: () => find('#start-capture-btn').click(),
+      onlyCapture: () => { pick(RUN.CAPTURE); find('#start-capture-btn').click(); },
+    });
   }
 
   /** Why Start Capture Batch is off, in its own words. */
@@ -99,41 +109,53 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
     const start = find('#start-capture-btn');
     if (!start.disabled) return '';
     if (!find('#cancel-batch-btn').disabled) return S.RUNNING;
+    // As the clip's own menu says it (clip_menu.js).
+    if (isCaptureBusy() && !isCaptureStarting()) return S.ENDING;
     if (!getTicked().length) return S.TICK_FIRST;
     return find('#disk-space-warning-banner').textContent || S.CHECKING;
   }
 
+  /** What the button does now. What is missing doesn't stop a press, which asks for it. */
+  function state() {
+    const ticked = getTicked().length;
+    const canAsk = (mode) => missingFor(mode).length > 0;
+    const mode = rendersAfter() ? RUN.CAPTURE_AND_RENDER : RUN.CAPTURE;
+    const idle = ticked > 0 && !isCaptureBusy();
+    return runState({
+      renderOnly, rendersAfter: rendersAfter(), ticked, toRender: toRender().length,
+      needsScan: getTicked().some((clip) => viewOf(clip).needsScan),
+      captureReason: idle && canAsk(mode) ? '' : captureReason(),
+      renderReason: hasExportDir() || canAsk(RUN.RENDER) ? '' : placesNow(STRINGS.RENDER.START_RENDER_NO_EXPORT_DIR_TITLE),
+    });
+  }
+
   function refresh() {
+    refreshMissing();
     const ticked = getTicked().length;
     const takes = toRender();
     const renders = takes.length;
-    const state = runState({
-      renderOnly, rendersAfter: rendersAfter(), ticked, toRender: renders,
-      needsScan: getTicked().some((clip) => viewOf(clip).needsScan),
-      captureReason: captureReason(),
-      renderReason: hasExportDir() ? '' : placesNow(STRINGS.RENDER.START_RENDER_NO_EXPORT_DIR_TITLE),
-    });
-    holder.dataset.mode = state.mode;
-    label.textContent = MODES[state.mode].label;
-    count.textContent = state.count;
-    const twice = state.mode === RUN.RENDER ? 0 : capturedBefore(getTicked());
+    const now = state();
+    holder.dataset.mode = now.mode;
+    label.textContent = MODES[now.mode].label;
+    count.textContent = now.count;
+    const twice = now.mode === RUN.RENDER ? 0 : capturedBefore(getTicked());
     again.textContent = twice ? S.runAgain(twice) : '';
-    againText.textContent = twice ? S.capturesAgain(twice, state.count) : '';
+    againText.textContent = twice ? S.capturesAgain(twice, now.count) : '';
     againText.hidden = !twice;
-    main.setAttribute('aria-label', S.runLabel(MODES[state.mode].label, state.count, twice));
+    main.setAttribute('aria-label', S.runLabel(MODES[now.mode].label, now.count, twice));
     // Greyed but still there for the keyboard and its tooltip, which says why.
-    main.setAttribute('aria-disabled', String(!!state.reason));
-    main.title = state.reason || [MODES[state.mode].text, againText.textContent].filter(Boolean).join(' ');
+    main.setAttribute('aria-disabled', String(!!now.reason));
+    main.title = now.reason || [MODES[now.mode].text, againText.textContent, asksFor(now.mode)].filter(Boolean).join(' ');
     choices.forEach(({ mode, choice, number }) => {
-      choice.setAttribute('aria-pressed', String(mode === state.mode));
+      choice.setAttribute('aria-pressed', String(mode === now.mode));
       number.textContent = mode === RUN.RENDER ? renders : ticked;
     });
     earlyBox.checked = find(WHILE_CAPTURING).checked;
-    early.hidden = state.mode !== RUN.CAPTURE_AND_RENDER;
+    early.hidden = now.mode !== RUN.CAPTURE_AND_RENDER;
     const asked = new Set(renderOnly ? takes.map((take) => take.key) : []);
     const others = renderJobs().filter((job) => job.status === JOB_STATUS.QUEUED && !asked.has(job.take_key));
     waiting.textContent = waitingText({
-      mode: state.mode, waiting: new Set(others.map((job) => job.take_folder)).size,
+      mode: now.mode, waiting: new Set(others.map((job) => job.take_folder)).size,
       running: isRenderBatchRunning(), whileCapturing: find(WHILE_CAPTURING).checked,
     });
     waiting.hidden = !waiting.textContent;
@@ -148,7 +170,9 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
   const outside = (e) => { if (!holder.contains(e.target)) open(false); };
   document.addEventListener('pointerdown', outside, true);
   holder.addEventListener('focusout', (e) => { if (e.relatedTarget && !holder.contains(e.relatedTarget)) open(false); });
+  const stopSetup = onSetupRead(refresh);
   undo.push(() => {
+    stopSetup();
     observer.disconnect();
     settings.forEach((control) => control.removeEventListener('change', refresh));
     document.removeEventListener('pointerdown', outside, true);

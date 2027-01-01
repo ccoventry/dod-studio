@@ -1,6 +1,7 @@
 // messages/capture.rs
 // Activity-log lines and status texts of the capture batch's Tauri layer
-// (`capture_manager.rs`, `capture_room_manager.rs`): the take check after a
+// (`capture_manager.rs`, `capture_batch_cmd.rs`, `capture_guards.rs`,
+// `capture_room_manager.rs`): the take check after a
 // batch, the batch start-up failures and render-while-capturing (#237). Each
 // function returns the text only; the caller still decides where it goes.
 
@@ -210,7 +211,17 @@ pub fn take_verify_block_line(
     format!("[take-verify] {take_key} captured={captured} renderable={renderable} at {folder}")
 }
 
-// ── capture_manager.rs: batch start-up ───────────────────────────────────
+// ── capture_batch_cmd.rs, capture_guards.rs, capture_manager.rs: start-up ─
+
+/// The user pressed Cancel on a capture batch.
+pub fn cancel_requested(is_running: bool) -> String {
+    format!("[capture] Cancel requested (is_running={is_running})")
+}
+
+/// A batch refused before it started, with the error the user is shown.
+pub fn batch_refused(why: &str) -> String {
+    format!("**Capture batch refused:** {why}")
+}
 
 /// A `[capture]` line carrying an error that stopped the batch.
 pub fn capture_error_line(err: impl Display) -> String {
@@ -234,6 +245,60 @@ pub const STATUS_CANCELLED: &str = "Cancelled";
 pub fn batch_not_started_line(status: impl Display) -> String {
     format!("⚠️ **Batch not started** — {status}")
 }
+
+/// Every capture batch needs DoD Studio's hook DLL, and none was found
+/// (`capture_guards::require_hook_dll`). `file` and `folder` name where it
+/// was looked for. `dev_build` (a build made from the source tree, which
+/// uses Configuration's override) picks the fix: build the DLL there,
+/// reinstall otherwise.
+pub fn hook_dll_missing(file: impl Display, folder: impl Display, dev_build: bool) -> String {
+    hook_dll_missing_for(
+        "DoD Studio doesn't capture without it: clips would miss its fixes to the game",
+        file,
+        folder,
+        dev_build,
+    )
+}
+
+/// An Initial or Scheduled Command of `len` bytes doesn't fit a demo's frame.
+pub fn command_too_long(command: impl Display, len: usize, max: usize) -> String {
+    format!(
+        "\"{command}\" is {len} bytes — Initial and Scheduled Commands must be under {max} bytes each to fit in a demo. Split it into shorter commands."
+    )
+}
+
+pub fn command_not_allowed(command: impl Display, cvar: impl Display) -> String {
+    format!(
+        "\"{command}\" is not allowed in Initial or Scheduled Commands — {cvar} is controlled entirely by the app."
+    )
+}
+
+pub fn command_not_allowed_scheduled(command: impl Display, cvar: impl Display) -> String {
+    format!(
+        "\"{command}\" is not allowed in Scheduled Commands — {cvar} must not change mid-demo; set it in Initial Commands instead."
+    )
+}
+
+/// A missing hook DLL's text for any feature that needs it: where it was
+/// looked for, `needs` (what goes without it) and the fix for the kind of
+/// build, so Start Capture Batch, Watch in Game, Launch Preview and Review
+/// highlights say the same thing about the same file.
+pub fn hook_dll_missing_for(
+    needs: impl Display,
+    file: impl Display,
+    folder: impl Display,
+    dev_build: bool,
+) -> String {
+    let fix = if dev_build {
+        "Build it with cargo build -p goldsrc-hooks --release --target i686-pc-windows-msvc --lib, then pick it in Configuration > Paths > GoldSrc Hooks DLL."
+    } else {
+        "Run the DoD Studio installer again to put it back, or, if your antivirus moved it to quarantine and your installer came from the Releases page, restore it from your antivirus's quarantine."
+    };
+    format!("DoD Studio's hook DLL, {file}, isn't in {folder}, and {needs}. {fix}")
+}
+
+/// The folder `hook_dll_missing` names when Studio can't tell its own.
+pub const HOOK_DLL_FOLDER_UNKNOWN: &str = "DoD Studio's install folder";
 
 /// A seeking batch fell back to patching the demos.
 pub fn batch_patched_instead_of_seeking(why: impl Display) -> String {
@@ -460,7 +525,7 @@ pub fn room_hold_short_before_kept(short: impl Display) -> String {
 /// A clip never settled into a take.
 pub fn room_clip_did_not_settle(clip: usize, folder: impl Display) -> String {
     format!(
-        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take to render; left for after the batch"
+        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take to render; any take there is left for the Render tab"
     )
 }
 
@@ -667,7 +732,15 @@ pub const ROOM_NO_DRIVE_HINT: &str = "; no capture drive had room for it, so fre
 /// The batch stops before a clip because there is no room.
 pub fn room_stopping_batch(clip: usize, why: impl Display) -> String {
     format!(
-        "[render-while-capturing] Stopping the batch before clip {clip}: {why}. The clips recorded so far are kept."
+        "[render-while-capturing] Stopping the batch before clip {clip}: {why}. The clips captured so far are kept."
+    )
+}
+
+/// What a hold that gives up adds about the partial takes on its drive.
+pub fn room_partial_takes_note(size: impl Display, count: usize) -> String {
+    format!(
+        " ({size} of the drive is {} kept for you to check, which Studio never deletes)",
+        counted(count, "partial take", "partial takes")
     )
 }
 
@@ -845,5 +918,49 @@ mod tests {
                 .starts_with("None of the batch's 4 clips has a planned size, so")
         );
         assert_eq!(room_unplanned_clips("x"), "[render-while-capturing] x");
+    }
+
+    /// A batch without the hook DLL names the file, the folder and the fix
+    /// for the kind of build.
+    #[test]
+    fn the_missing_hook_dll_refusal_names_the_file_the_folder_and_the_fix() {
+        let installed = hook_dll_missing(
+            "dodstudio_goldsrc_hooks.dll",
+            "C:/Studio/goldsrc-hooks",
+            false,
+        );
+        assert_eq!(
+            installed,
+            "DoD Studio's hook DLL, dodstudio_goldsrc_hooks.dll, isn't in C:/Studio/goldsrc-hooks, and DoD Studio doesn't capture without it: clips would miss its fixes to the game. Run the DoD Studio installer again to put it back, or, if your antivirus moved it to quarantine and your installer came from the Releases page, restore it from your antivirus's quarantine."
+        );
+        let dev = hook_dll_missing("dodstudio_goldsrc_hooks.dll", "D:/repo/target", true);
+        assert!(dev.contains("isn't in D:/repo/target"));
+        assert!(dev.ends_with(
+            "Build it with cargo build -p goldsrc-hooks --release --target i686-pc-windows-msvc --lib, then pick it in Configuration > Paths > GoldSrc Hooks DLL."
+        ));
+    }
+
+    #[test]
+    fn cancel_and_refusal_lines_keep_their_wording() {
+        assert_eq!(
+            cancel_requested(true),
+            "[capture] Cancel requested (is_running=true)"
+        );
+        assert_eq!(
+            batch_refused("no room"),
+            "**Capture batch refused:** no room"
+        );
+    }
+
+    #[test]
+    fn the_partial_takes_note_counts_them() {
+        assert_eq!(
+            room_partial_takes_note("3.0 GB", 1),
+            " (3.0 GB of the drive is 1 partial take kept for you to check, which Studio never deletes)"
+        );
+        assert_eq!(
+            room_partial_takes_note("3.0 GB", 2),
+            " (3.0 GB of the drive is 2 partial takes kept for you to check, which Studio never deletes)"
+        );
     }
 }

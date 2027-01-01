@@ -62,7 +62,7 @@ describe('settling the missing demos of a review', () => {
     const a = gone('a.dem');
     const { app, settle } = setUp([a], [C.LOCATE]);
     const result = await settle([a]);
-    expect(app.locateDemoByHand).toHaveBeenCalledWith(a);
+    expect(app.locateDemoByHand).toHaveBeenCalledWith(a, { forReview: true });
     expect(result).toEqual({ ok: true, touched: true, dropped: new Set() });
   });
 
@@ -78,7 +78,7 @@ describe('settling the missing demos of a review', () => {
     const a = gone('a.dem', { foundAt: 'C:/demos/sub/a.dem' });
     const { app, settle } = setUp([a], [C.USE_FOUND]);
     const result = await settle([a]);
-    expect(app.useFoundCopies).toHaveBeenCalledWith([a]);
+    expect(app.useFoundCopies).toHaveBeenCalledWith([a], { forReview: true });
     expect(result.ok).toBe(true);
     expect(result.dropped.size).toBe(0);
   });

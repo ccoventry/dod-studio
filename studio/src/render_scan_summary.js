@@ -39,14 +39,28 @@ export function scanFailureMessage(err) {
  * `{ toast, level, status }` for a finished scan. Nothing found and nothing
  * changed says no takes were detected; a queued render dropped because its
  * take folder is gone is a warning, since that render won't happen now.
+ * Clips left out because a capture still records them are said after the
+ * rest, so nobody looks for them in the list.
  */
 export function scanMergeMessage(summary) {
   const R = STRINGS.RENDER;
-  const { total = 0, added = 0, refreshed = 0, gone = 0, gone_queued: goneQueued = 0 } = summary || {};
+  const { recording = 0 } = summary || {};
+  const changes = scanChangesMessage(summary);
+  if (recording === 0) return changes;
+  const still = R.scanStillRecording(recording);
+  // "No render takes detected" would be wrong: there is one, not done yet.
+  const foundNone = changes.toast === R.NO_RENDER_TAKES_DETECTED;
+  return { ...changes, toast: foundNone ? still : `${changes.toast} ${still}` };
+}
+
+function scanChangesMessage(summary) {
+  const R = STRINGS.RENDER;
+  const { total = 0, added = 0, refreshed = 0, gone = 0, gone_queued: goneQueued = 0, out_of_reach: outOfReach = 0 } = summary || {};
   const parts = [];
   if (added > 0) parts.push(R.scanNewTakes(added));
   if (refreshed > 0) parts.push(R.scanRefreshed(refreshed));
   if (gone > 0) parts.push(R.scanGone(gone, goneQueued));
+  if (outOfReach > 0) parts.push(R.scanOutOfReach(outOfReach));
 
   if (parts.length === 0) {
     if (total === 0) {

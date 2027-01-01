@@ -114,11 +114,36 @@ describe('confirmCutOffDemos (#1983)', () => {
     expect(log.mock.calls.some(([l]) => l.includes('not repaired'))).toBe(false);
   });
 
-  it('a repair turned away because one started elsewhere runs is one not repaired', async () => {
-    const repair = vi.fn().mockResolvedValue(ALREADY_REPAIRING);
-    const { result, log } = run([CUT], { found: [CUT], answer: 'repair', repair });
-    expect([...(await result).repaired]).toEqual([]);
-    expect(log).toHaveBeenCalledWith('[repair] before a capture batch: not repaired, captured as it is, up to the cut: cut_match.dem');
+  it('a demo being repaired elsewhere stops it, saying so, and is not played unrepaired (#2618)', async () => {
+    const copy = { path: 'C:/demos/cut_two_repaired.dem' };
+    const repair = vi.fn(async (demo) => (demo.path === CUT ? ALREADY_REPAIRING : copy));
+    const { result, log } = run([CUT, CUT2], { found: [CUT, CUT2], answer: 'repair', repair });
+    const out = await result;
+    expect(out).toMatchObject({ go: false, tried: true, cancelled: false, split: [], elsewhere: ['cut_match.dem'] });
+    expect([...out.repaired]).toEqual([[CUT2, copy]]);
+    const line = 'Not started: cut_match.dem is already being repaired. Once that repair ends, press Add its repair or Add its maps if its row offers one. Check the queue and start again.';
+    expect(cutOffStopLine(out, false)).toBe(line);
+    expect(log).toHaveBeenCalledWith(`[repair] before a capture batch: ${line}`);
+    expect(log.mock.calls.some(([l]) => /not repaired|going on with the checks/.test(l))).toBe(false);
+    expect(R.cutOffRepairedElsewhere(['a.dem', 'b.dem'], true)).toBe('Not launched: a.dem, b.dem are already being repaired. Once that repair ends, press Add its repair or Add its maps if their rows offer one. Check the queue and launch again.');
+  });
+
+  it('the stop line names a demo split meanwhile and one repaired elsewhere (#2618)', () => {
+    expect(cutOffStopLine({ split: ['a.dem'], elsewhere: ['b.dem'] }, false))
+      .toBe(`${R.cutOffSplitWhileWaiting(['a.dem'], false)} ${R.cutOffRepairedElsewhere(['b.dem'], false)}`);
+    expect(cutOffStopLine({ split: [], elsewhere: [] }, false)).toBe(null);
+  });
+
+  it('a row repair it waited on that was turned away for one elsewhere stops it too (#2618)', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const rowJob = runRepairJob({ path: CUT }, async () => { await gate; return ALREADY_REPAIRING; }, null, 'repairSplit');
+    const repair = vi.fn();
+    const confirm = vi.fn().mockResolvedValue('repair');
+    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue(cutOff(CUT)), confirm, log: vi.fn(), repair, onRepair: () => release() });
+    await rowJob;
+    expect(repair).not.toHaveBeenCalled();
+    expect(out).toMatchObject({ go: false, split: [], elsewhere: ['cut_match.dem'] });
   });
 
   it('Repair first runs as the path\'s one repair job: one already running is waited on, not started again', async () => {
@@ -204,6 +229,16 @@ describe('confirmCutOffDemos (#1983)', () => {
     const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue(cutOff(CUT)), confirm, log: vi.fn(), repair });
     expect(repair).not.toHaveBeenCalled();
     expect(out).toMatchObject({ go: false, tried: true, cancelled: false, split: ['cut_match.dem'] });
+  });
+
+  it('a row repair turned away while the ask was open is tried again: the one elsewhere can be over (#2618)', async () => {
+    const copy = { path: 'C:/demos/cut_match_repaired.dem' };
+    const confirm = vi.fn(async () => { await runRepairJob({ path: CUT }, async () => ALREADY_REPAIRING); return 'repair'; });
+    const repair = vi.fn().mockResolvedValue(copy);
+    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue(cutOff(CUT)), confirm, log: vi.fn(), repair });
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(out).toMatchObject({ go: true, elsewhere: [] });
+    expect([...out.repaired]).toEqual([[CUT, copy]]);
   });
 
   it('a repair that ended before the ask opened is not taken: the demo is repaired as asked (#2046)', async () => {
@@ -341,6 +376,12 @@ describe('picksLostByRepair (#1983)', () => {
   it('names a demo whose repaired copy is not in the queue', () => {
     const before = [picks(CUT, 2), picks(WHOLE, 1)];
     expect(picksLostByRepair(before, [picks(WHOLE, 1)], new Map([[CUT, null]]))).toEqual([{ name: 'cut_match.dem', missing: true, count: 2 }]);
+  });
+
+  it('names a demo whose copy is not in the queue though its cut-off original still is (its scan was cancelled, #1735)', () => {
+    const before = [picks(CUT, 2), picks(WHOLE, 1)];
+    const after = [picks(CUT, 2), picks(WHOLE, 1)];
+    expect(picksLostByRepair(before, after, new Map([[CUT, null]]))).toEqual([{ name: 'cut_match.dem', missing: true, count: 2 }]);
   });
 
   it('leaves out demos Repair first did not repair: a pick taken off meanwhile is the user\'s', () => {

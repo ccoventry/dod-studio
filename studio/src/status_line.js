@@ -27,13 +27,19 @@ export function saidElsewhere(el) {
   if (el?.dataset) el.dataset.saidElsewhere = el.textContent;
 }
 
-/** Whether `el` says nothing but what it was marked with. */
-export const isSaidElsewhere = (el) => !el.textContent || el.dataset.saidElsewhere === el.textContent;
+/** Whether `el` says nothing but what it was marked with, which may have been before the
+ *  new look came on and renamed the places in it. */
+export const isSaidElsewhere = (el) => !el.textContent || placesNow(el.dataset.saidElsewhere) === el.textContent;
+
+const asShown = (text) => placesNow(uiStatusText(text));
+
+/** Whether `el` still says the `text` that setStatusLine gave it. */
+export const isSaying = (el, text) => !!el && placesNow(el.textContent) === asShown(text);
 
 /** Shows `text` in `el`, with the whole of it on hover in case it's clamped. */
 export function setStatusLine(el, text) {
   if (!el) return;
-  const shown = placesNow(uiStatusText(text));
+  const shown = asShown(text);
   el.textContent = shown;
   el.title = shown;
 }
