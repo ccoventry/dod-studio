@@ -19,14 +19,15 @@
 //! So once the client has a new carrier, every other one on the list goes, as
 //! the client ends an effect itself: `die` -1, off the active list and onto the
 //! free one. They draw the same models at the same places, so a solid one looks
-//! the same with them or without. One with a see-through (additive) texture
-//! would get brighter with each copy; without them it looks as it did before
+//! the same with them or without. A glowing one (additive texture, a lamp's
+//! bulb) got brighter with each copy; without them it looks as it did before
 //! the jump.
 //!
 //! No cvar: a demo played straight through looks and sounds as in the game
-//! alone (#1822), but for a see-through map model in a POV demo that brings
-//! `InitHUD` twice, if a map has one. `GOLDSRC_HOOKS_ENV_MODELS=0` turns it off with the rest of
-//! `env_models`.
+//! alone (#1822). That holds for a POV demo that brings `InitHUD` more than
+//! once as it loads too: the game alone draws the models once there, and so
+//! does this (measured on `solifotw-pb2`). `GOLDSRC_HOOKS_ENV_MODELS=0` turns
+//! it off with the rest of `env_models`.
 
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
