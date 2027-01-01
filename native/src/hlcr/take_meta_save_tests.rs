@@ -319,6 +319,55 @@ fn the_batchs_end_leaves_a_take_file_it_cannot_read() {
     assert_eq!(read_history(&take).len(), 1);
 }
 
+/// What a take's file, or the record kept of it, can hold that this build
+/// can't understand: half a write, and a newer Studio's format.
+fn not_understood(whole: &Path, newer: impl Fn(&mut serde_json::Value)) -> [Vec<u8>; 2] {
+    let bytes = std::fs::read(whole).expect("bytes");
+    let mut json = serde_json::from_slice(&bytes).expect("json");
+    newer(&mut json);
+    let newer = serde_json::to_vec(&json).expect("bytes");
+    [bytes[..bytes.len() / 2].to_vec(), newer]
+}
+
+#[test]
+fn the_batchs_end_leaves_a_take_file_it_cannot_understand() {
+    let (_root, block, take) = block_with_take("end_not_understood");
+    record_render_start(&take, &attempt_at(1, "all")).expect("start");
+    let file = block.join(TAKE_FILE);
+    for bytes in not_understood(&file, |json| json["format"] = (FORMAT + 1).into()) {
+        std::fs::write(&file, &bytes).expect("write");
+        assert!(write_keeping_renders(&block, SessionMeta::new("session_x", 120)).is_err());
+        assert_eq!(std::fs::read(&file).expect("read"), bytes);
+    }
+}
+
+/// The folder is there without its file, as a delete that stopped partway
+/// leaves it: a new file would overrule the record.
+#[test]
+fn no_file_is_started_over_a_kept_record_that_cannot_be_understood() {
+    let store = Scratch::new("take_meta_save_not_understood_store");
+    super::super::take_record::use_store_for_test(store.path());
+    let (_root, block, take) = block_with_take("kept_not_understood");
+    let mut clip = SessionMeta::new("session_x", 120);
+    clip.renders.push(attempt_at(2, "all"));
+    super::super::take_record::keep(&block, &clip).expect("keep");
+    let records = std::fs::read_dir(store.join("session_x")).unwrap();
+    let record = records.flatten().next().expect("the record").path();
+    for bytes in not_understood(&record, |json| json["meta"]["format"] = (FORMAT + 1).into()) {
+        std::fs::write(&record, &bytes).expect("write");
+        assert!(record_render_start(&take, &attempt_at(3, "all")).is_err());
+        assert!(write_keeping_renders(&block, SessionMeta::new("session_x", 120)).is_err());
+        assert!(!block.join(TAKE_FILE).exists());
+        assert_eq!(std::fs::read(&record).expect("read"), bytes);
+    }
+    // Half a partial is what a crash mid-write left: there is no record.
+    let partial = super::super::take_record::partial_path(&record);
+    std::fs::write(partial, b"{ \"block_fol").expect("write");
+    std::fs::remove_file(&record).expect("remove");
+    write_keeping_renders(&block, SessionMeta::new("session_x", 120)).expect("write");
+    assert!(block.join(TAKE_FILE).exists());
+}
+
 /// A delete that stopped partway left the folder without its file, and the
 /// record kept of it can't be read: a new file would overrule the record.
 #[cfg(unix)]

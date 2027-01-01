@@ -129,6 +129,12 @@ impl SessionMeta {
         }
     }
 
+    /// Whether this build can read its format: a newer one's may say what
+    /// this one would lose.
+    pub(super) fn has_known_format(&self) -> bool {
+        (OLDEST_FORMAT..=FORMAT).contains(&self.format)
+    }
+
     /// An AGR take (#450): the same record, plus the mode and the rate the
     /// `.agr` was recorded at, which is the number the Blender page needs.
     pub fn agr(session_id: impl Into<String>, capture_fps: i32, agr_fps: i32) -> Self {
@@ -214,7 +220,8 @@ pub struct RenderAttempt {
 /// keeping the renders its file already lists: a take can be rendered while
 /// the batch runs (#861). Only its own file's: one further up is another
 /// take's. One step to the file's other writers and readers. Fails, writing
-/// nothing, when its file or kept record is there and can't be read.
+/// nothing, when its file or kept record is there and can't be read or
+/// understood.
 pub fn write_keeping_renders(block_folder: &Path, meta: SessionMeta) -> std::io::Result<()> {
     with_file_lock(|| {
         let renders = read_own(block_folder)?
@@ -279,11 +286,11 @@ fn read_file_if_there(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
 
 /// What a clip's block folder says of it by itself: its own file, else the
 /// record kept of it (#1527), never a file further up, which is another
-/// take's. An error is one of the two that is there and can't be read. The
-/// caller holds the file lock.
+/// take's. An error is one of the two that is there and can't be read or
+/// understood. The caller holds the file lock.
 fn read_own(block_folder: &Path) -> std::io::Result<Option<SessionMeta>> {
     match read_file_if_there(&block_folder.join(TAKE_FILE))? {
-        Some(bytes) => Ok(parse(&bytes)),
+        Some(bytes) => parse(&bytes).map(Some).ok_or_else(not_understood),
         None => super::take_record::read_if_there(block_folder),
     }
 }
@@ -292,13 +299,22 @@ fn read_own(block_folder: &Path) -> std::io::Result<Option<SessionMeta>> {
 fn parse(bytes: &[u8]) -> Option<SessionMeta> {
     serde_json::from_slice::<SessionMeta>(bytes)
         .ok()
-        .filter(|meta| (OLDEST_FORMAT..=FORMAT).contains(&meta.format))
+        .filter(SessionMeta::has_known_format)
+}
+
+/// The error of a write that would take the place of a take's file or kept
+/// record this build can't understand.
+pub(super) fn not_understood() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        "the take's dodstudio_take.json, or the record Studio kept of it, is unreadable or from a newer build; left as it is",
+    )
 }
 
 /// The bytes of the partial beside the take file `path`, when it is whole: it
 /// answers for a missing file, since a drive without a journal (exFAT) can
 /// lose the old name to a power cut before the new one is there.
-fn whole_partial(path: &Path) -> Option<Vec<u8>> {
+pub(super) fn whole_partial(path: &Path) -> Option<Vec<u8>> {
     std::fs::read(super::take_record::partial_path(path))
         .ok()
         .filter(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).is_ok())
@@ -446,12 +462,7 @@ fn history_file(take_folder: &Path, dirs: &[PathBuf]) -> Option<(HistoryTarget, 
             Ok(None) => continue,
             Err(_) => return None,
         };
-        return match serde_json::from_slice::<SessionMeta>(&bytes) {
-            Ok(meta) if (OLDEST_FORMAT..=FORMAT).contains(&meta.format) => {
-                Some((HistoryTarget::File(candidate), meta))
-            }
-            _ => None,
-        };
+        return parse(&bytes).map(|meta| (HistoryTarget::File(candidate), meta));
     }
     let block = super::take_record::block_folder_of(take_folder)?;
     match super::take_record::read_if_there(block) {
@@ -853,10 +864,7 @@ fn update_file(
 ) -> std::io::Result<()> {
     let _guard = lock_or_recover(&TAKE_FILES);
     let Some((target, mut meta)) = history_file(take_folder, dirs) else {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "the take's dodstudio_take.json, or the record Studio kept of it, is unreadable or from a newer build; left as it is",
-        ));
+        return Err(not_understood());
     };
     meta.format = FORMAT;
     let record_dir = match &target {
