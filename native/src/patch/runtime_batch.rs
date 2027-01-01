@@ -333,13 +333,13 @@ pub fn batch_file_playing(
 /// for a 21-minute HLTV demo, measured). Sent ahead of [`start_lines`],
 /// which wait for the game (`game_handoff`), so the game holds the user's
 /// screen and mouse for as short a time as it can. With `keep_game_behind`
-/// off the game stays in front, and the setting goes to 0 in case a game left
-/// from an earlier batch (#666) still has it on.
+/// off the game stays in front; the setting is sent then too, as a game left
+/// from an earlier batch (#666) can still have it on.
 pub fn early_lines(keep_game_behind: bool) -> Vec<String> {
-    use crate::patch::builder::{RUN_IN_BACKGROUND, STAY_BEHIND};
+    use crate::patch::builder::{RUN_IN_BACKGROUND, stay_behind_line};
     let mut lines = vec![
         format!("{RUN_IN_BACKGROUND} 1"),
-        format!("{STAY_BEHIND} {}", u8::from(keep_game_behind)),
+        stay_behind_line(keep_game_behind),
     ];
     if keep_game_behind {
         lines.push(format!("{BATCH_COMMAND} away"));
@@ -768,7 +768,7 @@ mod tests {
         );
         assert_eq!(
             early_lines(false),
-            ["ds_capture_run_in_background 1", "ds_capture_stay_behind 0"]
+            ["ds_capture_run_in_background 1", "ds_capture_stay_behind 2"]
         );
         let mut batch = RuntimeBatch {
             file: PathBuf::from("C:/x y/b.txt"),

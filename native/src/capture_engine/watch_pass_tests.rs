@@ -132,6 +132,7 @@ impl Rig {
                 hook_runs_batch: false,
                 clip_waits: ClipWaits::Planned(&self.no_lengths),
                 reuse_game: None,
+                keep_game_behind: true,
                 marker_rx: &self.marker_rx,
                 log_path: &self.log_path,
                 log_len_before_launch: 0,

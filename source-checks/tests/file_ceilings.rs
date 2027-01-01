@@ -75,8 +75,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // each grew within the 2341 it shared with the other.
     ("studio/src-tauri/src/capture_manager.rs", 2354),
     // The batch's poll loop and nothing else. Lowered from 1048 to its size
-    // plus 3% once the stall check moved to stall.rs.
-    ("native/src/capture_engine/watch.rs", 998),
+    // plus 3% once the stall check moved to stall.rs. Raised to 1004 for the
+    // setting that says how an open game is left (part of #2273; the lines are
+    // `batch_reuse::leave_lines`).
+    ("native/src/capture_engine/watch.rs", 1004),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022

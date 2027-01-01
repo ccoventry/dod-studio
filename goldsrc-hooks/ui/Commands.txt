@@ -192,8 +192,8 @@ CAPTURE
       Run the commands in a schedule file at their demo times, from the hook (#434, R&D).
   ds_capture_run_in_background 0/1
       Run at full speed while another window is in front, so a capture batch doesn't need the screen.
-  ds_capture_stay_behind 0/1
-      Keep the game behind your other windows while it captures, instead of coming to the front.
+  ds_capture_stay_behind 0-2
+      Keep the game behind your other windows while it captures, instead of coming to the front. 2: come to the front, with the title bar on.
 
 DOD STUDIO WINDOW
   ds_ui_panel [1|0|reset|<tab>]
