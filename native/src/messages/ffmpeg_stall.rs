@@ -1,4 +1,5 @@
-//! What is said about an FFmpeg run that stood still (`hlcr/ffmpeg_stall.rs`).
+//! What is said about an FFmpeg run that stood still (`hlcr/ffmpeg_stall.rs`),
+//! and one that Studio can't end whole (`sys/child_job.rs`).
 
 use std::fmt::Display;
 
@@ -129,6 +130,14 @@ pub fn clip_not_read_in_time(clip: impl Display, limit: std::time::Duration) -> 
     format!(
         "FFmpeg gave no answer about {clip} in {} s and was stopped. Check that its drive answers, then try again",
         limit.as_secs()
+    )
+}
+
+/// An FFmpeg got no job object shared with the programs it starts. `who` is
+/// one of `messages::FFMPEG_*`, or a run's own name here for a render.
+pub fn no_ffmpeg_family(who: impl Display, err: impl Display) -> String {
+    format!(
+        "{who}: Windows would not group this FFmpeg with the programs it starts ({err}); if it only starts another FFmpeg, as one from Chocolatey or Scoop does, stopping it may leave that one running"
     )
 }
 

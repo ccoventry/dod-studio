@@ -273,8 +273,10 @@ export const RENDER_STRINGS = {
     deleteTakeMeasuring: (done, total) => `Measuring takes: ${done} of ${total}`,
     deleteTakeRecycling: (done, total) => `Moving to the Recycle Bin: ${done} of ${total}`,
     takesDeleted: (n, size) => `${n === 1 ? 'Take' : `${n} takes`} moved to the Recycle Bin (${size}).`,
-    takesDeleteFailed: (deleted, failed, firstError) =>
-      `${failed} take${failed === 1 ? '' : 's'} not deleted${deleted > 0 ? ` (${deleted} moved to the Recycle Bin)` : ''}: ${firstError}. Scan for Takes to list ${failed === 1 ? 'it' : 'them'} again.`,
+    // `unlisted`: how many of the takes that stayed have no row any more.
+    takesDeleteFailed: (deleted, failed, firstError, unlisted) =>
+      `${counted(failed, 'take', 'takes')} not deleted${deleted > 0 ? ` (${deleted} moved to the Recycle Bin)` : ''}: ${firstError}.${
+        unlisted > 0 ? ` Scan for Takes to list ${plural(unlisted, 'it', 'them')} again.` : ''}`,
     deleteTakeRefused: (err) => `Couldn't delete the take: ${err}`,
     // #1527: Tidy Take Folders, the one-off clean-up of folders older
     // versions left holding only dodstudio_take.json.
@@ -317,6 +319,7 @@ export const RENDER_STRINGS = {
     PARTIAL_TAKE_LABEL: 'Partial',
     partialTakeStartedLate: (ms) => `Partial take: OBS started recording ${ms} ms after the clip began, so its opening is missing.`,
     PARTIAL_TAKE_CUT_BY_BATCH_END: 'Partial take: the batch ended while this clip recorded, so the take stops early.',
+    PARTIAL_TAKE_CUT_BY_DEMO_END: 'Partial take: its demo stopped playing while this clip was captured, so the take stops early.',
     PARTIAL_TAKE_SALVAGED: "Partial take: OBS's stop failed at the clip's end, so the take may be cut off.",
     PARTIAL_TAKE_NOT_STOPPED: 'Partial take: Studio never saw OBS stop this recording, so it may not be the whole clip.',
     PARTIAL_TAKE_UNREADABLE: "Partial take: its OBS state file can't be read, so whether it is the whole clip can't be told.",
@@ -353,6 +356,7 @@ export const RENDER_STRINGS = {
     TAKE_CHECK_SILENT: 'The sound is silent all the way through.',
     takeCheckClipping: (pct) => `The sound clips: ${pct}% of it is at full volume. Lower the capture's sound volume.`,
     takeCheckLength: (frames, planned, secs) => `The take has ${frames} frames (${secs} s) but ${planned} were planned: part of the clip is missing or it ran on too long.`,
+    takeCheckLengthFrozen: (frames, planned, secs, frozeSecs) => `The take has ${frames} frames (${secs} s) but ${planned} were planned: it is longer because the game froze for ${frozeSecs} s while it was being captured.`,
     takeCheckKillOutside: (count, at, secs) => `${count === 1 ? 'A kill is' : `${count} kills are`} not in the clip (${count === 1 ? 'it' : 'the first'} falls at ${at} s of a ${secs} s clip).`,
     TAKE_CHECK_NO_PLAN: "The clip's length and kills weren't checked: this take has no plan recorded (captured before Studio kept one, or from a demo scanned before then).",
     TAKE_SHEET_CHECKS_TITLE: 'Checks',
@@ -526,7 +530,7 @@ export const RENDER_STRINGS = {
       return `Deleted ${takes} for good (${size}).`;
     },
     failedToast: (n, error) =>
-      `Couldn't delete ${n === 1 ? 'a finished take' : `${n} finished takes`}: ${error}. Scan for Takes to list it again.`,
+      `Couldn't delete ${n === 1 ? 'a finished take' : `${n} finished takes`}: ${error}. Scan for Takes to list ${plural(n, 'it', 'them')} again.`,
     shortToast: (reason, needed, available, movedTakes = 0) =>
       `${reason === 'capture' ? 'The capture needs' : 'The renders need'} ${needed} free on one drive, and deleting every finished take would leave at most ${available} on any one drive.${
         movedTakes === 1 ? ' 1 finished take stays because its clip isn\'t where it was rendered (moved or renamed).'
@@ -588,15 +592,18 @@ export const RENDER_STRINGS = {
   // ── Closing while renders or a combine run (render_close_prompt.js, #1439, #1496) ──
   RENDER_CLOSE_MODAL: {
     title: (running, combining) => (running === 0 && combining ? 'Combine running' : 'Renders running'),
-    message: (running, combining = false) => {
-      if (running === 0) {
-        return 'A combine is running. Closing DoD Studio stops it and removes the unfinished video; a file already under its name stays as it was.';
-      }
+    // `forUpdate`: an update asks, whose installer ends Studio before the
+    // unfinished files can be removed (updater_manager.rs).
+    message: (running, combining = false, forUpdate = false) => {
       const renders = `${running === 1 ? 'A render is' : `${running} renders are`} running`;
-      if (combining) {
-        return `${renders}, and a combine. Closing DoD Studio stops them and removes the unfinished files.`;
+      const what = running === 0 ? 'A combine is running' : `${renders}${combining ? ', and a combine' : ''}`;
+      const them = running > 1 || (running === 1 && combining) ? 'them' : 'it';
+      if (forUpdate) return `${what}. Going on closes DoD Studio, which stops ${them}; an unfinished video can stay in its folder.`;
+      if (running === 0) {
+        return `${what}. Closing DoD Studio stops it and removes the unfinished video; a file already under its name stays as it was.`;
       }
-      return `${renders}. Closing DoD Studio stops ${running === 1 ? 'it' : 'them'} and removes the unfinished clip${running === 1 ? '' : 's'}.`;
+      if (combining) return `${what}. Closing DoD Studio stops them and removes the unfinished files.`;
+      return `${what}. Closing DoD Studio stops ${them} and removes the unfinished clip${running === 1 ? '' : 's'}.`;
     },
     closeButton: (running, combining) => {
       if (running === 0) return 'Stop combine and close';

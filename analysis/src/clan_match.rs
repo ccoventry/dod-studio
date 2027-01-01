@@ -42,9 +42,12 @@ pub fn use_clan_match_detection_updates(
             state.clan_match_detected = true;
         }
 
-        // Assume the first RoundState with a reset is the match going live
+        // A reset may be the match going live. A newer one starts the wait
+        // over: a warm-up round's own reset can come seconds before the
+        // match's, and the wait it began would run out between the match's
+        // reset and its start.
         (
-            ClanMatchDetection::WaitingForReset,
+            ClanMatchDetection::WaitingForReset | ClanMatchDetection::WaitingForNormal { .. },
             AnalyzerEvent::UserMessage(UserMessage::RoundState(RoundState::Reset)),
         ) => {
             state.clan_match_detection = ClanMatchDetection::WaitingForNormal {
@@ -153,5 +156,41 @@ mod tests {
         assert!(state.match_start_witnessed);
         assert!(state.players[0].is_alive());
         assert_eq!(state.players[1].mortality(), None);
+    }
+
+    /// A warm-up round's reset, then the match's reset and start: the start is
+    /// more than the 30 s wait after the first reset, 5 s after the second.
+    #[test]
+    fn the_match_goes_live_after_a_warm_up_reset_shortly_before() {
+        let mut state = AnalyzerState::default();
+        let mut player = Player::new_mock(0, "player");
+        player.update_session_stats(3, 0, 0);
+        state.players.push(player);
+        let at = |state: &mut AnalyzerState, secs: u64, message: Option<RoundState>| {
+            state.current_time.viewdemo_offset = Duration::from_secs(secs);
+            // Time passing is what ends a wait.
+            let tick =
+                dem::types::EngineMessage::SvcTime(dem::types::SvcTime { time: secs as f32 });
+            use_clan_match_detection_updates(
+                Duration::from_secs(30),
+                state,
+                &AnalyzerEvent::EngineMessage(&tick),
+            );
+            if let Some(message) = message {
+                round(state, message);
+            }
+        };
+        at(&mut state, 50, Some(RoundState::Reset));
+        at(&mut state, 55, Some(RoundState::Start));
+        assert!(!state.match_start_witnessed, "a player has points");
+        at(&mut state, 77, Some(RoundState::Reset));
+        state.players[0].update_session_stats(0, 0, 0);
+        at(&mut state, 81, None);
+        at(&mut state, 82, Some(RoundState::Start));
+        assert!(state.match_start_witnessed);
+        let [Round::Active { start_time, .. }] = state.rounds.as_slice() else {
+            panic!("{:?}", state.rounds);
+        };
+        assert_eq!(start_time.viewdemo_offset, Duration::from_secs(77));
     }
 }

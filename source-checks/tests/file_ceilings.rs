@@ -142,8 +142,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // scan leaves out the takes still being captured (takes_recording.rs).
     // Raised to 1328, its size (1290) plus 3%: it keeps which takes the game
     // froze in, as it keeps the late and the salvaged ones
-    // (`clip_verdicts::frozen_take` names them).
-    ("studio/src-tauri/src/capture_room_manager.rs", 1328),
+    // (`clip_verdicts::frozen_take` names them). Lowered to 1302, its size
+    // (1264) plus 3%: how a take settles is capture_room_settle.rs's (#2273).
+    ("studio/src-tauri/src/capture_room_manager.rs", 1302),
     // Added by #2080 at its size (1003) plus 3%: the Open from Explorer
     // handover, still its one job; the answer (closing, not responding, the
     // flushed reply) took it over the prompt. Its descriptor is in
@@ -257,7 +258,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // (renderer/recount.rs) and says so.
     // And by #2128 and #2068: the modules of the picture's filter (what each
     // does is in renderer/colour_matrix.rs and bottom_up_rows.rs).
-    ("native/src/hlcr/renderer.rs", 1249),
+    // And by #2273: a job asks which export folders are connected
+    // (renderer/unplugged.rs).
+    ("native/src/hlcr/renderer.rs", 1254),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one
