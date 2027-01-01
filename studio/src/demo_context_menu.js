@@ -2,15 +2,12 @@
 // The right-click menu on a Master Demo Queue row (#1111). Every item runs
 // the function an existing button or menu already runs (Launch Preview, the
 // row's own Split / Locate / Remove buttons, Review, Open in Demo Analyzer,
-// Reveal in Explorer); only the two copies are new, and they are one-line
-// clipboard writes. It acts on the clicked row alone, however many are ticked.
+// Reveal in Explorer) or, for its file and the two copies, demo_menu_actions.js's.
+// It acts on the clicked row alone, however many are ticked.
 
 import { createContextMenu } from './context_menu.js';
 import { setDemoRowMenuHandler } from './master_pane.js';
-import { revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
-import { openAnalyzerDemo } from './analyzer_pane.js';
-import { switchNavTab } from './nav.js';
-import { showToast } from './toast.js';
+import { copyOfDemo, createDemoFileActions } from './demo_menu_actions.js';
 import { STRINGS } from './strings.js';
 import { demoMenuItems } from './demo_menu_items.js';
 import { splitBlockedReason } from './queue_multimap.js';
@@ -19,18 +16,6 @@ import { splitBlockedReason } from './queue_multimap.js';
 function rowButton(row, selector) {
   const btn = row.querySelector(selector);
   return btn ? () => btn.click() : null;
-}
-
-async function copyText(text, what, demo) {
-  try {
-    await navigator.clipboard.writeText(text);
-    showToast(STRINGS.CONTEXT_MENU.copied(what), 'info');
-    logFrontendEvent(STRINGS.CONTEXT_MENU.copiedLog(what, demo.name || demo.path));
-  } catch (err) {
-    console.error('Clipboard write failed:', err);
-    showToast(STRINGS.CONTEXT_MENU.COPY_FAILED, 'error');
-    logFrontendEvent(STRINGS.CONTEXT_MENU.copyFailedLog(what, err));
-  }
 }
 
 /**
@@ -46,7 +31,7 @@ async function copyText(text, what, demo) {
 export function startDemoContextMenu({
   startReview, ensureDemoFiles = async () => true, demoGroupActions = () => ({ group: null, ungroup: null }),
 }) {
-  const whenPresent = (demo, run) => () => ensureDemoFiles([demo]).then((ok) => { if (ok) run(); });
+  const file = createDemoFileActions(ensureDemoFiles);
   const menu = createContextMenu();
   setDemoRowMenuHandler(({ demo, row, select, at, fromKeyboard }) => {
     const groups = demoGroupActions(demo);
@@ -57,11 +42,8 @@ export function startDemoContextMenu({
       review: () => startReview([demo.path], {
         covers: document.querySelector('#review-covers-select')?.value,
       }),
-      openInAnalyzer: whenPresent(demo, () => { switchNavTab('demo-analyzer'); openAnalyzerDemo(demo.path); }),
-      openFolder: whenPresent(demo, () => {
-        logFrontendEvent(STRINGS.CONTEXT_MENU.openFolderLog(demo.path));
-        revealInExplorer(demo.path).catch(() => {}); // revealInExplorer already toasts and logs the failure
-      }),
+      openInAnalyzer: () => file.openInAnalyzer(demo),
+      openFolder: () => file.openFolder(demo),
       split: rowButton(row, '.multimap-split-btn'),
       splitBlocked: splitBlockedReason(row),
       useFound: rowButton(row, '.use-found-copy-btn'),
@@ -70,8 +52,8 @@ export function startDemoContextMenu({
       lookBlocked: row.querySelector('.look-again-row-btn')?.disabled ? STRINGS.MISSING_DEMOS.LOOK_BLOCKED : false,
       groupHalf: groups.group,
       ungroupHalf: groups.ungroup,
-      copyName: () => copyText(demo.name || '', STRINGS.CONTEXT_MENU.WHAT_NAME, demo),
-      copyPath: () => copyText(demo.path, STRINGS.CONTEXT_MENU.WHAT_PATH, demo),
+      copyName: () => copyOfDemo(demo.name || '', STRINGS.CONTEXT_MENU.WHAT_NAME, demo),
+      copyPath: () => copyOfDemo(demo.path, STRINGS.CONTEXT_MENU.WHAT_PATH, demo),
       remove: rowButton(row, '.list-editor-remove-btn'),
     };
     row.classList.add('context-target');

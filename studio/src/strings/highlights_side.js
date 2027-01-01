@@ -39,6 +39,21 @@ export const HIGHLIGHTS_SIDE_STRINGS = {
     IN_CLIPS: 'In Clips',
     OPEN_IN_CLIPS_TITLE: 'Opens its clip on the Clips page, with its status, name and takes',
 
+    // Its right-click menu, beside what the row menu and an open line call the same
+    NOT_IN_CLIPS: 'Not on the Clips page yet. Mark it Keep or Maybe, or tick it for capture.',
+    IN_ANALYZER_TITLE: 'Opens the whole demo there: its scoreboard, kills, chat and rounds',
+    FOLDER_TITLE: 'Shows the demo that this highlight is in',
+    UNTICK_FOR_CAPTURE: 'Untick for capture',
+    ADD_NOTE: 'Add a note',
+    EDIT_NOTE: 'Edit the note',
+    EDIT_RANGE: 'Edit kill range',
+    EDIT_RANGE_TITLE: 'Which of its kills to clip',
+    ONE_KILL: 'It is one kill, so there is no other to leave out.',
+    KILLS_UNKNOWN: 'This highlight is from an older scan, which kept no list of its kills. Rescan the demo first.',
+    copyTime: (time) => `Copy Time (${time})`,
+    COPY_TIME_TITLE: 'When it starts, on the clock of the game\'s demo player',
+    WHAT_TIME: 'Time',
+
     // Under an open line
     KILLS: 'Kills',
     KILL_OUT_TITLE: 'Outside the kills to clip',

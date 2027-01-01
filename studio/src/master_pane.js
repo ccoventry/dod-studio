@@ -6,6 +6,7 @@ import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { isDemoTracked, isRangeModified } from './take_index.js';
 import { logFrontendEvent, indexDemoPlayers } from './ipc_bridge.js';
 import { listen } from '@tauri-apps/api/event';
+import { SAME_KEY_PRESS_MS } from './context_menu.js';
 import { groupPlayers } from './player_filter.js';
 import { isAnyDialogOpen, themedConfirm } from './themed_confirm.js';
 import { isPageCovered } from './nav.js';
@@ -896,7 +897,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     tr.tabIndex = -1;
     tr.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      if (performance.now() - lastMenuKeyAt < 600) return;
+      if (performance.now() - lastMenuKeyAt < SAME_KEY_PRESS_MS) return;
       openRowMenu(demo, tr, e, e.clientX === 0 && e.clientY === 0);
     });
     tr.addEventListener('keydown', (e) => {

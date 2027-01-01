@@ -94,7 +94,8 @@ export const SHELL_STRINGS = {
     RECENT_MISSING_KEEP: 'Keep',
   },
   // ── Workspace Pane: Directory Scan & Master Demo Queue ──────────────────
-  // Right-click menus (#1111): the Master Demo Queue's row menu.
+  // Right-click menus (#1111): the Master Demo Queue's row menu, and what a
+  // highlight's own (highlight_menu_items.js) shares with it.
   CONTEXT_MENU: {
     label: (name) => `Actions for ${name}`,
     LAUNCH_PREVIEW: 'Launch Preview',

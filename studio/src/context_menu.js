@@ -71,6 +71,33 @@ export function nextIndex(items, from, dir) {
   return -1;
 }
 
+/** How long after a menu key's keydown the contextmenu event that it raises can come. */
+export const SAME_KEY_PRESS_MS = 600;
+
+/**
+ * Has `node` ask for its menu: `ask({ at, byKey })` on a right click in it, and on the
+ * Menu key or Shift+F10 with the focus in it, when `at` is under what has the focus.
+ * A text box in it is left out: there both belong to the text.
+ */
+export function onMenuAsked(node, ask) {
+  const isInText = (e) => e.target.matches('input, textarea');
+  let keyAt = -Infinity;
+  node.addEventListener('contextmenu', (e) => {
+    if (isInText(e)) return;
+    e.preventDefault();
+    // The menu key's own, which its keydown has answered.
+    if (performance.now() - keyAt < SAME_KEY_PRESS_MS) return;
+    ask({ at: { x: e.clientX, y: e.clientY }, byKey: false });
+  });
+  node.addEventListener('keydown', (e) => {
+    if ((e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) || isInText(e)) return;
+    e.preventDefault();
+    keyAt = performance.now();
+    const box = e.target.getBoundingClientRect();
+    ask({ at: { x: box.left, y: box.bottom + VIEWPORT_MARGIN }, byKey: true });
+  });
+}
+
 /**
  * @param {object} [opts]
  * @param {Document} [opts.doc]
