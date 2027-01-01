@@ -434,7 +434,7 @@ pub fn key_event<'a>(down: i32, number: i32, bind: impl FnOnce() -> Option<&'a C
 }
 
 /// The engine's number of the key whose press [`chat_key_event`] took last,
-/// until it comes up, or [`NO_KEY`].
+/// until it comes up, or [`NO_KEY`]. Of two held at once, only the last.
 static CHAT_KEY: AtomicI32 = AtomicI32::new(NO_KEY);
 const NO_KEY: i32 = -1;
 

@@ -780,6 +780,7 @@ fn a_key_that_opens_chat_does_nothing_while_the_review_takes_keys() {
 #[test]
 fn a_chat_keys_release_is_taken_with_its_press() {
     let _one = fresh_statics(KeyMode::Live);
+    let _german = places::tests::german_in_use();
     let event = |down: i32| key_event(down, 500, || Some(c"+attack; messagemode"));
     assert_eq!([event(1), event(0), event(0)], [true, true, false]);
     // Down before the review took keys.
@@ -791,11 +792,17 @@ fn a_chat_keys_release_is_taken_with_its_press() {
     assert!(event(1));
     MODE.store(KeyMode::Off.code(), Ordering::Relaxed);
     assert_eq!([event(1), event(0)], [false, false]);
+    // Held as the review ends.
+    MODE.store(KeyMode::Live.code(), Ordering::Relaxed);
+    assert!(event(1));
+    MODE.store(KeyMode::Off.code(), Ordering::Relaxed);
+    assert!(event(0));
 }
 
 #[test]
 fn a_bind_is_read_only_while_the_review_takes_keys() {
     let _one = fresh_statics(KeyMode::Off);
+    let _german = places::tests::german_in_use();
     let unread = || -> Option<&CStr> { panic!("read") };
     assert!(!key_event(1, 500, unread));
     MODE.store(KeyMode::Live.code(), Ordering::Relaxed);
