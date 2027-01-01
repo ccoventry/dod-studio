@@ -166,7 +166,8 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
 - Games stay behind the user's windows unless your prompt says the machine is free: Studio's
   `keep_game_behind` on; probes launch with
   `-dodstudio_start_behind +ds_capture_run_in_background 1 +ds_capture_stay_behind 1` and send
-  `ds_capture_batch away`; no game_probe `focus`/`key`/`click`/`type` steps. When your prompt says the
+  `ds_capture_batch away`; no game_probe `focus`/`key`/`click`/`type` steps (a menu is worked behind them with
+  `tools/agent-kit/game_behind.py`). When your prompt says the
   machine is free, a game may come to the front when a test needs it: game_probe `focus`, `key`, `click` and
   `type` steps are allowed, each input step only after you check that the real foreground window is your own
   game (`GetForegroundWindow` and its title; `GetWindowRect` on your own handle proves nothing about what is
