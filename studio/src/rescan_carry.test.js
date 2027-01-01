@@ -73,6 +73,26 @@ describe('carrying work across a rescan', () => {
     expect(matchRescanHighlights(demo([from]), demo([to])).carried).toEqual([expect.objectContaining({ from, to })]);
   });
 
+  it('a grenade that killed two keeps the Kill Range and the take on the victim they were made for', () => {
+    const both = [[1000, 10, 'Grenade'], [1000, 10, 'Grenade']];
+    const carry = (from, to) => {
+      const [previous, fresh] = [demo([from]), demo([to])];
+      applyRescanWork(previous, matchRescanHighlights(previous, fresh));
+      return fresh.streaks[0];
+    };
+    const captured = { status: 'Captured', start_index: 0, end_index: 0, capturedRange: { start: 0, end: 0 } };
+    expect(carry(hl(both.slice(1), { victims: ['Bob'], ...captured }), hl(both, { victims: ['Andr\u{fffd}', 'Bob'] })))
+      .toMatchObject({ status: 'Captured', start_index: 1, end_index: 1, capturedRange: { start: 1, end: 1 } });
+    // A later kill makes it a life with one between: the same.
+    const last = [1500, 15, 'K98'];
+    const older = hl([both[1], [1200, 12, 'BAR'], last], { victims: ['Bob', 'Carl', 'Dan'], ...captured, end_index: 1, capturedRange: { start: 0, end: 1 } });
+    expect(carry(older, hl([...both, [1200, 12, 'BAR'], [1300, 13, 'BAR'], last], { victims: ['Andr\u{fffd}', 'Bob', 'Carl', 'Ed', 'Dan'] })))
+      .toMatchObject({ start_index: 1, end_index: 2, capturedRange: { start: 1, end: 2 } });
+    // Both known before, one of them by another name.
+    expect(carry(hl([...both, last], { victims: ['Player 40', 'Bob', 'Dan'], start_index: 0, end_index: 1 }), hl([...both, [1200, 12, 'BAR'], last], { victims: ['Andr\u{fffd}', 'Bob', 'Carl', 'Dan'] })))
+      .toMatchObject({ start_index: 0, end_index: 1 });
+  });
+
   it('a life that gained a kill is only found as the same player\'s, in one place, and once', () => {
     const kills = [[100, 10, 'K98'], [400, 13, 'K98'], [600, 15, 'K98']];
     const from = hl([kills[0], kills[2]], { notes: 'n' });

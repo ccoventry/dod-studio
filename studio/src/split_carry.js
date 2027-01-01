@@ -305,7 +305,11 @@ function withMoreBetween(from, pieces, isSameMoment) {
     let next = 0;
     const isRenamed = (k, i) => Boolean(from.victims?.[i] && to.victims?.[k] && from.victims[i] !== to.victims[k]);
     const at = kills.map((kill, n) => {
-      const k = (to.kills || []).findIndex((other, i) => i >= next && other[2] === kill[2] && isSameMoment(kill, other, { piece, isRenamed: isRenamed(i, n) }));
+      const find = (takesRenamed) => (to.kills || []).findIndex((other, i) => i >= next && other[2] === kill[2]
+        && (takesRenamed || !isRenamed(i, n)) && isSameMoment(kill, other, { piece, isRenamed: isRenamed(i, n) }));
+      // One grenade can kill two at one tick: the victim known by name first.
+      const named = find(false);
+      const k = named < 0 ? find(true) : named;
       next = k < 0 ? Infinity : k + 1;
       return k;
     });
