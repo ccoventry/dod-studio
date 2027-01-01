@@ -231,6 +231,7 @@ fn fresh_statics(mode: KeyMode) -> std::sync::MutexGuard<'static, ()> {
     for per_key in [&POSTED_AT, &POSTED_COUNT, &POSTED_SINCE] {
         per_key.iter().for_each(|w| w.store(0, Ordering::Relaxed));
     }
+    CHAT_KEY.store(NO_KEY, Ordering::Relaxed);
     MODE.store(mode.code(), Ordering::Relaxed);
     one
 }
@@ -736,7 +737,7 @@ fn the_keys_follow_the_review_tabs_buttons() {
 
 /// A press or release as the engine hands it over, by the key's place.
 fn engine_key(down: bool, place: u8) -> (bool, Option<Action>) {
-    let taken = key_event(i32::from(down), i32::from(place), None);
+    let taken = key_event(i32::from(down), i32::from(place), || None);
     (taken, take_pending())
 }
 
@@ -754,13 +755,14 @@ fn the_engines_key_events_go_by_the_players_keyboard() {
 }
 
 /// On a German keyboard the key with Z on it, `messagemode` by default, isn't
-/// the review's: it opened the chat line, which then took every answer key.
+/// the review's: its bind would open the chat line, which takes every answer
+/// key.
 #[test]
 fn a_key_that_opens_chat_does_nothing_while_the_review_takes_keys() {
     let pressed = |mode: KeyMode, down: i32, bind: &CStr| {
         let _one = fresh_statics(mode);
         let _german = places::tests::german_in_use();
-        let taken = key_event(down, i32::from(b'y'), Some(bind));
+        let taken = key_event(down, i32::from(b'y'), || Some(bind));
         assert_eq!(take_pending(), None);
         taken
     };
@@ -771,6 +773,33 @@ fn a_key_that_opens_chat_does_nothing_while_the_review_takes_keys() {
         assert!(!pressed(mode, 0, c"messagemode"), "{mode:?}");
     }
     assert!(!pressed(KeyMode::Off, 1, c"messagemode"));
+}
+
+/// The engine runs all of a `+` bind again as its key comes up, chat too. The
+/// release of a press the game got is the game's: it ends the `+attack`.
+#[test]
+fn a_chat_keys_release_is_taken_with_its_press() {
+    let _one = fresh_statics(KeyMode::Live);
+    let event = |down: i32| key_event(down, 500, || Some(c"+attack; messagemode"));
+    assert_eq!([event(1), event(0), event(0)], [true, true, false]);
+    // Down before the review took keys.
+    MODE.store(KeyMode::Off.code(), Ordering::Relaxed);
+    assert!(!event(1));
+    MODE.store(KeyMode::Live.code(), Ordering::Relaxed);
+    assert!(!event(0));
+    // Its release never came, and the review ended.
+    assert!(event(1));
+    MODE.store(KeyMode::Off.code(), Ordering::Relaxed);
+    assert_eq!([event(1), event(0)], [false, false]);
+}
+
+#[test]
+fn a_bind_is_read_only_while_the_review_takes_keys() {
+    let _one = fresh_statics(KeyMode::Off);
+    let unread = || -> Option<&CStr> { panic!("read") };
+    assert!(!key_event(1, 500, unread));
+    MODE.store(KeyMode::Live.code(), Ordering::Relaxed);
+    assert!(!key_event(0, 500, unread));
 }
 
 #[test]
@@ -784,7 +813,14 @@ fn a_bind_opens_chat_by_itself_or_among_other_commands() {
     ] {
         assert!(opens_chat(bind), "{bind:?}");
     }
-    for bind in [c"", c";", c"say messagemode", c"messagemode3", c"+jump"] {
+    for bind in [
+        c"",
+        c";",
+        c"say messagemode",
+        c"messagemode3",
+        c"+jump",
+        c"myalias",
+    ] {
         assert!(!opens_chat(bind), "{bind:?}");
     }
 }

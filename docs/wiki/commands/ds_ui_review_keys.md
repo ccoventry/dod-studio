@@ -28,7 +28,7 @@ The keys:
 - With `0`, the Review tab opens at the end of each highlight instead.
 - For the first second of a highlight, the answer keys do nothing, so a double press can't answer the next one.
 - They aren't binds, so your own keys don't change.
-- A key you bound to chat does nothing during a review: an open chat line would take every answer key.
+- A key you bound to chat does nothing during a review: an open chat line would take every answer key. If the chat line opens anyway, because your key runs an alias, press ESC to close it.
 - On any keyboard, each letter is the key that says it. With Greek or Cyrillic letters, the box shows the ones on your keys.
 
 ## Related

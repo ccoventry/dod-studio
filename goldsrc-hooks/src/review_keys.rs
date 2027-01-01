@@ -34,9 +34,9 @@
 //! `messagemode`, Space `+jump` and S `+moveback` in DoD's default config).
 //!
 //! Every other key goes to the game and runs its bind, but for one that opens
-//! the chat line ([`opens_chat`]): chat takes the keyboard, so the review's
-//! keys did nothing until ESC, with no word on why. Nobody reads what is said
-//! in a demo, so such a key does nothing while the review takes keys.
+//! the chat line ([`opens_chat`]): chat takes the keyboard, and the review's
+//! keys would do nothing until ESC, with no word on why. Nobody reads what is
+//! said in a demo, so such a key does nothing while the review takes keys.
 //!
 //! For [`review::LOCKOUT`](crate::review) after a highlight starts playing
 //! (after an answer, Replay, Back or Next too, since each starts one) the
@@ -104,7 +104,7 @@
 
 use std::ffi::CStr;
 use std::sync::RwLock;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU8, AtomicU32, Ordering};
 
 use crate::names::console_name;
 use crate::review_key_places as places;
@@ -421,22 +421,46 @@ impl Inputs for System {
 }
 
 /// `HUD_Key_Event`'s check: `true` swallows the key, given by the engine's
-/// number for where it sits and the command it is bound to. A key that isn't
-/// one of ours costs a look at the keyboard layout and a lookup among the
-/// review keys' places, and its bind is read only while the review takes
+/// number for where it sits: one of the review's, or one whose `bind` opens
+/// the chat line while the review takes keys ([`chat_key_event`]). A key that
+/// isn't one of ours costs a look at the keyboard layout and a lookup among
+/// the review keys' places, and its bind is read only while the review takes
 /// keys; one of ours a few atomic loads more, and a keyboard query only while
 /// it is in [`UNSEEN_UP`].
-pub fn key_event(down: i32, number: i32, bind: Option<&CStr>) -> bool {
+pub fn key_event<'a>(down: i32, number: i32, bind: impl FnOnce() -> Option<&'a CStr>) -> bool {
     follow_layout();
     places::review_key(number).is_some_and(|key| key_event_with(&System, down != 0, key))
-        || (down != 0
-            && KeyMode::from_code(MODE.load(Ordering::Relaxed)) != KeyMode::Off
-            && bind.is_some_and(opens_chat))
+        || chat_key_event(down != 0, number, bind)
+}
+
+/// The engine's number of the key whose press [`chat_key_event`] took last,
+/// until it comes up, or [`NO_KEY`].
+static CHAT_KEY: AtomicI32 = AtomicI32::new(NO_KEY);
+const NO_KEY: i32 = -1;
+
+/// Whether to keep this key from the game: the press of one that opens the
+/// chat line while the review takes keys, and the release of that press. The
+/// engine runs all of a `+` bind again as its key comes up, so the release
+/// of `+attack; messagemode` would open the chat line too. The release of a
+/// press the game got goes to the game, so that its `-attack` runs.
+fn chat_key_event<'a>(down: bool, number: i32, bind: impl FnOnce() -> Option<&'a CStr>) -> bool {
+    let taken = down
+        && KeyMode::from_code(MODE.load(Ordering::Relaxed)) != KeyMode::Off
+        && bind().is_some_and(opens_chat);
+    if taken {
+        CHAT_KEY.store(number, Ordering::Relaxed);
+        return true;
+    }
+    // A press the game gets forgets the one before, whose release never came.
+    let was_taken = CHAT_KEY
+        .compare_exchange(number, NO_KEY, Ordering::Relaxed, Ordering::Relaxed)
+        .is_ok();
+    !down && was_taken
 }
 
 /// Whether a key bound to `bind` opens the chat line (`messagemode` to
 /// everyone, `messagemode2` to the team), by itself or among other commands.
-/// Neither has a release to let through.
+/// An alias that runs one of them isn't seen.
 fn opens_chat(bind: &CStr) -> bool {
     bind.to_bytes().split(|&b| b == b';').any(|command| {
         command

@@ -356,8 +356,9 @@ pub(super) unsafe extern "C" fn tramp_hud_key_event(
     key: i32,
     binding: *const c_char,
 ) -> i32 {
-    // Safety: the engine's own copy of the key's bind, or null for none.
-    let bind = (!binding.is_null()).then(|| unsafe { CStr::from_ptr(binding) });
+    // Safety: not null, and the engine's own NUL-terminated copy of the key's
+    // bind, which nothing changes before this call returns.
+    let bind = || (!binding.is_null()).then(|| unsafe { CStr::from_ptr(binding) });
     if crate::review_keys::key_event(down, key, bind) {
         return 0;
     }
