@@ -33,6 +33,11 @@
 //! to the game as before. A taken key never reaches its bind (Y is
 //! `messagemode`, Space `+jump` and S `+moveback` in DoD's default config).
 //!
+//! Every other key goes to the game and runs its bind, but for one that opens
+//! the chat line ([`opens_chat`]): chat takes the keyboard, so the review's
+//! keys did nothing until ESC, with no word on why. Nobody reads what is said
+//! in a demo, so such a key does nothing while the review takes keys.
+//!
 //! For [`review::LOCKOUT`](crate::review) after a highlight starts playing
 //! (after an answer, Replay, Back or Next too, since each starts one) the
 //! keys that answer or move between highlights (Y, M, N, R, B, Space, PgUp,
@@ -97,6 +102,7 @@
     allow(dead_code, reason = "the draw and key hook are 32-bit only")
 )]
 
+use std::ffi::CStr;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
@@ -415,13 +421,32 @@ impl Inputs for System {
 }
 
 /// `HUD_Key_Event`'s check: `true` swallows the key, given by the engine's
-/// number for where it sits. A key that isn't one of ours costs a look at the
-/// keyboard layout and a lookup among the review keys' places; one of ours a
-/// few atomic loads more, and a keyboard query only while it is in
-/// [`UNSEEN_UP`].
-pub fn key_event(down: i32, number: i32) -> bool {
+/// number for where it sits and the command it is bound to. A key that isn't
+/// one of ours costs a look at the keyboard layout and a lookup among the
+/// review keys' places, and its bind is read only while the review takes
+/// keys; one of ours a few atomic loads more, and a keyboard query only while
+/// it is in [`UNSEEN_UP`].
+pub fn key_event(down: i32, number: i32, bind: Option<&CStr>) -> bool {
     follow_layout();
     places::review_key(number).is_some_and(|key| key_event_with(&System, down != 0, key))
+        || (down != 0
+            && KeyMode::from_code(MODE.load(Ordering::Relaxed)) != KeyMode::Off
+            && bind.is_some_and(opens_chat))
+}
+
+/// Whether a key bound to `bind` opens the chat line (`messagemode` to
+/// everyone, `messagemode2` to the team), by itself or among other commands.
+/// Neither has a release to let through.
+fn opens_chat(bind: &CStr) -> bool {
+    bind.to_bytes().split(|&b| b == b';').any(|command| {
+        command
+            .split(|b| b.is_ascii_whitespace() || *b == b'"')
+            .find(|word| !word.is_empty())
+            .is_some_and(|name| {
+                name.eq_ignore_ascii_case(b"messagemode")
+                    || name.eq_ignore_ascii_case(b"messagemode2")
+            })
+    })
 }
 
 /// Takes in a keyboard layout switched since the last call, but not while a
