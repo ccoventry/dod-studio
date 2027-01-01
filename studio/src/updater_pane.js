@@ -25,8 +25,9 @@ function setStatus(text) {
 // again for the same version nor undoes "Restart to update".
 const found = { version: null, ready: false, batchRunning: false };
 let notifiedVersion = null;
-// True from Download & Install's click until it fails: that button stays
-// disabled through the download whatever a batch does.
+// True from Download & Install's click until it ends: that button stays
+// disabled through it whatever a batch does, a second press does nothing, and
+// no check for updates runs.
 let installing = false;
 
 // Reflected on the Help menu's Check for Updates item (#update-check-btn,
@@ -102,6 +103,9 @@ async function displayCurrentVersion() {
 }
 
 async function checkForUpdatesNow(channel = currentChannel()) {
+  // Not over an update being downloaded or installed: the answer would take
+  // over its progress line, and hide its button when it finds nothing.
+  if (installing) return;
   if (await isLocalOrDebugBuild()) {
     await reportPublishedVersions();
     return;
@@ -113,11 +117,14 @@ async function checkForUpdatesNow(channel = currentChannel()) {
   try {
     info = await checkForUpdate(channel);
   } catch (err) {
+    if (installing) return;
     // ipc_bridge.js already toasted the failure — this just reflects it
     // into the modal's inline status line too.
     setStatus(STRINGS.UPDATE_MODAL.STATUS_CHECK_FAILED(err));
     return;
   }
+  // Download & Install was pressed while this check waited for its answer.
+  if (installing) return;
 
   if (info) {
     setStatus(STRINGS.UPDATE_MODAL.STATUS_AVAILABLE(info.version));
@@ -180,15 +187,21 @@ function showBatchHold(batchRunning) {
   }
 }
 
-/** Downloads, then asks again what closing asks before the install closes
- *  Studio: the project can change during a long download, and a Review can
- *  start (#2206). `readyToInstall` resolves false to keep the download and
- *  install nothing; a later click reuses it. */
+/** Downloads, then asks what closing asks right before the install closes
+ *  Studio, and only then (#2206): a yes can stop a convert, which must not be
+ *  for an update that never came, and the project can change and a Review can
+ *  start during the download. `readyToInstall` resolves false to keep the
+ *  download and install nothing; a later click reuses it. */
 async function beginDownloadAndInstall(readyToInstall) {
+  // Before anything is waited for, so a double click can't start two.
+  if (installing) return;
+  installing = true;
   // Belt and braces: the button is never shown on a local or debug build,
   // and the backend refuses too.
-  if (await isLocalOrDebugBuild()) return;
-  installing = true;
+  if (await isLocalOrDebugBuild()) {
+    installing = false;
+    return;
+  }
   const downloadBtn = document.querySelector('#download-install-update-btn');
   const progressContainer = document.querySelector('#update-progress-container');
   setStatus(STRINGS.UPDATE_MODAL.STATUS_DOWNLOADING);
@@ -204,11 +217,15 @@ async function beginDownloadAndInstall(readyToInstall) {
   };
   try {
     await downloadUpdate();
+    setStatus(STRINGS.UPDATE_MODAL.STATUS_DOWNLOADED_ASKING);
     if (!(await readyToInstall())) {
       stopped(STRINGS.UPDATE_MODAL.STATUS_DOWNLOADED_NOT_INSTALLED);
       return;
     }
     await installUpdate();
+    // Still here only where the install doesn't close Studio: update_ready has
+    // put Restart to Apply in this button's place.
+    installing = false;
   } catch (err) {
     // ipc_bridge.js already toasted, unless the install step had begun and
     // marked Studio as closing (#2012): Studio stays open, so clear it and
@@ -246,7 +263,7 @@ async function beginDownloadAndInstall(readyToInstall) {
  *
  *  `isReviewing` (review_mode.js) holds both while a Review runs: the game
  *  keeps sending its answers into the open project, after any prompt. */
-export async function initUpdater({ settings, persistSettings, batchGuard, prepareToQuit, isReviewing = () => false }) {
+export async function initUpdater({ settings, persistSettings, batchGuard, prepareToQuit, isReviewing }) {
   const modal = document.querySelector('#update-modal');
   const view = modal && createPlainWindow(modal, document.querySelector('#update-modal-close-btn'));
   displayCurrentVersion();
@@ -278,14 +295,13 @@ export async function initUpdater({ settings, persistSettings, batchGuard, prepa
     showToast(STRINGS.UPDATE_MODAL.PROJECT_SAVING_TOAST, 'warning');
     return true;
   };
-  // Asked before the download and again before the install, which closes
-  // Studio on Windows: the project can change while it downloads (#2206).
+  // Right before Studio ends: the restart, or on Windows the install (#2206).
   const readyToQuit = async () => !refuseNow() && (await prepareToQuit());
 
   document.querySelector('#download-install-update-btn')
-    ?.addEventListener('click', async () => {
-      if (!(await readyToQuit())) return;
-      beginDownloadAndInstall(readyToQuit);
+    ?.addEventListener('click', () => {
+      // Said now rather than after the download, which would be for nothing.
+      if (!refuseNow()) beginDownloadAndInstall(readyToQuit);
     });
 
   document.querySelector('#restart-to-apply-btn')?.addEventListener('click', async () => {

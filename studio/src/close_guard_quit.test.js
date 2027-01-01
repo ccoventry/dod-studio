@@ -57,7 +57,7 @@ describe('the steps before Studio ends (#2206)', () => {
     expect(app.persistAppSettings).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves the closing flag alone, since the updater downloads after it with Studio open (#2012)', async () => {
+  it('leaves the closing flag to the updater, which sets it as it restarts or installs (#2012)', async () => {
     toast.setClosing.mockClear();
     await prepareToQuit(project(true));
     expect(toast.setClosing).not.toHaveBeenCalled();
@@ -160,12 +160,11 @@ describe('a settings save that fails before an update ends Studio (#2206, #2012)
     expect(ipc.logFrontendEvent).toHaveBeenCalledWith(STRINGS.UPDATE_SETTINGS_NOT_SAVED_LOG('disk full'));
   });
 
-  it('goes on both before the download and before the install on the press after it stopped', async () => {
-    const ask = createPrepareToQuit({ ...project(false), persistAppSettings: async () => ({ failed: true, error: 'disk full' }) });
-    expect(await ask()).toBe(false);
-    // One press of Download & Install asks twice.
-    expect(await ask()).toBe(true);
-    expect(await ask()).toBe(true);
+  it('goes on at every press after the one it stopped', async () => {
+    const press = createPrepareToQuit({ ...project(false), persistAppSettings: async () => ({ failed: true, error: 'disk full' }) });
+    expect(await press()).toBe(false);
+    expect(await press()).toBe(true);
+    expect(await press()).toBe(true);
   });
 
   it('that throws counts as failed, and its stack is logged', async () => {

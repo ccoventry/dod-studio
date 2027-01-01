@@ -33,6 +33,9 @@ export async function confirmCloseDuringRenders({
     confirmLabel: s.closeButton(running, combining),
     cancelLabel: s.KEEP_OPEN_BUTTON,
     destructive: true,
+    // The window's X while an update asks this (updater_pane.js): its question
+    // takes this one's place, and the update goes back to waiting for a press.
+    replacedAnswer: false,
   });
   log(s.logLine(running, close, combining));
   return close;

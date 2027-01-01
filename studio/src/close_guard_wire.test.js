@@ -23,4 +23,9 @@ describe('main.js wires the close guard (#2012)', () => {
     expect(updater).toMatch(/[{,]\s*persistAppSettings\s*[,}]/);
     expect(updater).not.toMatch(/persistAppSettings:/);
   });
+
+  it('hands the updater what says a Review is running (#2206)', () => {
+    const updater = main.match(/initUpdater\(\{.*?\}\) \}\);/s)?.[0];
+    expect(updater).toMatch(/isReviewing: \(\) => reviewMode\.isReviewing\(\)/);
+  });
 });

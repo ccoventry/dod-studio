@@ -265,6 +265,8 @@ export const SHELL_STRINGS = {
     STATUS_UP_TO_DATE: 'Up to date.',
     STATUS_AVAILABLE: (v) => `Update available: v${v}`,
     STATUS_DOWNLOADING: 'Downloading the update…',
+    // The download is there; the questions before Studio closes, if any, wait for their answers.
+    STATUS_DOWNLOADED_ASKING: 'Downloaded. Getting ready to install…',
     // Cancel on the unsaved-project prompt after the download, or a settings
     // save that failed then: nothing installs.
     STATUS_DOWNLOADED_NOT_INSTALLED: 'Downloaded, not installed. Press Download & Install when you are ready to install it.',

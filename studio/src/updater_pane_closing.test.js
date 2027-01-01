@@ -45,7 +45,7 @@ const click = (id) => elements[id].handlers.click();
 
 beforeAll(async () => {
   vi.stubGlobal('document', { querySelector: (id) => (elements[id] ??= element()) });
-  await initUpdater({ settings: { auto_check_updates: false }, persistSettings: async () => {}, prepareToQuit: async () => true });
+  await initUpdater({ settings: { auto_check_updates: false }, persistSettings: async () => {}, prepareToQuit: async () => true, isReviewing: () => false });
 });
 
 beforeEach(() => {

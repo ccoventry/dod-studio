@@ -40,10 +40,20 @@ pub struct UpdateInfo {
 #[derive(Default)]
 pub struct UpdaterState {
     pub pending: Arc<Mutex<Option<Update>>>,
-    /// The downloaded installer and the version it is for. The download and
-    /// the install are two commands so the frontend can ask about unsaved
-    /// work again between them: on Windows the install closes Studio (#2206).
-    pub downloaded: Arc<Mutex<Option<(String, Vec<u8>)>>>,
+    /// The download and the install are two commands so the frontend can ask
+    /// about unsaved work between them: on Windows the install closes Studio
+    /// (#2206).
+    downloaded: Mutex<Option<Downloaded<Update>>>,
+}
+
+/// A downloaded installer with the update it is of. The install goes by this
+/// pair, not by what is pending: a check that ends after the download can find
+/// another version, or none.
+#[derive(Clone)]
+struct Downloaded<T> {
+    version: String,
+    update: T,
+    bytes: Arc<[u8]>,
 }
 
 #[tauri::command]
@@ -142,13 +152,12 @@ fn refuse_debug_build() -> Result<(), String> {
     Ok(())
 }
 
-/// The installer kept for `version`, if the one held is for that version: a
-/// newer check replaces the pending update, and its bytes would not match.
-fn held_download(slot: &Mutex<Option<(String, Vec<u8>)>>, version: &str) -> Option<Vec<u8>> {
+/// Whether the download kept is of `version`: a check since may have found a
+/// newer one, which needs its own.
+fn is_downloaded<T>(slot: &Mutex<Option<Downloaded<T>>>, version: &str) -> bool {
     lock_or_recover(slot)
         .as_ref()
-        .filter(|(held, _)| held == version)
-        .map(|(_, bytes)| bytes.clone())
+        .is_some_and(|held| held.version == version)
 }
 
 /// Downloads the update the last check found and keeps it for
@@ -164,7 +173,7 @@ pub async fn download_update(
     refuse_debug_build()?;
     let update =
         pending_update(&state.pending).ok_or(crate::messages::NO_UPDATE_AVAILABLE_TO_INSTALL)?;
-    if held_download(&state.downloaded, &update.version).is_some() {
+    if is_downloaded(&state.downloaded, &update.version) {
         return Ok(());
     }
     let mut meter = DownloadMeter::default();
@@ -187,7 +196,11 @@ pub async fn download_update(
         })?;
     // The throttle may have held back the last chunk: the bar ends full.
     let _ = app.emit("update_download_progress", meter.progress());
-    *lock_or_recover(&state.downloaded) = Some((update.version.clone(), bytes));
+    *lock_or_recover(&state.downloaded) = Some(Downloaded {
+        version: update.version.clone(),
+        update,
+        bytes: bytes.into(),
+    });
     Ok(())
 }
 
@@ -199,13 +212,13 @@ pub async fn install_update(
     state: tauri::State<'_, UpdaterState>,
 ) -> Result<(), String> {
     refuse_debug_build()?;
-    let update =
-        pending_update(&state.pending).ok_or(crate::messages::NO_UPDATE_AVAILABLE_TO_INSTALL)?;
-    let bytes = held_download(&state.downloaded, &update.version)
+    // Left in place, for another press after an install that failed.
+    let held = lock_or_recover(&state.downloaded)
+        .clone()
         .ok_or(crate::messages::NO_UPDATE_AVAILABLE_TO_INSTALL)?;
     let _ = app.emit("update_installing", ());
     native::log_markdown(crate::messages::update::UPDATE_DOWNLOADED_INSTALLING);
-    update.install(bytes).map_err(|e| {
+    held.update.install(held.bytes).map_err(|e| {
         native::log_markdown(&crate::messages::update::update_install_failed(&e));
         undo_quit_for_install(&app);
         e.to_string()
@@ -412,18 +425,21 @@ mod pending_update_tests {
 }
 
 #[cfg(test)]
-mod held_download_tests {
-    use super::held_download;
+mod downloaded_tests {
+    use super::{Downloaded, is_downloaded};
     use std::sync::Mutex;
 
-    /// The installer kept after a download installs only the version it was
-    /// downloaded for, and stays for a second Install after a Cancel (#2206).
+    /// The installer kept after a download is reused for its own version only
+    /// (#2206).
     #[test]
-    fn a_held_download_is_for_its_own_version_only_and_stays() {
-        let slot = Mutex::new(Some(("0.3.0".to_string(), vec![1u8, 2, 3])));
-        assert_eq!(held_download(&slot, "0.3.0"), Some(vec![1, 2, 3]));
-        assert_eq!(held_download(&slot, "0.3.0"), Some(vec![1, 2, 3]));
-        assert_eq!(held_download(&slot, "0.3.1"), None);
-        assert_eq!(held_download(&Mutex::new(None), "0.3.0"), None);
+    fn a_kept_download_is_reused_for_its_own_version_only() {
+        let slot = Mutex::new(Some(Downloaded {
+            version: "0.3.0".to_string(),
+            update: (),
+            bytes: [1u8, 2, 3].into(),
+        }));
+        assert!(is_downloaded(&slot, "0.3.0"));
+        assert!(!is_downloaded(&slot, "0.3.1"));
+        assert!(!is_downloaded(&Mutex::new(None::<Downloaded<()>>), "0.3.0"));
     }
 }

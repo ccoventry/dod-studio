@@ -35,8 +35,7 @@ const CLOSE_FAILED_TOAST_MS = 6000;
  * close shares the questions and the two saves but runs them itself, already
  * marked as closing (startCloseGuard). A running batch is each caller's own
  * question: the close asks it, the updater's batch guard refuses. The closing
- * flag is the updater's too: it runs this before a download as well, with
- * Studio staying open.
+ * flag is the updater's too.
  * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
  *   from project_session.js, flushReviewLibrary() writes the review marks
  *   still queued, asks when it can't, and resolves false when the user keeps
@@ -70,8 +69,7 @@ export function createPrepareToQuit({ needsSavePrompt, requestUnsavedChangesConf
  * the marks (an ordinary settings save in between doesn't count). So a save
  * that can never work (a read-only settings folder) can't keep Studio from
  * ending, the same rule as a batch that does not stop (batch_close_prompt.js,
- * #1835). The rule holds past the next try because one press of Download &
- * Install saves twice, before the download and before the install (#2206).
+ * #1835).
  * @param {object} options  flushReviewLibrary() and persistAppSettings() as
  *   createPrepareToQuit takes them; stayedOpenText(saveFailed) and
  *   wentOnLog(error) are the toast and the activity-log line for this way of

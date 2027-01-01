@@ -1,6 +1,7 @@
-// Restart to Apply asks about an unsaved project from inside the update window
-// (#2206), in the real app shell: the prompt must sit over that window and take
-// the clicks, or the button reads as dead while the prompt waits underneath.
+// Restart to Apply and Download & Install ask about an unsaved project from
+// inside the update window (#2206), in the real app shell: the prompt must sit
+// over that window and take the clicks, or the button reads as dead while the
+// prompt waits underneath.
 import { test, expect, waitForBoot } from './fixtures.js';
 import { demoOf } from '../../src/test_fixtures/recording_copies.js';
 
@@ -17,10 +18,13 @@ test.beforeEach(async ({ page }) => {
       review_library_get: () => ({}),
       queue_match_groups: () => ({ demos: [], matches: [], split_halves: [] }),
       scan_demo_folders: () => [],
+      check_for_update: () => ({ version: '9.9.9', current_version: '0.3.0', notes: null, pub_date: null }),
     };
   }, { project: PROJECT, demos: [demoOf('full', [1, 2])] });
-  await page.goto('/index.html');
-  await waitForBoot(page);
+});
+
+/** Opens the recent project and leaves one change in it unsaved. */
+async function openUnsavedProject(page) {
   await page.locator('#file-menu-btn').click();
   await page.locator('#recent-projects-menu').hover();
   await page.locator('.recent-project-item').click();
@@ -28,14 +32,23 @@ test.beforeEach(async ({ page }) => {
   // Ticking every highlight is saved in the project, so it is now unsaved.
   await page.evaluate(() => document.querySelector('#detail-select-all-cb').click());
   await expect(page.locator('#session-file-indicator')).toHaveText('monday.dodstudio • unsaved');
+}
+
+/** The update window with its update installed, over an unsaved project. */
+async function openReadyToRestart(page) {
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await openUnsavedProject(page);
   await page.evaluate(() => window.__mockEmit('update_ready', null));
   await page.locator('#update-chip').click();
   await expect(page.locator('#update-modal')).toBeVisible();
-});
+}
 
-const restarts = (page) => page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'restart_app').length);
+const calls = (page, cmd) => page.evaluate((name) => window.__mockInvocations.filter((c) => c.cmd === name).length, cmd);
+const restarts = (page) => calls(page, 'restart_app');
 
 test('Restart to Apply shows the unsaved prompt over the update window, and Cancel there restarts nothing', async ({ page }) => {
+  await openReadyToRestart(page);
   await page.locator('#restart-to-apply-btn').click();
   await expect(page.locator('#unsaved-changes-modal')).toBeVisible();
   // The topmost element at Cancel's centre is Cancel, not the update window's scrim.
@@ -48,7 +61,28 @@ test('Restart to Apply shows the unsaved prompt over the update window, and Canc
 });
 
 test("Don't Save on the prompt over the update window restarts", async ({ page }) => {
+  await openReadyToRestart(page);
   await page.locator('#restart-to-apply-btn').click();
   await page.locator('#unsaved-changes-discard-btn').click({ timeout: 2000 });
   await expect.poll(() => restarts(page)).toBe(1);
+});
+
+test("Download & Install downloads first, then asks over the update window: Cancel installs nothing, Don't Save installs once", async ({ page }) => {
+  // The built shell (built-shell.spec.js): under the dev server Studio reads as
+  // a local build, which never installs (updater_pane.js).
+  await page.goto('http://localhost:5184/index.html');
+  await waitForBoot(page);
+  await openUnsavedProject(page);
+  await page.locator('#update-chip').click();
+  await expect(page.locator('#update-modal')).toBeVisible();
+  await page.locator('#download-install-update-btn').click();
+  await expect(page.locator('#unsaved-changes-modal')).toBeVisible();
+  expect(await calls(page, 'download_update')).toBe(1);
+  await page.locator('#unsaved-changes-cancel-btn').click({ timeout: 2000 });
+  await expect(page.locator('#update-status-text')).toContainText('Downloaded, not installed');
+  expect(await calls(page, 'install_update')).toBe(0);
+  await expect(page.locator('#session-file-indicator')).toHaveText('monday.dodstudio • unsaved');
+  await page.locator('#download-install-update-btn').click();
+  await page.locator('#unsaved-changes-discard-btn').click({ timeout: 2000 });
+  await expect.poll(() => calls(page, 'install_update')).toBe(1);
 });
