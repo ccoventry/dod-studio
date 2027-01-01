@@ -720,10 +720,10 @@ test('Delete takes asks first, for the ticked clips the render list has', async 
   await sendJobs(page, [job(3), job(2)]);
   await expect(remove).toBeEnabled();
   await page.evaluate(() => {
-    window.__mockInvokeHandlers.measure_take_folders = ({ takeFolders }) => takeFolders.map((f) => ({ take_folder: f, take_key: 'k', size_bytes: 1024 }));
+    window.__mockInvokeHandlers.measure_take_folders = ({ takeFolders }) => takeFolders.map((f) => ({ take_folder: f, take_key: 'k', size_bytes: 1024, has_finished_video: false }));
   });
   await remove.click();
-  await expect(page.locator('#themed-confirm-modal')).toContainText('This take has no finished video.');
+  await expect(page.locator('#themed-confirm-modal')).toContainText("Studio can't confirm that this take has a complete finished video.");
   // The one ticked clip's take, not the other one listed.
   expect(await calls(page, 'measure_take_folders')).toEqual([{ takeFolders: ['H:/captures/session_1/take0003'] }]);
 });

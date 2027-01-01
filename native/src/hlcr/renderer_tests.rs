@@ -1277,6 +1277,7 @@ fn describe(updates: &[RenderUpdate]) -> Vec<String> {
             RenderUpdate::StopsShort(id, short) => {
                 format!("{id} stops at {} of {}", short.frames, short.of)
             }
+            RenderUpdate::MayStopShort(id) => format!("{id} may stop short"),
             RenderUpdate::Frames(id, frames) => format!("{id} frames {frames}"),
             RenderUpdate::Finished(id, ok, err) => {
                 format!("{id} finished {ok} {}", err.as_deref().unwrap_or("-"))
@@ -1689,13 +1690,8 @@ async fn a_render_job_finishes_with_prores_aw_and_both_nvenc_choices() {
     }
 }
 
-/// `clip` rendered with `codec`: where its video stops short, if it does,
-/// after checking that it finished. Custom's arguments keep 3 frames.
-async fn stops_short_after(
-    clip: ClipData,
-    codec: RenderCodec,
-    export_dir: &Path,
-) -> Option<(usize, usize)> {
+/// What a render of `clip` with a real FFmpeg sends, finished.
+async fn rendered(clip: ClipData, codec: RenderCodec, export_dir: &Path) -> Vec<RenderUpdate> {
     let config = RenderConfig {
         ffmpeg_path: real_ffmpeg().to_string_lossy().into_owned(),
         target_codec: codec,
@@ -1705,6 +1701,17 @@ async fn stops_short_after(
     };
     let updates = run(clip, config, false).await;
     assert_eq!(last_finished(&updates), Some((true, None)), "{updates:?}");
+    updates
+}
+
+/// `clip` rendered with `codec`: where its video stops short, if it does,
+/// after checking that it finished. Custom's arguments keep 3 frames.
+async fn stops_short_after(
+    clip: ClipData,
+    codec: RenderCodec,
+    export_dir: &Path,
+) -> Option<(usize, usize)> {
+    let updates = rendered(clip, codec, export_dir).await;
     updates.iter().find_map(|u| match u {
         RenderUpdate::StopsShort(_, short) => Some((short.frames, short.of)),
         _ => None,
@@ -1770,6 +1777,100 @@ async fn a_render_cut_off_by_an_unreadable_frame_says_where_it_stops() {
     clip.frame_count = 4;
     let grown = stops_short_after(clip, codecs[0], &export_dir).await;
     assert_eq!(grown, Some((5, 9)));
+}
+
+/// An OBS take in `take_folder`: 3 s of a 60 fps picture with its sound in
+/// `all/<name>`, encoded with FFmpeg's `options`.
+fn make_obs_take(ffmpeg: &Path, take_folder: &Path, name: &str, options: &[&str]) -> ClipData {
+    let made = std::process::Command::new(ffmpeg)
+        .args(["-y", "-hide_banner", "-loglevel", "error"])
+        .args(["-f", "lavfi", "-i", "testsrc2=size=64x48:rate=60"])
+        .args(["-f", "lavfi", "-i", "sine=sample_rate=48000"])
+        .args(["-t", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .args(["-c:a", "aac"])
+        .args(options)
+        .arg(take_folder.join("all").join(name))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    ClipData {
+        video_file: Some(name.to_string()),
+        ..take_clip(take_folder)
+    }
+}
+
+/// FFmpeg ends an OBS take's video where it can't read on too, and no folder
+/// of frames or AVI header says how long the take is: its MP4's own track
+/// does, in the same seconds as the video's.
+#[tokio::test]
+#[ignore = "needs an FFmpeg with libx264: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+async fn an_obs_take_cut_off_by_a_bad_read_says_where_it_stops() {
+    let root = scratch("ffmpeg_obs_stops_short");
+    let (take_folder, export_dir) = take_dirs(&root);
+    // Its track list first, so the half that is left still says all of it.
+    let front = ["-movflags", "+faststart"];
+    let clip = make_obs_take(&real_ffmpeg(), &take_folder, "video.mp4", &front);
+    cut_to(&take_folder.join("all").join("video.mp4"), 2);
+    for codec in [
+        RenderCodec::ProRes422,
+        RenderCodec::H264Software,
+        RenderCodec::HuffYuv,
+    ] {
+        let short = stops_short_after(clip.clone(), codec, &export_dir).await;
+        let (frames, of) = short.unwrap_or_else(|| panic!("{codec:?}: reads as whole"));
+        assert_eq!(of, 180, "{codec:?}");
+        assert!((45..135).contains(&frames), "{codec:?}: {frames}");
+    }
+}
+
+/// An MKV says its length nowhere this cheap to read, so nothing is marked,
+/// but FFmpeg's own error is passed on.
+#[tokio::test]
+#[ignore = "needs an FFmpeg with libx264: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+async fn an_obs_mkv_cut_off_by_a_bad_read_may_stop_short() {
+    let root = scratch("ffmpeg_obs_may_stop_short");
+    let (take_folder, export_dir) = take_dirs(&root);
+    let clip = make_obs_take(&real_ffmpeg(), &take_folder, "video.mkv", &[]);
+    let said = "7 may stop short".to_string();
+    cut_to(&take_folder.join("all").join("video.mkv"), 2);
+    let cut = describe(&rendered(clip, RenderCodec::ProRes422, &export_dir).await);
+    assert!(cut.contains(&said), "{cut:?}");
+}
+
+/// What OBS really leaves is never marked: frames it dropped, sound or a
+/// picture that ends a little before the other, another rate, and the
+/// containers it can write.
+#[tokio::test]
+#[ignore = "needs an FFmpeg with libx264: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+async fn a_whole_obs_take_is_whole_however_obs_wrote_it() {
+    let root = scratch("ffmpeg_obs_whole");
+    let (take_folder, export_dir) = take_dirs(&root);
+    let dropped = "select='not(between(n,60,80))*gt(random(0),0.3)'";
+    let shapes: [(&str, &[&str]); 9] = [
+        ("video.mp4", &[]),
+        ("video.mov", &[]),
+        ("video.mkv", &[]),
+        ("video.mp4", &["-vf", dropped, "-fps_mode", "vfr"]),
+        ("video.mp4", &["-vf", "trim=end=2.8"]),
+        ("video.mp4", &["-af", "atrim=end=2.8"]),
+        ("video.mp4", &["-vf", "setpts=PTS+0.3/TB"]),
+        ("video.mp4", &["-r", "300"]),
+        ("video.mp4", &["-movflags", "+frag_keyframe+empty_moov"]),
+    ];
+    for (name, options) in shapes {
+        let clip = make_obs_take(&real_ffmpeg(), &take_folder, name, options);
+        for codec in [
+            RenderCodec::ProRes422,
+            RenderCodec::H264Software,
+            RenderCodec::HuffYuv,
+            RenderCodec::Custom,
+        ] {
+            let updates = describe(&rendered(clip.clone(), codec, &export_dir).await);
+            let said_short = updates.iter().any(|u| u.contains(" stop"));
+            assert!(!said_short, "{name} {options:?} {codec:?}: {updates:?}");
+        }
+        std::fs::remove_file(take_folder.join("all").join(name)).unwrap();
+    }
 }
 
 /// Pictures beside a stream's numbered frames are none of its frames.

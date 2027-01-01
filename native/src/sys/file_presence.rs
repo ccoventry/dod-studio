@@ -81,6 +81,16 @@ fn is_there<T>(top_folder: Result<T, ErrorKind>) -> bool {
     matches!(top_folder, Ok(_) | Err(ErrorKind::PermissionDenied))
 }
 
+/// Makes `link` lead to the folder `target`, which a test then moves away as a
+/// drive that is unplugged does.
+#[cfg(test)]
+pub(crate) fn link_folder(link: &Path, target: &Path) {
+    #[cfg(windows)]
+    crate::sys::junction::create(link, target).unwrap();
+    #[cfg(not(windows))]
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,10 +146,7 @@ mod tests {
         let drive = dir.path().join("drive");
         let captures = dir.path().join("captures");
         std::fs::create_dir_all(drive.join("session/take0000")).unwrap();
-        #[cfg(windows)]
-        crate::sys::junction::create(&captures, &drive).unwrap();
-        #[cfg(not(windows))]
-        std::os::unix::fs::symlink(&drive, &captures).unwrap();
+        link_folder(&captures, &drive);
         let take = captures.join("session/take0000");
         let mut presence = FilePresence::new();
         assert_eq!(presence.look_at_folder(&take), FolderLook::There);

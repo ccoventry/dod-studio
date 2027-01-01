@@ -55,6 +55,13 @@ pub fn take_cleanup_stays_stops_short(
     )
 }
 
+/// A take left alone because its video may stop before it does.
+pub fn take_cleanup_stays_may_stop_short(take_folder: impl Display) -> String {
+    format!(
+        "[take-cleanup] {take_folder} stays: FFmpeg reported errors while it rendered and its video can't be checked against it, so it is only deleted by hand (Delete Take)."
+    )
+}
+
 /// A partial take left alone after its clip finished (#2110): only the
 /// user deletes it.
 pub fn take_cleanup_stays_partial(
@@ -143,15 +150,22 @@ pub fn take_cleanup_tried_last(take_folder: impl Display, secs: u64) -> String {
 }
 
 /// A capture or render batch start's making room had `failed` takes that its
-/// plan didn't put last fail to delete, so it plans once more straight away,
-/// with those takes last (#1988).
-pub fn take_cleanup_room_again(job: impl Display, failed: usize) -> String {
-    let takes = match failed {
-        1 => "1 take".to_string(),
-        n => format!("{n} takes"),
+/// plan didn't put last fail to delete, and `kept` that stay after all, so it
+/// plans once more straight away, with the first last and without the others
+/// (#1988).
+pub fn take_cleanup_room_again(job: impl Display, failed: usize, kept: usize) -> String {
+    let takes = |n| format!("{n} {}", plural(n, "take", "takes"));
+    let stay = plural(kept, "stays", "stay");
+    let why = match (failed, kept) {
+        (_, 0) => format!("{} couldn't be deleted", takes(failed)),
+        (0, _) => format!("{} {stay} after all", takes(kept)),
+        _ => format!(
+            "{} couldn't be deleted and {kept} {stay} after all",
+            takes(failed)
+        ),
     };
     format!(
-        "[take-cleanup] Making room for {job}: {takes} couldn't be deleted, so the room is worked out once more with the other finished takes first."
+        "[take-cleanup] Making room for {job}: {why}, so the room is worked out once more with the other finished takes first."
     )
 }
 
@@ -201,16 +215,24 @@ mod tests {
     }
 
     /// #1988 review: the batch start's second pass says how many takes
-    /// failed, in the singular for one.
+    /// failed, in the singular for one, and never calls one that stays failed.
     #[test]
-    fn the_room_again_line_says_how_many_takes_failed() {
+    fn the_room_again_line_says_how_many_takes_failed_and_how_many_stay() {
         assert_eq!(
-            take_cleanup_room_again("a capture", 1),
+            take_cleanup_room_again("a capture", 1, 0),
             "[take-cleanup] Making room for a capture: 1 take couldn't be deleted, so the room is worked out once more with the other finished takes first."
         );
-        assert!(take_cleanup_room_again("a capture", 2).contains(": 2 takes couldn't"));
+        assert!(take_cleanup_room_again("a capture", 2, 0).contains(": 2 takes couldn't"));
         assert!(
-            take_cleanup_room_again("finishing clips", 1)
+            take_cleanup_room_again("a capture", 0, 1)
+                .contains(": 1 take stays after all, so the room")
+        );
+        assert!(
+            take_cleanup_room_again("a capture", 1, 2)
+                .contains(": 1 take couldn't be deleted and 2 stay after all, so the room")
+        );
+        assert!(
+            take_cleanup_room_again("finishing clips", 1, 0)
                 .starts_with("[take-cleanup] Making room for finishing clips: 1 take couldn't")
         );
     }

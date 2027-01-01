@@ -61,6 +61,10 @@ pub fn could_not_delete(path: impl Display, err: impl Display) -> String {
     format!("Couldn't delete {path}: {err}")
 }
 
+/// Why a file or folder wasn't deleted: it can't be found, nor can its drive,
+/// so it is still there.
+pub const OUT_OF_REACH: &str = "it can't be reached (is its drive connected?)";
+
 /// The take's record couldn't be kept in app data (#1527), so its folder stays.
 pub fn could_not_keep_record(folder: impl Display, err: impl Display) -> String {
     format!(
@@ -72,6 +76,14 @@ pub fn could_not_keep_record(folder: impl Display, err: impl Display) -> String 
 /// planned but not when its record was to be kept.
 pub fn became_unreadable(file: impl Display) -> String {
     format!("{file} can no longer be read")
+}
+
+/// Automatic take cleanup leaves the take at `folder` alone for `file` in it,
+/// which would go with it.
+pub fn stays_for_a_file(folder: impl Display, file: impl Display) -> String {
+    format!(
+        "[take-cleanup] {folder} stays: it holds a file that isn't part of the capture ({file}), so it is only deleted by hand (Delete Take)."
+    )
 }
 
 #[cfg(test)]

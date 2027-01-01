@@ -101,7 +101,14 @@ const CEILINGS: &[(&str, usize)] = &[
     // take as Finished (the rule is `native`'s, `take_recorded::may_be_its_render`).
     // Raised to 2170 by #2128: "Colours" is handed to each render as it starts,
     // beside "Resumable renders" (its value is kept in render_live_colours.rs).
-    ("studio/src-tauri/src/render_manager.rs", 2170),
+    // Raised to 2180 by part of #2273: the renderer's word that a video may stop
+    // before its take does, which nobody can count, is noted beside "stops
+    // short" (`note_on_render`; the rule is `native`'s, `renderer::stops_short`).
+    ("studio/src-tauri/src/render_manager.rs", 2180),
+    // Over the prompt with part of #2273: a chosen take that stays after all
+    // gets a start one more pass, and one out of reach keeps its rows. Still one
+    // job, when takes go by themselves; which may is `native`'s (`take_cleanup`).
+    ("studio/src-tauri/src/take_cleanup_manager.rs", 1064),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
@@ -259,7 +266,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // does is in renderer/colour_matrix.rs and bottom_up_rows.rs).
     // And by #2273: a job asks which export folders are connected
     // (renderer/unplugged.rs).
-    ("native/src/hlcr/renderer.rs", 1254),
+    // And again: the word that a video may stop short (renderer/stops_short.rs).
+    ("native/src/hlcr/renderer.rs", 1255),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one

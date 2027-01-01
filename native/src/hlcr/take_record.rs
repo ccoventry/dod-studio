@@ -409,6 +409,7 @@ mod tests {
             output_path: String::new(),
             output_size_bytes: None,
             stops_short: None,
+            may_stop_short: false,
             error: None,
             take: None,
             take_recorded_unix_ms: None,

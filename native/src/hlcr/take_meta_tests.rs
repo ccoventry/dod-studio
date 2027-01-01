@@ -117,6 +117,7 @@ fn attempt_at(started_unix_ms: u64, stream: &str) -> RenderAttempt {
         output_path: String::new(),
         output_size_bytes: None,
         stops_short: None,
+        may_stop_short: false,
         error: None,
         take: None,
         take_recorded_unix_ms: None,

@@ -1,15 +1,18 @@
 //! Sends files and folders to the Recycle Bin, so a wrong click can be undone
 //! from Explorer (Delete Take #644, the Demo Auditor's Duplicates #844).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+
+use super::file_presence::{FilePresence, FolderLook};
 
 /// Paths handed to the shell in one call. One call per path costs a shell
 /// operation each, which for a thousand duplicate demos adds up to minutes.
 const BATCH: usize = 50;
 
 /// Sends `paths` to the Recycle Bin, in batches, and returns one entry per
-/// path: `None` when it went (or was already gone), else why it didn't.
+/// path: `None` when it went (or was already gone), else why it didn't. One
+/// whose drive isn't connected any more didn't: it is still on it.
 /// `on_progress` gets how many paths have been handled so far after each
 /// batch, on the caller's thread.
 ///
@@ -25,12 +28,9 @@ pub fn recycle(paths: Vec<PathBuf>, mut on_progress: impl FnMut(usize)) -> Vec<O
             // A failed batch may have moved some of its paths before it
             // stopped: go one by one, and count a path already gone as done.
             if trash::delete_all(batch).is_err() {
+                let mut presence = FilePresence::new();
                 for (i, path) in batch.iter().enumerate() {
-                    if path.symlink_metadata().is_ok()
-                        && let Err(e) = trash::delete(path)
-                    {
-                        outcome[batch_idx * BATCH + i] = Some(e.to_string());
-                    }
+                    outcome[batch_idx * BATCH + i] = recycle_one(path, &mut presence);
                 }
             }
             let _ = tx.send(batch_idx * BATCH + batch.len());
@@ -45,9 +45,19 @@ pub fn recycle(paths: Vec<PathBuf>, mut on_progress: impl FnMut(usize)) -> Vec<O
     })
 }
 
+/// [`recycle`] for one path, on the thread that calls Windows.
+fn recycle_one(path: &Path, presence: &mut FilePresence) -> Option<String> {
+    if path.symlink_metadata().is_ok() {
+        return trash::delete(path).err().map(|e| e.to_string());
+    }
+    (presence.look_at_folder(path) != FolderLook::Gone)
+        .then(|| crate::messages::take_delete::OUT_OF_REACH.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::Scratch;
 
     #[test]
     fn a_path_already_gone_counts_as_done_and_progress_reaches_the_end() {
@@ -56,6 +66,20 @@ mod tests {
         let outcome = recycle(vec![gone.clone(), gone], |done| seen.push(done));
         assert_eq!(outcome, [None, None]);
         assert_eq!(seen, [2]);
+    }
+
+    /// A stick pulled out as its takes go: they are all still on it.
+    #[test]
+    fn a_path_on_a_drive_that_went_is_not_in_the_bin() {
+        let dir = Scratch::new("recycle_drive_went");
+        let (drive, captures) = (dir.join("drive"), dir.join("captures"));
+        std::fs::create_dir_all(drive.join("session/block")).unwrap();
+        std::fs::write(drive.join("a.dem"), b"demo").unwrap();
+        crate::sys::file_presence::link_folder(&captures, &drive);
+        std::fs::rename(&drive, dir.join("unplugged")).unwrap();
+        let there_before = vec![captures.join("session/block"), captures.join("a.dem")];
+        let outcome = recycle(there_before, |_| {});
+        assert!(outcome.iter().all(Option::is_some), "{outcome:?}");
     }
 
     #[test]

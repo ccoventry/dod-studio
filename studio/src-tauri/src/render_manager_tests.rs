@@ -50,6 +50,7 @@ fn attempt(stream: &str, outcome: RenderOutcome, path: &str) -> RenderAttempt {
         output_path: path.to_string(),
         output_size_bytes: Some(7),
         stops_short: None,
+        may_stop_short: false,
         error: None,
         take: None,
         take_recorded_unix_ms: None,
@@ -2765,8 +2766,8 @@ fn an_avi_take_with_the_batchs_rate_logs_its_footage() {
     );
 }
 
-/// The attempt in progress says its video stops short, so the row and the
-/// take's file do; an earlier render of the take stays as it was.
+/// The attempt in progress says its video stops short, or may, so the row and
+/// the take's file do; an earlier render of the take stays as it was.
 #[test]
 fn a_video_that_stops_short_is_noted_on_the_render_in_progress() {
     let mut job = ended_job(120, Some(60), false);
@@ -2782,14 +2783,23 @@ fn a_video_that_stops_short_is_noted_on_the_render_in_progress() {
         frames: 70,
         of: 120,
     };
-    note_stops_short(&jobs, "another row", short);
-    note_stops_short(&jobs, &id, short);
-    let noted: Vec<_> = jobs.lock().unwrap()[0]
-        .history
-        .iter()
-        .map(|h| h.attempt.stops_short)
-        .collect();
-    assert_eq!(noted, [None, Some(short)]);
+    for row in ["another row", &id] {
+        note_on_render(&jobs, row, |render| {
+            render.stops_short = Some(short);
+            render.may_stop_short = true;
+        });
+        let noted: Vec<_> = jobs.lock().unwrap()[0]
+            .history
+            .iter()
+            .map(|h| (h.attempt.stops_short, h.attempt.may_stop_short))
+            .collect();
+        let now = if row == id {
+            (Some(short), true)
+        } else {
+            (None, false)
+        };
+        assert_eq!(noted, [(None, false), now]);
+    }
 }
 
 /// #2006: the renderer's report marks its own row only.

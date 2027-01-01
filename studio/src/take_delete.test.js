@@ -71,6 +71,31 @@ describe('the confirm', () => {
     expect(confirmContent(sizes, fmt, 0, ['One.', 'Two.']).footer).toMatch(/^One\. Two\. The space comes back/);
   });
 
+  // An older version's render under a clip's own name, and a video that stops early, are on
+  // disk and counted here too: the words say what was checked, not that there is no video.
+  it('says how many takes have no video Studio can confirm', () => {
+    const [a, b] = sizes;
+    const withVideo = (take, has) => ({ ...take, has_finished_video: has });
+    expect(confirmContent([withVideo(a, true), withVideo(b, false)], fmt, 0, ['Note.']).footer)
+      .toMatch(/^Studio can't confirm that 1 of these 2 takes has a complete finished video\. Note\. The space/);
+    expect(confirmContent([withVideo(a, false), withVideo(b, false)], fmt).footer)
+      .toMatch(/^Studio can't confirm that 2 of these 2 takes have a complete finished video\. The space/);
+    expect(confirmContent([withVideo(b, false)], fmt).footer)
+      .toMatch(/^Studio can't confirm that this take has a complete finished video\. The space/);
+    expect(confirmContent([withVideo(a, true)], fmt).footer).toMatch(/^The space/);
+  });
+
+  // A take rendered into its own folder has its finished video, and loses it with the take.
+  it('says how many takes hold a file that goes with them', () => {
+    const holding = (take, holds) => ({ ...take, has_finished_video: true, holds_other_file: holds });
+    const [a, b] = sizes;
+    expect(confirmContent([holding(a, true), holding(b, false)], fmt, 0, ['Note.']).footer)
+      .toMatch(/^1 of these 2 takes holds files that aren't part of the capture \(a finished video, say\), and they go too\. Note\. The space/);
+    expect(confirmContent([holding(a, true), holding(b, true)], fmt).footer).toMatch(/^2 of these 2 takes hold files/);
+    expect(confirmContent([holding(b, true)], fmt).footer)
+      .toMatch(/^This take holds files that aren't part of the capture \(a finished video, say\), and they go too\. The space/);
+  });
+
   it('says when queued renders leave the queue', () => {
     expect(confirmContent(sizes.slice(0, 1), fmt, 1).footer)
       .toBe('Its queued render is removed from the queue. The space comes back when the Recycle Bin is emptied. The render history stays.');

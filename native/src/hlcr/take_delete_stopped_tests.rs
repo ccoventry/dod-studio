@@ -213,3 +213,27 @@ fn a_delete_stopped_by_the_video_keeps_the_sound() {
     setup.delete().expect("a take still");
     assert!(!setup.block.exists());
 }
+
+/// A drive pulled out partway leaves nothing to find at any of its paths, and
+/// what was still to go is on it.
+#[test]
+fn a_take_on_a_drive_that_went_is_not_deleted() {
+    let take = Setup::frames("drive_went");
+    let (session, linked) = (take.block.parent().unwrap(), take.capture.join("linked"));
+    crate::sys::file_presence::link_folder(&linked, session);
+    let block = linked.join(take.block.file_name().unwrap());
+    let contents = contents_in_delete_order(std::slice::from_ref(&block)).unwrap();
+    std::fs::rename(session, take.capture.join("unplugged")).unwrap();
+    let removed = remove_all(std::slice::from_ref(&block), &contents);
+    assert_eq!(removed.map_err(|(path, _)| path), Err(block));
+}
+
+/// One deleted elsewhere meanwhile, on a drive that is there, is gone.
+#[test]
+fn a_take_already_deleted_is_done() {
+    let take = Setup::frames("already_deleted");
+    let paths = [take.block.clone()];
+    let contents = contents_in_delete_order(&paths).unwrap();
+    std::fs::remove_dir_all(take.block.parent().unwrap()).unwrap();
+    assert!(remove_all(&paths, &contents).is_ok());
+}

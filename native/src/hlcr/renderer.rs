@@ -45,6 +45,7 @@ pub enum RenderUpdate {
     OutputPath(String, String),             // (job_id, absolute path to the encoded file)
     Resumed(String, bool), // (job_id, whether segments an earlier render finished are kept, #2006)
     StopsShort(String, StopsShort), // (job_id, where the video stops), before its Finished
+    MayStopShort(String), // (job_id): nobody can count it and FFmpeg printed an error, before its Finished
     Frames(String, usize), // (job_id, the frames its take has now, when not the row's count)
     Finished(String, bool, Option<String>), // (job_id, success, error_log)
 }

@@ -186,6 +186,12 @@ pub struct RenderAttempt {
     /// existed, which read as whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stops_short: Option<StopsShort>,
+    /// Set on a finished attempt whose video may end before its take does:
+    /// FFmpeg printed an error, and nobody can count the video against the
+    /// take (an OBS MKV). Automatic take cleanup keeps such a take too; the
+    /// row isn't marked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_stop_short: bool,
     /// The first line of the error, for a failed attempt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,

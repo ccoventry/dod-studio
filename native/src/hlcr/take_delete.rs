@@ -263,7 +263,8 @@ pub fn check_take_folder(take_folder: &Path, capture_dirs: &[PathBuf]) -> Result
 /// everything in it but that file, so the history stays (#438). OBS mode's
 /// per-take state file goes with the take either way: it is state about the
 /// recording, not history, and it sits in the block folder beside
-/// `take0000`, so a `take0000` also takes the block's copy.
+/// `take0000`, so a `take0000` also takes the block's copy, unless another
+/// take in the block is left with it: it says that one is partial too.
 fn recycle_list(take_folder: &Path) -> Result<Vec<PathBuf>, String> {
     let entries: Vec<_> = std::fs::read_dir(take_folder)
         .map_err(|e| crate::messages::take_delete::cant_be_listed(take_folder.display(), e))?
@@ -282,14 +283,26 @@ fn recycle_list(take_folder: &Path) -> Result<Vec<PathBuf>, String> {
         vec![take_folder.to_path_buf()]
     };
     if !keeps_history
-        && let Some(state) = take_folder
-            .parent()
-            .map(|block| block.join(crate::obs::take_state::FILE))
-            .filter(|state| state.is_file())
+        && let Some(block) = take_folder.parent()
+        && !holds_another_take(block, take_folder)
     {
-        list.push(state);
+        let state = block.join(crate::obs::take_state::FILE);
+        if state.is_file() {
+            list.push(state);
+        }
     }
     Ok(list)
+}
+
+/// Whether `block` holds a take besides `take_folder`; also when it can't be
+/// listed.
+fn holds_another_take(block: &Path, take_folder: &Path) -> bool {
+    std::fs::read_dir(block).map_or(true, |entries| {
+        entries
+            .flatten()
+            .filter(|entry| Some(entry.file_name().as_os_str()) != take_folder.file_name())
+            .any(|entry| scanner::is_take_folder(&entry.path()))
+    })
 }
 
 /// The total size of the files at or under `path`. Links are not followed,
@@ -310,11 +323,37 @@ pub fn size_on_disk(path: &Path) -> u64 {
 /// refused, and trying a path again is safe, since one already gone counts as
 /// done. Blocking.
 pub fn recycle_take(deletion: &TakeDeletion) -> Result<(), String> {
+    recycle_take_by(deletion, |paths| {
+        crate::sys::recycle_bin::recycle(paths, |_| {})
+    })
+}
+
+/// [`recycle_take`] with what moves the files, which says for each why it
+/// didn't go.
+fn recycle_take_by(
+    deletion: &TakeDeletion,
+    mut to_bin: impl FnMut(Vec<PathBuf>) -> Vec<Option<String>>,
+) -> Result<(), String> {
     keep_record(deletion)?;
-    let mut pending = deletion.recycle.clone();
+    // The state file says that a take is partial: one that stays keeps it.
+    let (state, take): (Vec<PathBuf>, Vec<PathBuf>) =
+        deletion.recycle.iter().cloned().partition(|path| {
+            path.file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case(crate::obs::take_state::FILE))
+        });
+    recycle_all(deletion, take, &mut to_bin)?;
+    recycle_all(deletion, state, &mut to_bin)
+}
+
+/// Moves `pending` with `to_bin`, those refused again a few times.
+fn recycle_all(
+    deletion: &TakeDeletion,
+    mut pending: Vec<PathBuf>,
+    mut to_bin: impl FnMut(Vec<PathBuf>) -> Vec<Option<String>>,
+) -> Result<(), String> {
     let mut tries = 1;
     loop {
-        let outcome = crate::sys::recycle_bin::recycle(pending.clone(), |_| {});
+        let outcome = to_bin(pending.clone());
         let (failed, errors): (Vec<PathBuf>, Vec<String>) = pending
             .into_iter()
             .zip(outcome)
@@ -434,7 +473,7 @@ pub fn delete_take_permanently(
     contents_in_delete_order(&plan.recycle)
         .and_then(|contents| {
             check_none_held(&contents)?;
-            remove_contents(&contents)
+            remove_all(&plan.recycle, &contents)
         })
         .map_err(|(path, e)| crate::messages::take_delete::could_not_delete(path.display(), e))?;
     Ok(plan)
@@ -513,6 +552,25 @@ fn first_kept(path: &PathBuf) -> Option<Refused> {
         }
         open_to_delete(&path).err().map(|e| (path, e))
     })
+}
+
+/// Removes `contents`, what `paths` hold, for good ([`remove_contents`]). A
+/// drive that goes meanwhile leaves nothing to find at any of them, as if all
+/// had gone, so the folder above each is asked for at the end.
+fn remove_all(paths: &[PathBuf], contents: &[PathBuf]) -> Result<(), Refused> {
+    remove_contents(contents)?;
+    let mut presence = FilePresence::new();
+    let is_out_of_reach = |path: &&PathBuf| {
+        path.parent()
+            .is_some_and(|above| presence.look_at_folder(above) == FolderLook::OutOfReach)
+    };
+    match paths.iter().find(is_out_of_reach) {
+        Some(path) => Err((
+            path.clone(),
+            std::io::Error::other(crate::messages::take_delete::OUT_OF_REACH),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Removes `contents` for good, in order. Fails with the path that couldn't
@@ -719,6 +777,56 @@ mod tests {
         assert!(!plan.removes_block);
     }
 
+    /// The block's one OBS state file says of each take in it that it is
+    /// partial, so it stays while another is there.
+    #[test]
+    fn a_partial_take_beside_a_deleted_one_stays_partial() {
+        let (capture, take) = capture_with_take("state_of_two");
+        let block = take.parent().unwrap().to_path_buf();
+        let state = block.join(crate::obs::take_state::FILE);
+        std::fs::write(&state, br#"{"started_late_ms":400}"#).unwrap();
+        let copy = block.join("take0000 - Copy");
+        std::fs::create_dir_all(copy.join("all")).unwrap();
+        std::fs::write(copy.join("sound.wav"), b"wavdata").unwrap();
+        std::fs::write(copy.join("all").join("00000.bmp"), b"b").unwrap();
+        delete_take_permanently(&take, &dirs(&capture)).unwrap();
+        assert!(!take.exists());
+        assert!(crate::obs::take_state::partial_take(&copy).is_some());
+        // The last take in it takes the file along.
+        add_user_file(&block);
+        delete_take_permanently(&copy, &dirs(&capture)).unwrap();
+        assert!(!state.exists());
+    }
+
+    /// The video is open in a player: the take stays, and so must what says
+    /// that it is partial, or clean-up would delete it as a whole one.
+    #[test]
+    fn a_partial_take_the_recycle_bin_refused_stays_partial() {
+        let (capture, take) = capture_with_take("state_refused");
+        let block = take.parent().unwrap().to_path_buf();
+        let state = block.join(crate::obs::take_state::FILE);
+        std::fs::write(&state, br#"{"started_late_ms":400}"#).unwrap();
+        add_user_file(&block);
+        let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        assert_eq!(plan.recycle, vec![take.clone(), state.clone()]);
+        let mut moved = Vec::new();
+        let refused = recycle_take_by(&plan, |paths| {
+            let held = |path: &PathBuf| (*path == take).then(|| "in use".to_string());
+            let outcome: Vec<_> = paths.iter().map(held).collect();
+            moved.extend(paths.into_iter().filter(|path| *path != take));
+            outcome
+        });
+        assert!(refused.is_err());
+        assert_eq!(moved, Vec::<PathBuf>::new());
+
+        recycle_take_by(&plan, |paths| {
+            moved.extend(paths.iter().cloned());
+            vec![None; paths.len()]
+        })
+        .unwrap();
+        assert_eq!(moved, vec![take, state]);
+    }
+
     #[test]
     fn a_take_folder_holding_the_history_file_keeps_it_when_its_block_stays() {
         let (capture, take) = capture_with_take("own_history");
@@ -851,6 +959,7 @@ mod tests {
             output_path: String::new(),
             output_size_bytes: None,
             stops_short: None,
+            may_stop_short: false,
             error: None,
             take: None,
             take_recorded_unix_ms: None,

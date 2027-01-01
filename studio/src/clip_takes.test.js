@@ -37,12 +37,6 @@ describe("a delete's question", () => {
     expect(deleteNotes([all[0], all[1]], ['D:/a'], { jobs, takeIndex, all })).toEqual([]);
   });
 
-  it('says how many takes have no finished video', () => {
-    const jobs = [job('a', 'Finished', { history: FINISHED }), job('b', 'Queued')];
-    expect(deleteNotes(all, ['D:/a', 'D:/b'], { jobs, takeIndex, all })).toEqual([S.takesWithoutVideo(1, 2)]);
-    expect(deleteNotes([all[2]], ['D:/b'], { jobs, takeIndex, all })).toEqual(['This take has no finished video.']);
-  });
-
   it('counts the clips it does not name', () => {
     expect(S.alsoLoseTheirTake(['a', 'b', 'c'], 5)).toBe('5 other clips lose their take too: a, b, c, 2 more.');
     expect(S.alsoLoseTheirTake([], 1)).toBe('Another clip loses its take too.');
@@ -50,13 +44,19 @@ describe("a delete's question", () => {
 });
 
 describe('a clip that counts as rendered', () => {
-  const nowOf = (jobs, takeIndex = {}) => ({ byTake: jobsByTake(jobs), takeIndex, finished: new Set(finishedTakeFolders(jobs)) });
+  const nowOf = (jobs, takeIndex = {}) => ({ byTake: jobsByTake(jobs), takeIndex, finished: new Set(finishedTakeFolders(jobs, { byVideo: true })) });
 
   it("one captured again since its render isn't", () => {
     const now = nowOf([job('new', 'Queued'), job('old', 'Finished', { history: FINISHED })]);
     expect(isRendered(clip(1, ['new', 'old'], 'Rendered'), now)).toBe(false);
     expect(isRendered(clip(1, ['old'], 'Rendered'), now)).toBe(true);
     expect(isRendered(clip(1, ['old'], 'Captured'), now)).toBe(false);
+  });
+
+  it('one of a partial take counts by its video, as its status does', () => {
+    const now = nowOf([job('a', 'Finished', { partial: { why: 'started_late', ms: 400 }, history: FINISHED }), job('b', 'Finished', { history: [{ ...FINISHED[0], may_stop_short: true }] })]);
+    expect(isRendered(clip(1, ['a'], 'Rendered'), now)).toBe(true);
+    expect(isRendered(clip(1, ['b'], 'Rendered'), now)).toBe(true);
   });
 
   it("goes by the project's own renders while the take isn't listed", () => {

@@ -14,10 +14,14 @@ use crate::settings_manager::SettingsManager;
 use crate::take_leaving::Leaving;
 use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::lock_or_recover;
+use native::hlcr::render_locate::own_video_in_place;
+use native::hlcr::take_cleanup::has_finished_video;
+use native::hlcr::take_contents::other_file_in;
 use native::hlcr::take_delete::{
     TakeDeletion, Tidied, lost_nothing, plan_take_deletion, recycle_take, remove_emptied_session,
 };
 use native::log_markdown;
+use native::sys::cloud_file::CloudCheck;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -52,6 +56,36 @@ impl TakeSize {
             size_bytes: plan.size_bytes,
         }
     }
+}
+
+/// One take as the confirm asks about it.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct MeasuredTake {
+    #[serde(flatten)]
+    pub size: TakeSize,
+    /// Each of its streams surely has a complete finished video on disk now,
+    /// by clean-up's rule: false too for one that stops early, and for an older
+    /// version's render that can't be told to be the take's own. A row can't
+    /// say: it holds what was there when it was scanned or rendered.
+    pub has_finished_video: bool,
+    /// Its folder holds a file that isn't part of the capture, which goes with
+    /// it: the finished video itself, rendered into the take, or a user's own.
+    pub holds_other_file: bool,
+}
+
+/// Checks the take at `folder` and measures it. Blocking.
+fn measured(
+    folder: &str,
+    capture_dirs: &[PathBuf],
+    cloud: &mut CloudCheck,
+) -> Result<MeasuredTake, String> {
+    let path = Path::new(folder);
+    let plan = plan_take_deletion(path, capture_dirs)?;
+    Ok(MeasuredTake {
+        size: TakeSize::of(folder, &plan),
+        has_finished_video: has_finished_video(path, |render| own_video_in_place(render, cloud)),
+        holds_other_file: other_file_in(path).is_some(),
+    })
 }
 
 #[derive(Serialize)]
@@ -263,14 +297,15 @@ fn check_listed_and_idle(render: &RenderManager, folders: &[String]) -> Result<(
     Ok(())
 }
 
-/// Checks each take and measures what deleting it frees, for the confirm.
+/// Checks each take and measures what deleting it frees, whether its finished
+/// video is there and whether another file goes with it, for the confirm.
 #[tauri::command]
 pub async fn measure_take_folders(
     app: AppHandle,
     render: tauri::State<'_, RenderManager>,
     settings: tauri::State<'_, SettingsManager>,
     take_folders: Vec<String>,
-) -> Result<Vec<TakeSize>, String> {
+) -> Result<Vec<MeasuredTake>, String> {
     let folders = unique(take_folders);
     if folders.is_empty() {
         return Err(crate::messages::NO_TAKES_TO_DELETE.to_string());
@@ -280,10 +315,10 @@ pub async fn measure_take_folders(
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let mut progress = Progress::new(app, "measuring", folders.len());
         let mut sizes = Vec::with_capacity(folders.len());
+        let mut cloud = CloudCheck::new();
         for (i, folder) in folders.iter().enumerate() {
             progress.report(i);
-            let plan = plan_take_deletion(Path::new(folder), &dirs)?;
-            sizes.push(TakeSize::of(folder, &plan));
+            sizes.push(measured(folder, &dirs, &mut cloud)?);
         }
         progress.report(folders.len());
         Ok(sizes)
@@ -488,6 +523,68 @@ mod tests {
         assert!(captures_into(blocks, Path::new("d:/CAP/session_1/")));
         assert!(!captures_into(blocks, Path::new("D:/cap/session_2")));
         assert!(!captures_into([], Path::new("D:/cap/session_1")));
+    }
+
+    /// The row still says its video is there; the question before the delete
+    /// goes by the disk.
+    #[test]
+    fn a_take_whose_video_was_deleted_measures_as_having_none() {
+        use native::hlcr::take_meta::{RenderAttempt, RenderOutcome};
+        let capture = Scratch::new("take_delete_measured");
+        let take = capture.join("session_1").join("b0").join("take0000");
+        std::fs::create_dir_all(take.join("all")).unwrap();
+        std::fs::write(take.join("all").join("00000.bmp"), b"bmp").unwrap();
+        std::fs::write(take.join("sound.wav"), b"wavdata").unwrap();
+        let video = capture.join("clip.mov");
+        std::fs::write(&video, b"video").unwrap();
+        let folder = take.to_string_lossy().into_owned();
+        let dirs = [capture.path().to_path_buf()];
+        let measure = || measured(&folder, &dirs, &mut CloudCheck::new()).unwrap();
+        assert!(!measure().has_finished_video, "never rendered");
+
+        let render = RenderAttempt {
+            started_unix_ms: 1_000,
+            stream: "all".to_string(),
+            codec: "prores".to_string(),
+            custom_codec_args: String::new(),
+            fps: 120,
+            outcome: RenderOutcome::Finished,
+            output_path: video.to_string_lossy().into_owned(),
+            output_size_bytes: Some(5),
+            stops_short: None,
+            may_stop_short: false,
+            error: None,
+            take: None,
+            take_recorded_unix_ms: None,
+        };
+        native::hlcr::take_meta::record_render_start(&take, &render).unwrap();
+        native::hlcr::take_meta::record_render_end(&take, &render).unwrap();
+        let sent = serde_json::to_value(measure()).unwrap();
+        assert_eq!(sent["has_finished_video"], true);
+        assert_eq!(sent["take_folder"], folder.as_str());
+        assert!(sent["size_bytes"].as_u64() > Some(9));
+
+        std::fs::remove_file(&video).unwrap();
+        assert!(!measure().has_finished_video);
+    }
+
+    /// A finished video inside the take goes to the Recycle Bin with it, so the
+    /// question names it, as it does a file the user keeps there.
+    #[test]
+    fn a_take_that_holds_another_file_measures_as_holding_one() {
+        let capture = Scratch::new("take_delete_other_file");
+        let take = capture.join("session_1").join("b0").join("take0000");
+        std::fs::create_dir_all(take.join("all")).unwrap();
+        std::fs::write(take.join("all").join("00000.bmp"), b"bmp").unwrap();
+        std::fs::write(take.join("sound.wav"), b"wavdata").unwrap();
+        let folder = take.to_string_lossy().into_owned();
+        let dirs = [capture.path().to_path_buf()];
+        let sent = || {
+            serde_json::to_value(measured(&folder, &dirs, &mut CloudCheck::new()).unwrap()).unwrap()
+        };
+        assert_eq!(sent()["holds_other_file"], false);
+        std::fs::write(take.join("clip.mov"), b"video").unwrap();
+        assert_eq!(sent()["holds_other_file"], true);
     }
 
     /// #2272: the Last Batch panel reads these names.
