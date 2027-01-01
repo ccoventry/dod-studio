@@ -1182,6 +1182,43 @@ async fn remove_partial_output_removes_the_jobs_partial_file() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Makes `file` and holds it open so that it can't be deleted.
+#[cfg(windows)]
+fn held_open(file: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut alone = std::fs::OpenOptions::new();
+    alone.write(true).create_new(true).share_mode(0);
+    alone.open(file).unwrap()
+}
+
+/// #2273: a file another program has open for a moment goes once it is let go.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_partial_file_in_use_for_a_moment_still_goes() {
+    let root = scratch("partial_in_use");
+    let partial = root.join("soon.partial.mp4");
+    let open = held_open(&partial);
+    tokio::join!(remove_partial_output(&partial), async {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        drop(open);
+    });
+    assert!(!partial.exists());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_partial_file_that_cannot_be_removed_is_logged() {
+    let root = scratch("partial_stays");
+    let partial = root.join("stays.partial.mp4");
+    let open = held_open(&partial);
+    remove_partial_output(&partial).await;
+    drop(open);
+    assert!(partial.exists());
+    let log = std::fs::read_to_string(crate::activity_log_path()).unwrap();
+    let line = crate::messages::render::partial_not_removed(partial.display(), "");
+    assert!(log.contains(line.trim_end()), "{line}");
+}
+
 // ── Whole-job behaviour, pinned before #1177 split `run_render_job` ──────
 
 /// A take folder `<root>/demo/take0000` with an `all` stream folder, and

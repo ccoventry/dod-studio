@@ -34,6 +34,7 @@ mod unplugged;
 /// What marks a render's unfinished file name (#1439): a folder walk for
 /// finished clips skips names with it.
 pub use partial_output::PARTIAL_MARK;
+use partial_output::remove_partial_output;
 pub use unplugged::connected_export_folders;
 
 #[derive(Clone, Debug)]
@@ -1108,7 +1109,7 @@ async fn copy_cancellable(src: &Path, dst: &Path, cancel: &AtomicBool) -> std::i
     loop {
         if cancel.load(Ordering::Relaxed) || is_exiting() {
             drop(writer);
-            let _ = tokio::fs::remove_file(dst).await;
+            remove_partial_output(dst).await;
             return Ok(true);
         }
         let n = reader.read(&mut buf).await?;
@@ -1119,13 +1120,6 @@ async fn copy_cancellable(src: &Path, dst: &Path, cancel: &AtomicBool) -> std::i
     }
     writer.flush().await?;
     Ok(false)
-}
-
-/// Removes what a stopped or failed render wrote of its partial file. The
-/// name is the job's own reservation (`partial_output`), so whatever is there
-/// is this job's, or a leftover of a render that never finished.
-async fn remove_partial_output(partial: &Path) {
-    let _ = tokio::fs::remove_file(partial).await;
 }
 
 /// Set once Studio is on its way out (#1439): renders stopped then report

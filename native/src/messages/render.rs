@@ -261,6 +261,11 @@ pub fn leftover_partial_replaced(partial: impl Display) -> String {
     format!("[render] {partial} was left by a render that never finished: writing over it")
 }
 
+/// A render was cancelled or failed, and its unfinished file is still there.
+pub fn partial_not_removed(partial: impl Display, err: impl Display) -> String {
+    format!("[render] could not remove the unfinished file {partial}: {err}")
+}
+
 /// An unfinished render or combine file Studio's way out could not remove.
 pub fn exit_partial_left(path: impl Display, err: impl Display) -> String {
     format!("[exit] DoD Studio is closing: could not remove the unfinished file {path}: {err}")

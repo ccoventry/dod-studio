@@ -81,13 +81,25 @@ impl ChildJob {
     }
 
     /// [`Self::end_all`], then waits until the processes are gone, `within` at
-    /// most, so Windows lets go of the files they had open.
+    /// most, so Windows lets go of the files they had open. The job's list can
+    /// be empty while one still has files open (#2273), so each is waited for
+    /// itself: it counts as ended only once they are closed.
     pub async fn end_all_and_wait(&self, within: std::time::Duration) -> std::io::Result<()> {
-        /// How often the job is asked whether it is empty.
+        /// How often to look whether they are gone.
         const LOOK_EVERY: std::time::Duration = std::time::Duration::from_millis(20);
+        #[cfg(windows)]
+        let members = win::Processes::of(&self.process_ids());
         self.end_all()?;
         let started = std::time::Instant::now();
-        while !self.process_ids().is_empty() && started.elapsed() < within {
+        let going = || {
+            #[cfg(windows)]
+            if members.any_going() {
+                return true;
+            }
+            // All there is to go by for one started after the list was read.
+            !self.process_ids().is_empty()
+        };
+        while going() && started.elapsed() < within {
             tokio::time::sleep(LOOK_EVERY).await;
         }
         Ok(())
@@ -282,6 +294,8 @@ mod win {
         // Declared as `junction.rs` and `modules.rs` do: one signature per
         // import, or the compiler warns.
         fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+        fn WaitForSingleObject(handle: isize, milliseconds: u32) -> u32;
     }
 
     fn last_error() -> std::io::Error {
@@ -376,6 +390,40 @@ mod win {
         unsafe { CloseHandle(handle as *mut std::ffi::c_void) };
     }
 
+    /// Processes held open, to tell when each has ended.
+    pub struct Processes(Vec<isize>);
+
+    impl Processes {
+        /// The ones of `pids` that are still there.
+        pub fn of(pids: &[u32]) -> Self {
+            /// All that waiting for a process to end takes.
+            const SYNCHRONIZE: u32 = 0x0010_0000;
+            let open = |&pid: &u32| {
+                // SAFETY: a plain call; `Drop` closes what it returns.
+                let process = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) } as isize;
+                (process != 0).then_some(process)
+            };
+            Self(pids.iter().filter_map(open).collect())
+        }
+
+        /// Whether one of them has yet to end. Doesn't wait.
+        pub fn any_going(&self) -> bool {
+            const WAIT_TIMEOUT: u32 = 0x102;
+            // SAFETY: the handles are open until `self` is dropped.
+            let going =
+                |&process: &isize| unsafe { WaitForSingleObject(process, 0) } == WAIT_TIMEOUT;
+            self.0.iter().any(going)
+        }
+    }
+
+    impl Drop for Processes {
+        fn drop(&mut self) {
+            for &process in &self.0 {
+                close(process);
+            }
+        }
+    }
+
     /// Whether process `pid` is in `job`. False when it can't be opened.
     #[cfg(test)]
     pub fn contains(job: isize, pid: u32) -> bool {
@@ -383,9 +431,6 @@ mod win {
         const QUERY_LIMITED: u32 = 0x1000;
         #[link(name = "kernel32")]
         unsafe extern "system" {
-            // `*mut c_void`, as `modules.rs` declares it: one signature per
-            // import, or the compiler warns.
-            fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
             fn IsProcessInJob(process: isize, job: isize, result: *mut i32) -> i32;
         }
         // SAFETY: plain query calls; the handle opened is closed below.
@@ -430,6 +475,18 @@ mod tests {
         job.assign(&child).unwrap();
         job.end_all().unwrap();
         assert!(exits_within(&mut child, Duration::from_secs(5)).await);
+    }
+
+    /// #2273: until a process has ended, the files it has open can't be deleted.
+    #[tokio::test]
+    async fn waiting_for_the_job_waits_for_its_processes_to_end() {
+        for turn in 0..20 {
+            let job = ChildJob::new().unwrap();
+            let mut child = long_child();
+            job.assign(&child).unwrap();
+            job.end_all_and_wait(Duration::from_secs(5)).await.unwrap();
+            assert!(child.try_wait().unwrap().is_some(), "turn {turn}");
+        }
     }
 
     /// The same as Studio's process ending: its last handle to the job closes.

@@ -243,8 +243,10 @@ mod script {
             Does::IsBusy => until_go(&[]),
             Does::IsAShim => {
                 let pings = SHIM_WAIT_SECS + 1;
+                // For a render it holds the video open all the while, as FFmpeg does.
+                let video = if kind == "write" { "3>\"%out%\" " } else { "" };
                 let mut out = vec![format!(
-                    "\"{folder}\\real.exe\" /d /c ping -n {pings} 127.0.0.1 >nul"
+                    "\"{folder}\\real.exe\" /d /c ping -n {pings} 127.0.0.1 {video}>nul"
                 )];
                 out.extend(steps(Does::Works, kind, label, folder));
                 out

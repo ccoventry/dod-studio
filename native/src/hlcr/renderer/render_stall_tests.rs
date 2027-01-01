@@ -383,6 +383,7 @@ async fn cancel_ends_the_ffmpeg_behind_a_shim_too() {
     let updates = cancelled_when(&bench, || bench.ffmpeg.real_one_runs()).await;
     assert_eq!(ended(&updates), Err("Cancelled by user".to_string()));
     assert!(!bench.ffmpeg.real_one_runs());
+    assert_eq!(bench.videos(), [], "what the real one had open");
     assert!(
         began.elapsed() < Duration::from_secs(SHIM_WAIT_SECS),
         "it may have ended by itself"
