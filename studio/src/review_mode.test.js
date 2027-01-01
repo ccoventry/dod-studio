@@ -218,40 +218,96 @@ describe('review_event for a highlight no longer in the queue (#2252)', () => {
       expect(await played({})).toEqual([100, 1500, 1010]);
     });
 
-    it('its end counts a lost answer once, an earlier review\'s too, and no lost note alone', async () => {
-      const streak = streakAt(0);
-      const demos = [{ path: 'a.dem', is_pov: true, streaks: [streak] }];
+    it('its end counts what was lost once for each highlight, an earlier review\'s too, and not what landed after all', async () => {
+      const [streak, other] = [streakAt(0), streakAt(100)];
+      const demos = [{ path: 'a.dem', is_pov: true, streaks: [streak, other] }];
       const onEvent = wire({ demos });
       closeGameWithOtherSettings.mockResolvedValue(true);
-      // Read before the send resolves: answers the game kept while Studio was closed.
-      startHighlightReview.mockImplementation(async () => {
-        onEvent(answer(streak, { key: 'gone' }));
-        onEvent({ payload: { ...answer(streak, { key: 'gone too' }).payload, kind: 'edit' } });
-        return { count: 1, launched: false };
-      });
-      await onEvent.startReview(['a.dem'], { covers: 'all' });
-      for (const said of ['1 highlight you answered', null]) {
+      const end = async () => {
         showToast.mockClear();
         onEvent({ payload: { kind: 'ended', reason: 'done' } });
-        if (said) expect(showToast.mock.calls[0][0]).toContain(said);
-        else expect(showToast).not.toHaveBeenCalled();
-      }
-      startHighlightReview.mockResolvedValue({ count: 1, launched: false });
+        return showToast.mock.calls[0]?.[0];
+      };
+      // Read before the send resolves: what the game kept while Studio was closed.
+      startHighlightReview.mockImplementation(async () => {
+        onEvent(answer(streak, { key: 'gone' }));
+        onEvent({ payload: { ...answer(streak, { key: 'only edited' }).payload, kind: 'edit' } });
+        return { count: 2, launched: false };
+      });
       await onEvent.startReview(['a.dem'], { covers: 'all' });
-      showToast.mockClear();
-      onEvent({ payload: { kind: 'ended', reason: 'done' } });
-      expect(showToast.mock.calls[0][0]).not.toContain('no longer in the project');
+      expect(await end()).toContain('2 highlights you answered or edited in the game are no longer');
+      startHighlightReview.mockResolvedValue({ count: 2, launched: false });
+      await onEvent.startReview(['a.dem'], { covers: 'all' });
+      const [demo] = demos.splice(0, 1);
+      onEvent(answer(streak));
+      onEvent({ payload: { ...answer(other).payload, kind: 'edit' } });
+      demos.push(demo);
+      onEvent(answer(streak));
+      onEvent({ payload: { ...answer(other).payload, kind: 'edit' } });
+      expect(await end()).not.toContain('no longer');
     });
 
-    it('its end says how many highlights answered are no longer in the project', async () => {
+    it('the first lost answer is said at once, the rest with it at the end', async () => {
       const streaks = [streakAt(0), streakAt(100)];
       const { demos, onEvent } = await reviewing(streaks);
       demos.length = 0; // another project
       onEvent(answer(streaks[0]));
       onEvent(answer(streaks[0], { verdict: 'no' }));
+      onEvent(answer(streaks[1]));
+      expect(showToast.mock.calls.map(([text, type]) => [text, type])).toEqual([
+        ['1 highlight you answered or edited in the game is no longer in the project, so that could not be saved.', 'warning'],
+      ]);
       onEvent({ payload: { kind: 'ended', reason: 'done' } });
-      expect(showToast.mock.calls[0][0]).toBe('Review finished: 0 answers saved. 1 highlight you answered is no longer in the project, so that answer could not be saved.');
-      expect(showToast.mock.calls[0][1]).toBe('warning');
+      expect(showToast.mock.calls[1][0]).toBe('Review finished: 0 answers saved. 2 highlights you answered or edited in the game are no longer in the project, so those could not be saved.');
+      expect(showToast.mock.calls[1][1]).toBe('warning');
+    });
+
+    describe('left by an earlier Studio', () => {
+      const kept = new Map();
+      beforeEach(() => {
+        kept.clear();
+        let now = 1000;
+        vi.spyOn(Date, 'now').mockImplementation(() => { now += 1000; return now; });
+        vi.stubGlobal('localStorage', { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) });
+      });
+      afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+      const sentId = () => startHighlightReview.mock.calls.at(-1)[3];
+      const reopened = (demos) => { listen.mockClear(); return wire({ demos }); };
+
+      it('an answer that waited in the game is held against what that review was sent', async () => {
+        const [widened, changedHere] = [{ ...streakAt(0), notes: 'old', start_index: 1, end_index: 2 }, { ...streakAt(100), start_index: 1, end_index: 2 }];
+        const { demos } = await reviewing([widened, changedHere]);
+        const first = sentId();
+        Object.assign(changedHere, { curation: 'Keep', selected: true, start_index: 0, end_index: 2 });
+        const onEvent = reopened(demos);
+        startHighlightReview.mockImplementation(async () => {
+          onEvent({ payload: { kind: 'started', count: 2, id: first } });
+          onEvent(answer(widened, { from: 1, to: 3, note: '' }));
+          onEvent(answer(changedHere, { from: 2, to: 3, verdict: 'no' }));
+          return { count: 2, launched: false };
+        });
+        await onEvent.startReview(['a.dem'], { covers: 'all' });
+        expect(widened).toMatchObject({ curation: 'Keep', start_index: 0, end_index: 2, notes: '' });
+        expect(changedHere).toMatchObject({ curation: 'Keep', selected: true, start_index: 0, end_index: 2 });
+        // This review's own answer is the last word again.
+        onEvent({ payload: { kind: 'started', count: 2, id: sentId() } });
+        onEvent(answer(widened, { verdict: 'no' }));
+        expect(widened.curation).toBe('Skip');
+        showToast.mockClear();
+        onEvent({ payload: { kind: 'ended', reason: 'done' } });
+        expect(showToast.mock.calls[0][0]).toContain('1 highlight changed both here and, while DoD Studio was closed, in the game keeps what you set here.');
+      });
+
+      it('a review that could not be sent leaves what the last one holds', async () => {
+        const streak = { ...streakAt(0), notes: 'old' };
+        const { demos } = await reviewing([streak]);
+        const before = [...kept.values()];
+        const onEvent = reopened(demos);
+        streak.notes = 'newer';
+        startHighlightReview.mockRejectedValue(new Error('refused'));
+        await onEvent.startReview(['a.dem'], { covers: 'all' }).catch(() => { /* the send failed, as this test has it */ });
+        expect([...kept.values()]).toEqual(before);
+      });
     });
   });
 

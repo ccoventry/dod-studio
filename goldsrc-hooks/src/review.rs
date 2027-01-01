@@ -89,7 +89,7 @@ use crate::review_load::{
     load_timeout_label, slow_detail, slow_status, viewdemo_line, with_fast_load,
 };
 use crate::review_progress::{back_place, next_place};
-use crate::review_queue_file::{parse_checks, parse_queue};
+use crate::review_queue_file::{parse_checks, parse_queue, with_id};
 
 pub const NAME: &str = console_name!("demo_review");
 
@@ -182,6 +182,8 @@ pub(crate) struct Options {
     pub speed: f32,
     /// Start at the first highlight at or after this demo time (#1142).
     pub from: Option<f64>,
+    /// Which review Studio says this is (`review_queue_file::with_id`).
+    pub id: Option<u64>,
 }
 
 impl Default for Options {
@@ -190,6 +192,7 @@ impl Default for Options {
             gap: 0.0,
             speed: crate::review_speed::FAST_SPEED,
             from: None,
+            id: None,
         }
     }
 }
@@ -620,7 +623,7 @@ fn advance(guard: &mut Option<Review>) {
         if sped(review) {
             let _ = crate::demo_seek::set_time_scale(1.0);
         }
-        crate::events::send("REVIEW_END\tdone");
+        crate::events::send(&with_id("REVIEW_END\tdone", review.options.id));
         *guard = None;
         crate::spectator_follow::hold_for_review(false);
         GENERATION.fetch_add(1, Ordering::Relaxed);
@@ -953,7 +956,7 @@ fn end_on_load_timeout(guard: &mut Option<Review>) {
     if !run(STOP_LOAD_LINE) {
         trace("disconnect: the engine's command buffer is not available");
     }
-    crate::events::send(&load_timeout_label(demo));
+    crate::events::send(&with_id(&load_timeout_label(demo), review.options.id));
     crate::spectator_follow::hold_for_review(false);
     GENERATION.fetch_add(1, Ordering::Relaxed);
     crate::review_ask::review_ended(LOAD_TIMEOUT_TAB);
@@ -1061,14 +1064,18 @@ fn step(guard: &mut Option<Review>) {
 /// The kill range and note to answer with: the Review tab's boxes when it
 /// has them, else what the highlight holds.
 fn take_inputs(h: &mut Highlight) {
-    let Some((from, to, note)) = crate::studio_panel::review_inputs() else {
-        return;
-    };
+    if let Some(boxes) = crate::studio_panel::review_inputs() {
+        put_inputs(h, boxes);
+    }
+}
+
+/// Puts the boxes' text on `h`. No note: nobody changed it, and the highlight's stays.
+fn put_inputs(h: &mut Highlight, (from, to, note): (String, String, Option<String>)) {
     let count = h.kills.len();
     let from = typed_kill(&from, count).unwrap_or(h.from);
     let to = typed_kill(&to, count).unwrap_or(h.to);
     (h.from, h.to) = (from.min(to), from.max(to));
-    h.note = note.map_or(std::mem::take(&mut h.note), |n| clean_note(&n));
+    h.note = clean_note(&note.unwrap_or_else(|| std::mem::take(&mut h.note)));
 }
 
 /// Puts `verdict` on the current highlight, keeping the count left to
@@ -1222,7 +1229,7 @@ fn stop() {
         if sped(&review) {
             let _ = crate::demo_seek::set_time_scale(1.0);
         }
-        crate::events::send("REVIEW_END\tstopped");
+        crate::events::send(&with_id("REVIEW_END\tstopped", review.options.id));
         crate::spectator_follow::hold_for_review(false);
         GENERATION.fetch_add(1, Ordering::Relaxed);
         // S works while the highlight's seek still lands (#1744). It lands
@@ -1354,7 +1361,8 @@ fn start(path: &str) {
         }
     };
     say(&counted(queue.len(), "highlight", "highlights"));
-    crate::events::send(&format!("REVIEW_START\t{}", queue.len()));
+    let started = format!("REVIEW_START\t{}", queue.len());
+    crate::events::send(&with_id(&started, options.id));
     // Held for the whole review: it only matters on an HLTV highlight, and
     // it adds to the cvar rather than changing it (see the module docs).
     crate::spectator_follow::hold_for_review(true);

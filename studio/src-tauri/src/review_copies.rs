@@ -636,6 +636,7 @@ mod tests {
         let ended = |demo: Option<&str>| ReviewEvent::Ended {
             reason: native::review_queue::LOAD_TIMEOUT_REASON.to_string(),
             demo: demo.map(str::to_string),
+            id: None,
         };
         assert_eq!(
             original_named(ended(Some(copy)), &pairs),

@@ -313,6 +313,7 @@ fn the_header_carries_the_fast_forward_options() {
             gap: 8.0,
             speed: 6.0,
             from: None,
+            id: None,
         }
     );
 }
@@ -493,6 +494,7 @@ fn bad_fast_forward_options_fall_back_or_clamp() {
             gap: 0.0,
             speed: 16.0,
             from: None,
+            id: None,
         }
     );
     assert_eq!(parse("gap=inf"), Options::default());
@@ -1196,4 +1198,27 @@ fn an_answer_lowers_the_count_left_once() {
 fn form_title(review: &Review) -> Option<String> {
     let h = review.queue.get(review.at)?;
     Some(crate::review_form::title(h, &review.progress()?))
+}
+
+#[test]
+fn a_note_nobody_typed_in_stays_whole_as_the_boxes_are_read() {
+    let mut h = highlight("a.dem", None);
+    h.note = "é".repeat(NOTE_MAX);
+    put_inputs(&mut h, ("1".into(), "1".into(), None));
+    assert_eq!(h.note, "é".repeat(NOTE_MAX));
+    put_inputs(&mut h, ("1".into(), "1".into(), Some("new".into())));
+    assert_eq!(h.note, "new");
+}
+
+#[test]
+fn a_review_says_which_one_it_is() {
+    use crate::review_queue_file::with_id;
+    let text = format!("{QUEUE_HEADER}\tgap=8\tid=1798790000123\nd.dem\t1\tp\t5\t1\t1\t-\t");
+    let id = parse_queue(&text).unwrap().1.id;
+    assert_eq!(id, Some(1_798_790_000_123));
+    assert_eq!(
+        with_id("REVIEW_END\tdone", id),
+        "REVIEW_END\tdone\tid=1798790000123"
+    );
+    assert_eq!(with_id("REVIEW_END\tdone", None), "REVIEW_END\tdone");
 }

@@ -18,7 +18,10 @@
 //! or after that time instead (#1142's From here); Back still reaches the
 //! ones before. A header's `check=<size>:<modified>:<path>`, one per demo, is
 //! that demo's file as Studio last saw it ([`parse_checks`], #1978; missing
-//! from an older Studio, ignored by an older hook DLL).
+//! from an older Studio, ignored by an older hook DLL). A header's
+//! `id=<number>` is which review this is: the lines on its start and its end
+//! carry it back ([`with_id`]), as one that ended while Studio was closed is
+//! read by the next review.
 
 use std::collections::HashMap;
 
@@ -97,10 +100,21 @@ pub(crate) fn parse_options<'a>(fields: impl Iterator<Item = &'a str>) -> Option
                     .ok()
                     .filter(|from| from.is_finite() && *from >= 0.0);
             }
+            Some((ID_KEY, v)) => options.id = v.trim().parse().ok(),
             _ => {}
         }
     }
     options
+}
+
+/// The header option that says which review a queue file is, and the field
+/// that says it back. Must match `native::review_queue::ID_KEY`.
+pub(crate) const ID_KEY: &str = "id";
+
+/// An events-pipe line on a review's start or end, saying which review.
+/// Nothing is added for a queue from an older Studio, which gave no id.
+pub(crate) fn with_id(line: &str, id: Option<u64>) -> String {
+    id.map_or_else(|| line.to_string(), |id| format!("{line}\t{ID_KEY}={id}"))
 }
 
 /// The header option with one demo's [`DemoStamp`] and path. Must match

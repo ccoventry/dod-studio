@@ -413,7 +413,18 @@ describe('what an answer leaves as Studio has it: the game answers from its own 
   it('the end of a note longer than the game keeps, when it is changed there', () => {
     const { s, save } = reviewOf({ notes: `${'x'.repeat(600)} the end` });
     save({ note: 'short' });
-    expect(s.notes).toBe(`${'x'.repeat(600)} the end / short`);
+    expect(s.notes).toBe(`short${'x'.repeat(100)} the end`);
+    save({ note: 'shorter' });
+    expect(s.notes).toBe(`shorter${'x'.repeat(100)} the end`);
+    save({ note: '' });
+    expect(s.notes).toBe('');
+  });
+
+  it('the note the game sends too, typed there and in Studio with a line break', () => {
+    const { s, save } = reviewOf({});
+    s.notes = 'A\nsecond line';
+    save({ note: 'A second line' });
+    expect(s.notes).toBe('A\nsecond line');
   });
 
   it('the line breaks of a note the game sends back with nothing known of it', () => {
@@ -421,6 +432,53 @@ describe('what an answer leaves as Studio has it: the game answers from its own 
     const d = demo('a.dem', [s]);
     applyReviewAnswer([d], { demo: 'a.dem', key: streakUid('a.dem', s), verdict: 'yes', from: 1, to: 3, note: 'two lines' });
     expect(s.notes).toBe('two\nlines');
+  });
+
+  describe('from an earlier review, while Studio was closed', () => {
+    /** The review's highlight with `work`, `here` changed in Studio since and `there` in the game. */
+    function late(work, here, there) {
+      const s = streak(work);
+      const d = demo('a.dem', [s]);
+      const held = new Map(JSON.parse(JSON.stringify([...heldByGame(buildReviewQueue([d], ['a.dem']).highlights, [d])])));
+      const [[key, { from, to, note }]] = held;
+      const stayed = new Set();
+      Object.assign(s, here);
+      const answer = (more) => applyReviewAnswer([d], { demo: 'a.dem', key, verdict: 'no', from, to, note, ...there, ...more }, { tickYes: true, held, stayed });
+      answer();
+      return { s, stayed, answer };
+    }
+
+    it('an untouched Kill Range and note leave the newer ones', () => {
+      const { s, stayed } = late({ start_index: 1, end_index: 2, notes: 'first try' }, { start_index: 0, end_index: 2, notes: 'rewritten' });
+      expect(s).toMatchObject({ curation: 'Skip', start_index: 0, end_index: 2, notes: 'rewritten' });
+      expect(stayed.size).toBe(0);
+    });
+
+    it('a Kill Range widened, and a note replaced or cleared, in the game are written', () => {
+      const work = { start_index: 1, end_index: 2, notes: 'old' };
+      for (const note of ['new', '']) expect(late(work, {}, { from: 1, to: 3, note }).s).toMatchObject({ start_index: 0, end_index: 2, notes: note });
+    });
+
+    it('a newer Review mark stays with its tick, and is told of', () => {
+      const { s, stayed } = late({}, { curation: 'Keep', selected: true });
+      expect(s).toMatchObject({ curation: 'Keep', selected: true });
+      expect(stayed.size).toBe(1);
+      expect(late({ curation: 'Keep' }, { curation: undefined }, { verdict: 'yes' }).s.selected).toBeUndefined();
+      expect(late({}, { curation: 'Skip' }).stayed.size).toBe(0);
+    });
+
+    it('a second answer there takes the place of the first', () => {
+      const { s, stayed, answer } = late({}, {});
+      answer({ verdict: 'yes' });
+      expect(s).toMatchObject({ curation: 'Keep', selected: true });
+      expect(stayed.size).toBe(0);
+    });
+
+    it('a Kill Range changed on both sides stays as it is here', () => {
+      const { s, stayed } = late({ start_index: 0, end_index: 1 }, { start_index: 1, end_index: 1 }, { from: 2, to: 3 });
+      expect(s).toMatchObject({ start_index: 1, end_index: 1 });
+      expect(stayed.size).toBe(1);
+    });
   });
 
   it('of a highlight answered while Studio was closed: an empty note and every kill say nothing', () => {

@@ -194,8 +194,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // load wait to review_load.rs. Lowered to 1415 by #1601, which moved the
     // queue file's parsing to review_queue_file.rs. Raised to 1418 by #2297:
     // its notice helper beside `say`, and to 1419 by #2302: the import that
-    // picks a word by its count.
-    ("goldsrc-hooks/src/review.rs", 1419),
+    // picks a word by its count. Raised by #2273: the review's id on its start
+    // and end lines, and the boxes' text put on a highlight in a step of its own.
+    ("goldsrc-hooks/src/review.rs", 1428),
     // Raised from 1350 by #1566: a forward seek from inside a POV demo's
     // gap starts at the recording, and a seek typed while a dem_forcehltv
     // switch loads goes to the switch; both are how a seek lands, this

@@ -30,8 +30,20 @@ pub enum NotSent {
 /// look reads every demo, which takes a while on a network drive, and keeps
 /// other programs from writing to it meanwhile.
 pub fn send_checked(pid: u32, lines: &[String], originals: &CheckedDemos) -> Result<Sent, NotSent> {
+    send_checked_after(pid, lines, originals, || {})
+}
+
+/// [`send_checked`], with `before` run once the demos have passed and the lines go.
+pub fn send_checked_after(
+    pid: u32,
+    lines: &[String],
+    originals: &CheckedDemos,
+    before: impl FnOnce(),
+) -> Result<Sent, NotSent> {
     send_if(pid, lines, || {
-        crate::trimmed_demos::check_originals(originals)
+        crate::trimmed_demos::check_originals(originals)?;
+        before();
+        Ok(())
     })
 }
 

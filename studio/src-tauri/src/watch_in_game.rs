@@ -153,7 +153,7 @@ impl Drop for Reading {
 
 /// [`let_go_of_the_game`], and waits until no watch reads the pipe: whoever
 /// sends next finds the game's answer still on it. `false` when one still
-/// reads after [`LET_GO_LIMIT`], and may take that answer.
+/// reads after [`LET_GO_LIMIT`].
 pub fn let_go_and_wait() -> bool {
     let_go_of_the_game();
     let since = Instant::now();

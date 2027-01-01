@@ -843,9 +843,10 @@ export async function sendPreviewToRunningGame(hlaePath, gamePath, streaks, gold
  *  starts one. `fastForwardGap`: seconds between kills above which a gap
  *  plays fast, or null (#665). `startFrom`: the game starts at the first
  *  highlight at or after this demo time, or null for the first (#1142).
+ *  `reviewId`: a number the review's `started` event says back.
  *  Resolves to `{ pid, launched, count }`. */
-export async function startHighlightReview(highlights, fastForwardGap = null, startFrom = null) {
-  return invoke("start_highlight_review", { highlights, fastForwardGap, startFrom })
+export async function startHighlightReview(highlights, fastForwardGap = null, startFrom = null, reviewId = 0) {
+  return invoke("start_highlight_review", { highlights, fastForwardGap, startFrom, reviewId })
     .catch((err) => {
       console.error("IPC Execution Error (start_highlight_review):", err);
       showToast(STRINGS.IPC.reviewFailed(err), 'error', 8000);
