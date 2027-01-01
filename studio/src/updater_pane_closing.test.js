@@ -19,7 +19,8 @@ vi.mock('@tauri-apps/api/event', () => ({
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ setTitle: async () => {} }) }));
 vi.mock('./ipc_bridge.js', () => ({
   checkForUpdate: vi.fn(),
-  downloadAndInstallUpdate: vi.fn(),
+  downloadUpdate: vi.fn(),
+  installUpdate: vi.fn(),
   restartApp: vi.fn(),
   getAppVersion: vi.fn(async () => null),
   isDebugBuild: vi.fn(async () => false),
@@ -33,7 +34,7 @@ vi.mock('./whats_new.js', () => ({ showPendingNotes: vi.fn() }));
 vi.mock('./toast.js', () => toast);
 
 const { initUpdater } = await import('./updater_pane.js');
-const { downloadAndInstallUpdate, restartApp } = await import('./ipc_bridge.js');
+const { downloadUpdate, installUpdate, restartApp } = await import('./ipc_bridge.js');
 const { STRINGS } = await import('./strings.js');
 
 const elements = {};
@@ -44,7 +45,7 @@ const click = (id) => elements[id].handlers.click();
 
 beforeAll(async () => {
   vi.stubGlobal('document', { querySelector: (id) => (elements[id] ??= element()) });
-  await initUpdater({ auto_check_updates: false }, async () => {}, undefined);
+  await initUpdater({ settings: { auto_check_updates: false }, persistSettings: async () => {}, prepareToQuit: async () => true, isReviewing: () => false });
 });
 
 beforeEach(() => {
@@ -80,7 +81,7 @@ describe('the update buttons mark Studio as closing (#2012)', () => {
 
   it('an install that fails after its install step began clears the flag and shows the failure', async () => {
     vi.stubEnv('DEV', false);
-    downloadAndInstallUpdate.mockImplementationOnce(async () => {
+    installUpdate.mockImplementationOnce(async () => {
       listeners.update_installing();
       throw new Error('installer refused');
     });
@@ -93,7 +94,7 @@ describe('the update buttons mark Studio as closing (#2012)', () => {
 
   it('a download that fails before the install step shows nothing more than ipc_bridge.js did', async () => {
     vi.stubEnv('DEV', false);
-    downloadAndInstallUpdate.mockRejectedValueOnce(new Error('offline'));
+    downloadUpdate.mockRejectedValueOnce(new Error('offline'));
     click('#download-install-update-btn');
     const failed = STRINGS.IPC.updateInstallFailed(new Error('offline'));
     await vi.waitFor(() => expect(elements['#update-status-text'].textContent).toBe(failed));

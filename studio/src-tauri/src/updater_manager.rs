@@ -1,5 +1,6 @@
 use crate::download_progress::DownloadMeter;
 use lock_recover::lock_or_recover;
+use semver::Version;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -17,13 +18,81 @@ const STABLE_ENDPOINT: &str =
 const EXPERIMENTAL_ENDPOINT: &str =
     "https://github.com/ccoventry/dod-studio/releases/download/experimental-latest/latest.json";
 
-fn endpoint_for_channel(channel: &str) -> Result<url::Url, String> {
+/// An update channel, parsed once from the IPC string the check is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Channel {
+    Stable,
+    Experimental,
+}
+
+impl Channel {
+    fn parse(channel: &str) -> Result<Self, String> {
+        match channel {
+            "experimental" => Ok(Self::Experimental),
+            "stable" => Ok(Self::Stable),
+            other => Err(crate::messages::unknown_update_channel(other)),
+        }
+    }
+
+    /// The channel's name as the settings and the activity log spell it.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Experimental => "experimental",
+            Self::Stable => "stable",
+        }
+    }
+}
+
+fn endpoint_for_channel(channel: Channel) -> Result<url::Url, String> {
     let raw = match channel {
-        "experimental" => EXPERIMENTAL_ENDPOINT,
-        "stable" => STABLE_ENDPOINT,
-        other => return Err(crate::messages::unknown_update_channel(other)),
+        Channel::Experimental => EXPERIMENTAL_ENDPOINT,
+        Channel::Stable => STABLE_ENDPOINT,
     };
     url::Url::parse(raw).map_err(crate::messages::invalid_updater_endpoint_url)
+}
+
+/// What a check makes of the release a channel's manifest names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Offer {
+    /// Offered as an update.
+    Offered,
+    /// The running version, so there is nothing to offer.
+    UpToDate,
+    /// Lower than the running version: refused, so an older signed release's
+    /// manifest can't roll a user back (#2163).
+    OlderRefused,
+}
+
+/// What `remote` is to the running `current`, checked on `channel`. Only a
+/// higher version is offered (#2163), but for one way back: an experimental
+/// build checking Stable gets the stable release, whose number is usually the
+/// lower one. Experimental builds carry a `-<run number>` suffix
+/// (release_experimental.yml) and stable ones never do (release_stable.yml
+/// refuses a suffix), so the running build's own channel shows in its version.
+fn update_offer(channel: Channel, current: &Version, remote: &Version) -> Offer {
+    let back_to_stable = channel == Channel::Stable && !current.pre.is_empty();
+    if remote == current {
+        Offer::UpToDate
+    } else if back_to_stable || remote > current {
+        Offer::Offered
+    } else {
+        Offer::OlderRefused
+    }
+}
+
+/// Whether the check takes `remote` as an update ([`update_offer`]).
+fn is_offered(channel: Channel, current: &Version, remote: &Version) -> bool {
+    let offer = update_offer(channel, current, remote);
+    if offer == Offer::OlderRefused {
+        // The check then reports "up to date"; this line keeps the refused
+        // manifest, the sign of an attempted rollback.
+        native::log_markdown(&crate::messages::update::older_update_refused(
+            channel.name(),
+            remote,
+            current,
+        ));
+    }
+    offer == Offer::Offered
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -36,10 +105,24 @@ pub struct UpdateInfo {
 
 /// Holds the `Update` handle a successful check produced, since it carries a
 /// live download/signature-verify closure that can't cross the IPC boundary
-/// — `download_and_install_update` reads it back out by channel.
+/// — `download_update` and `install_update` read it back out.
 #[derive(Default)]
 pub struct UpdaterState {
     pub pending: Arc<Mutex<Option<Update>>>,
+    /// The download and the install are two commands so the frontend can ask
+    /// about unsaved work between them: on Windows the install closes Studio
+    /// (#2206).
+    downloaded: Mutex<Option<Downloaded<Update>>>,
+}
+
+/// A downloaded installer with the update it is of. The install goes by this
+/// pair, not by what is pending: a check that ends after the download can find
+/// another version, or none.
+#[derive(Clone)]
+struct Downloaded<T> {
+    version: String,
+    update: T,
+    bytes: Arc<[u8]>,
 }
 
 #[tauri::command]
@@ -48,7 +131,8 @@ pub async fn check_for_update(
     state: tauri::State<'_, UpdaterState>,
     channel: String,
 ) -> Result<Option<UpdateInfo>, String> {
-    let endpoint = endpoint_for_channel(&channel)?;
+    let channel = Channel::parse(&channel)?;
+    let endpoint = endpoint_for_channel(channel)?;
     let quitting = app.clone();
     let updater = app
         .updater_builder()
@@ -65,21 +149,23 @@ pub async fn check_for_update(
         })
         .endpoints(vec![endpoint])
         .map_err(crate::messages::failed_to_set_updater_endpoint)?
-        // Default semver comparison only offers upgrades, but a channel is a
-        // deliberate choice, not a version target — switching from
-        // experimental back to stable is a legitimate "downgrade"
-        // (experimental's version number is always ahead) that should still
-        // be offered, not silently blocked.
-        .version_comparator(|current, remote| remote.version != current)
+        // A debug build only reports what is published (`refuse_debug_build`),
+        // whatever its own placeholder version is.
+        .version_comparator(move |current, remote| {
+            cfg!(debug_assertions) || is_offered(channel, &current, &remote.version)
+        })
         .build()
         .map_err(crate::messages::failed_to_build_updater)?;
 
     let update = updater.check().await.map_err(|e| {
-        native::log_markdown(&crate::messages::update::update_check_failed(&channel, &e));
+        native::log_markdown(&crate::messages::update::update_check_failed(
+            channel.name(),
+            &e,
+        ));
         e.to_string()
     })?;
     native::log_markdown(&crate::messages::update::update_check_result(
-        &channel,
+        channel.name(),
         update
             .as_ref()
             .map(|u| (u.current_version.as_str(), u.version.as_str())),
@@ -128,23 +214,40 @@ fn undo_quit_for_install(app: &AppHandle) {
     crate::open_files::take_open_files_again();
 }
 
-#[tauri::command]
-pub async fn download_and_install_update(
-    app: AppHandle,
-    state: tauri::State<'_, UpdaterState>,
-) -> Result<(), String> {
-    // A debug build is a `tauri dev` session or a `--debug` bundle made from
-    // the repo. Installing from it would quit it and replace the *installed*
-    // app, so refuse; the frontend never offers it either.
+/// A debug build is a `tauri dev` session or a `--debug` bundle made from the
+/// repo. Installing from it would quit it and replace the *installed* app, so
+/// both commands refuse; the frontend never offers it either.
+fn refuse_debug_build() -> Result<(), String> {
     if cfg!(debug_assertions) {
         return Err(crate::messages::LOCAL_BUILD_CANNOT_INSTALL_UPDATE.to_string());
     }
+    Ok(())
+}
+
+/// Whether the download kept is of `version`: a check since may have found a
+/// newer one, which needs its own.
+fn is_downloaded<T>(slot: &Mutex<Option<Downloaded<T>>>, version: &str) -> bool {
+    lock_or_recover(slot)
+        .as_ref()
+        .is_some_and(|held| held.version == version)
+}
+
+/// Downloads the update the last check found and keeps it for
+/// `install_update`; a second call for the same version reuses it. Download,
+/// then install, rather than `download_and_install`: its download-finished
+/// callback fires before the signature check and the install, too early for
+/// "Installing" or "Ready" (#957).
+#[tauri::command]
+pub async fn download_update(
+    app: AppHandle,
+    state: tauri::State<'_, UpdaterState>,
+) -> Result<(), String> {
+    refuse_debug_build()?;
     let update =
         pending_update(&state.pending).ok_or(crate::messages::NO_UPDATE_AVAILABLE_TO_INSTALL)?;
-
-    // Download, then install, rather than `download_and_install`: its
-    // download-finished callback fires before the signature check and the
-    // install, too early for "Installing" or "Ready" (#957).
+    if is_downloaded(&state.downloaded, &update.version) {
+        return Ok(());
+    }
     let mut meter = DownloadMeter::default();
     native::log_markdown(&crate::messages::update::update_downloading(
         &update.version,
@@ -165,11 +268,29 @@ pub async fn download_and_install_update(
         })?;
     // The throttle may have held back the last chunk: the bar ends full.
     let _ = app.emit("update_download_progress", meter.progress());
+    *lock_or_recover(&state.downloaded) = Some(Downloaded {
+        version: update.version.clone(),
+        update,
+        bytes: bytes.into(),
+    });
+    Ok(())
+}
+
+/// Installs the update `download_update` kept. On Windows this starts the
+/// installer and quits Studio, so nothing after it runs there.
+#[tauri::command]
+pub async fn install_update(
+    app: AppHandle,
+    state: tauri::State<'_, UpdaterState>,
+) -> Result<(), String> {
+    refuse_debug_build()?;
+    // Left in place, for another press after an install that failed.
+    let held = lock_or_recover(&state.downloaded)
+        .clone()
+        .ok_or(crate::messages::NO_UPDATE_AVAILABLE_TO_INSTALL)?;
     let _ = app.emit("update_installing", ());
-    // On Windows this starts the installer and quits Studio, so nothing after
-    // it runs there.
     native::log_markdown(crate::messages::update::UPDATE_DOWNLOADED_INSTALLING);
-    update.install(bytes).map_err(|e| {
+    held.update.install(held.bytes).map_err(|e| {
         native::log_markdown(&crate::messages::update::update_install_failed(&e));
         undo_quit_for_install(&app);
         e.to_string()
@@ -372,5 +493,129 @@ mod pending_update_tests {
         assert_eq!(pending_update(&slot), Some("v0.3.0"));
         assert_eq!(pending_update(&slot), Some("v0.3.0"));
         assert_eq!(pending_update(&Mutex::new(None::<&str>)), None);
+    }
+}
+
+#[cfg(test)]
+mod update_offer_tests {
+    use super::{Channel, Offer, is_offered, update_offer};
+    use semver::Version;
+
+    /// What a check on `channel` makes of `remote` while `current` runs, from
+    /// real version strings; `is_offered`, which the check calls, must agree.
+    fn offer(channel: Channel, current: &str, remote: &str) -> Offer {
+        let current = Version::parse(current).unwrap();
+        let remote = Version::parse(remote).unwrap();
+        let offer = update_offer(channel, &current, &remote);
+        assert_eq!(
+            is_offered(channel, &current, &remote),
+            offer == Offer::Offered
+        );
+        offer
+    }
+
+    #[test]
+    fn a_later_experimental_build_is_offered_on_experimental() {
+        assert_eq!(
+            offer(Channel::Experimental, "0.2.2-23", "0.2.2-24"),
+            Offer::Offered
+        );
+    }
+
+    #[test]
+    fn an_earlier_experimental_build_is_refused_on_experimental() {
+        assert_eq!(
+            offer(Channel::Experimental, "0.2.2-23", "0.2.2-22"),
+            Offer::OlderRefused
+        );
+        assert_eq!(
+            offer(Channel::Experimental, "0.2.2-23", "0.2.1-40"),
+            Offer::OlderRefused
+        );
+    }
+
+    #[test]
+    fn a_higher_stable_release_is_offered_on_stable() {
+        assert_eq!(offer(Channel::Stable, "0.2.0", "0.2.1"), Offer::Offered);
+    }
+
+    #[test]
+    fn an_older_stable_release_is_refused_on_stable() {
+        assert_eq!(
+            offer(Channel::Stable, "0.2.1", "0.2.0"),
+            Offer::OlderRefused
+        );
+    }
+
+    #[test]
+    fn the_running_version_is_up_to_date_on_either_channel() {
+        assert_eq!(offer(Channel::Stable, "0.2.1", "0.2.1"), Offer::UpToDate);
+        assert_eq!(
+            offer(Channel::Experimental, "0.2.2-23", "0.2.2-23"),
+            Offer::UpToDate
+        );
+    }
+
+    /// Experimental's number is ahead of stable's, so going back to stable
+    /// is a lower version, offered because the channel changed.
+    #[test]
+    fn an_experimental_build_checking_stable_is_offered_the_lower_release() {
+        assert_eq!(offer(Channel::Stable, "0.2.2-23", "0.2.1"), Offer::Offered);
+    }
+
+    /// Stable 0.3.0 was newer than the experimental 0.3.0-27 out with it:
+    /// picking Experimental waits for a build above the running version.
+    #[test]
+    fn a_stable_build_checking_experimental_is_offered_only_a_newer_build() {
+        assert_eq!(
+            offer(Channel::Experimental, "0.3.0", "0.3.1-28"),
+            Offer::Offered
+        );
+        for older in ["0.3.0-27", "0.2.2-40"] {
+            assert_eq!(
+                offer(Channel::Experimental, "0.3.0", older),
+                Offer::OlderRefused,
+                "{older}"
+            );
+        }
+    }
+
+    /// A pre-release sorts below its plain version, and run numbers compare
+    /// as numbers: the order the experimental rule relies on.
+    #[test]
+    fn semver_puts_a_run_number_below_its_plain_version_and_in_order() {
+        let v = |s: &str| Version::parse(s).unwrap();
+        assert!(v("0.2.2-23") < v("0.2.2-24"));
+        assert!(v("0.2.2-24") < v("0.2.2"));
+        assert!(v("0.2.2-9") < v("0.2.2-10"));
+    }
+
+    #[test]
+    fn only_the_two_channels_parse() {
+        assert_eq!(Channel::parse("stable"), Ok(Channel::Stable));
+        assert_eq!(Channel::parse("experimental"), Ok(Channel::Experimental));
+        assert!(Channel::parse("beta").is_err());
+        assert_eq!(Channel::Experimental.name(), "experimental");
+        assert_eq!(Channel::Stable.name(), "stable");
+    }
+}
+
+#[cfg(test)]
+mod downloaded_tests {
+    use super::{Downloaded, is_downloaded};
+    use std::sync::Mutex;
+
+    /// The installer kept after a download is reused for its own version only
+    /// (#2206).
+    #[test]
+    fn a_kept_download_is_reused_for_its_own_version_only() {
+        let slot = Mutex::new(Some(Downloaded {
+            version: "0.3.0".to_string(),
+            update: (),
+            bytes: [1u8, 2, 3].into(),
+        }));
+        assert!(is_downloaded(&slot, "0.3.0"));
+        assert!(!is_downloaded(&slot, "0.3.1"));
+        assert!(!is_downloaded(&Mutex::new(None::<Downloaded<()>>), "0.3.0"));
     }
 }

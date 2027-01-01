@@ -85,12 +85,16 @@ pub fn use_rounds_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
         }
 
         AnalyzerEvent::Finalization => {
-            if let Some(Round::Active { start_time, .. }) = state.rounds.pop() {
-                state.rounds.push(Round::Completed {
+            // A demo that ends between a win and the next reset has no round
+            // left open: its last one stays as it ended.
+            if let Some(last) = state.rounds.last_mut()
+                && let Round::Active { start_time, .. } = last
+            {
+                *last = Round::Completed {
                     start_time: start_time.clone(),
                     end_time: state.current_time.clone(),
                     winner_stats: None,
-                });
+                };
             }
         }
 
@@ -179,4 +183,62 @@ pub fn use_rounds_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
 
         _ => {}
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rounds_after(states: Vec<RoundState>) -> Vec<Option<(Team, u32)>> {
+        let mut state = AnalyzerState::default();
+        use_rounds_updates(&mut state, &AnalyzerEvent::Initialization);
+        for round_state in states {
+            let message = UserMessage::RoundState(round_state);
+            use_rounds_updates(&mut state, &AnalyzerEvent::UserMessage(message));
+        }
+        use_rounds_updates(&mut state, &AnalyzerEvent::Finalization);
+        let ended = state.rounds.into_iter().map(|round| match round {
+            Round::Completed { winner_stats, .. } => winner_stats,
+            Round::Active { .. } => panic!("a round is still open"),
+        });
+        ended.collect()
+    }
+
+    #[test]
+    fn a_demo_that_ends_after_a_win_keeps_its_last_round() {
+        assert_eq!(
+            rounds_after(vec![RoundState::AlliesWin]),
+            [Some((Team::Allies, 0))]
+        );
+    }
+
+    #[test]
+    fn a_demo_that_ends_in_a_round_closes_it_with_no_winner() {
+        assert_eq!(
+            rounds_after(vec![RoundState::AlliesWin, RoundState::Reset]),
+            [Some((Team::Allies, 0)), None]
+        );
+    }
+
+    /// A draw has no winner, as a round the recording was cut off in.
+    #[test]
+    fn a_demo_that_ends_after_a_draw_did_not_end_early() {
+        let ended_early = |last: Option<RoundState>| {
+            let mut state = AnalyzerState::default();
+            let run = |state: &mut AnalyzerState, event: AnalyzerEvent| {
+                state.current_time.frame_index += 1;
+                use_rounds_updates(state, &event);
+                crate::finalization::use_general_finalization(state, &event);
+            };
+            run(&mut state, AnalyzerEvent::Initialization);
+            if let Some(last) = last {
+                let message = UserMessage::RoundState(last);
+                run(&mut state, AnalyzerEvent::UserMessage(message));
+            }
+            run(&mut state, AnalyzerEvent::Finalization);
+            state.ended_early
+        };
+        assert!(ended_early(None));
+        assert!(!ended_early(Some(RoundState::Draw)));
+    }
 }

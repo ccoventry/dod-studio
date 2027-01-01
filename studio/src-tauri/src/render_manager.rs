@@ -614,35 +614,6 @@ impl RenderManager {
             .collect()
     }
 
-    /// Takes these takes' rows out of the list before their folders go to the
-    /// Recycle Bin (#644), checking under the same lock that none is rendering,
-    /// so a Reset can't start one in between. A queued row goes with the rest:
-    /// the scheduler starts jobs under this lock too, so a job removed here
-    /// never starts, which is how Delete Take pulls a take from the queue.
-    pub(crate) fn remove_take_rows(
-        &self,
-        app: &AppHandle,
-        take_folders: &[String],
-    ) -> Result<(), String> {
-        {
-            let mut jobs = lock_or_recover(&self.jobs);
-            for folder in take_folders {
-                let statuses: Vec<&str> = jobs
-                    .iter()
-                    .filter(|j| &j.clip.take_folder == folder)
-                    .map(RenderJobRuntime::settled_status)
-                    .collect();
-                if let Some(refusal) = crate::take_delete_manager::refusal(folder, &statuses) {
-                    return Err(refusal);
-                }
-            }
-            self.remove_rows(&mut jobs, |j| take_folders.contains(&j.clip.take_folder));
-        }
-        settle_batch_state(self);
-        emit_jobs_snapshot(app, &self.jobs);
-        Ok(())
-    }
-
     /// Whether this process already holds a batch (#771): a page reload
     /// over it is not an interruption to recover from.
     fn holds_batch(&self) -> bool {
@@ -1768,11 +1739,13 @@ pub async fn start_queued_render(
     if state.makes_room_for_start(makes_room, &config.export_directories) {
         let stop = state.make_room_stop();
         let queued = state.takes_in(&["Queued"]);
-        let targets = config.export_directories.clone();
+        let export_dirs = config.export_directories.clone();
         let max_concurrent = config.max_concurrent_renders;
-        let room = PieceRoom::for_batch(resumable, &config.export_directories);
         let cleanup_app = app.clone();
         let _ = crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
+            // As the renders do: an unplugged folder has no room to make.
+            let targets = native::hlcr::renderer::connected_export_folders(&export_dirs);
+            let room = PieceRoom::for_batch(resumable, &targets);
             let (pieces, fallback_pieces) = first_wave_pieces(&queued, max_concurrent, room);
             let need = native::hlcr::take_cleanup::SpaceNeed {
                 targets,

@@ -45,6 +45,13 @@ export function withoutNested(folders) {
   return unique.filter((f) => !unique.some((g) => g !== f && keyOf(f).startsWith(`${keyOf(g)}\\`)));
 }
 
+/** The folders the window opens with: the `defaults` and the `added` ones, less
+ *  those in `removed` (path keys). The removed go before nested folders do: one
+ *  added inside a folder that was taken out stands on its own. */
+export function searchedFolders(defaults, added, removed) {
+  return withoutNested([...defaults, ...added].filter((f) => !removed.has(pathKey(f))));
+}
+
 const STEAM_ID64 = /^\d{17}$/;
 
 /** Whether a queued piece could be of the search hit `m`: the same kind of

@@ -35,13 +35,16 @@ const secs = durationTextMs;
  * The activity log's line for a finished or cancelled scan: how long it
  * took, how many demos it read and how many it skipped as unchanged, and how
  * many had a current analyzer cache entry, how many didn't and how long
- * those took (the scan's own counts, `outcome` from scan_directory).
+ * those took (the scan's own counts, `outcome` from scan_directory). `read` is
+ * how many of them go to the queue: where the scan read more, the user took the
+ * rest out of it meanwhile, and the line says so.
  */
 export function scanEndLogLine({
   cancelled = false, ms = 0, read = 0, unchanged = 0, outcome = null,
 } = {}) {
   const S = STRINGS.SCAN_PROGRESS;
-  const line = S.endLog(cancelled ? 'cancelled' : 'finished', secs(ms), read, unchanged);
+  const all = outcome?.demos?.length ?? read;
+  const line = S.endLog(cancelled ? 'cancelled' : 'finished', secs(ms), all, unchanged, all - read);
   const cached = outcome?.cached || 0;
   const notCached = outcome?.not_cached || 0;
   if (cached + notCached === 0) return line;

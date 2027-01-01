@@ -157,12 +157,12 @@ class Gh:
             raise ToolError(f"gh {' '.join(args)} failed ({code}): {err.strip()[:400]}")
         return out
 
-    def required_checks(self):
-        rules = json.loads(self._ok(["api", f"repos/{{owner}}/{{repo}}/rules/branches/{BASE}"]) or "[]")
+    def required_checks(self, base=BASE):
+        rules = json.loads(self._ok(["api", f"repos/{{owner}}/{{repo}}/rules/branches/{base}"]) or "[]")
         names = [c["context"] for r in rules if r.get("type") == "required_status_checks"
                  for c in r["parameters"]["required_status_checks"]]
         if not names:
-            raise ToolError(f"the {BASE} ruleset lists no required checks; refusing to merge on nothing")
+            raise ToolError(f"the {base} ruleset lists no required checks; refusing to merge on nothing")
         return names
 
     def view(self, pr):

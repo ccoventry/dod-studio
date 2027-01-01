@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createDispatches } from './capture_pane_logic.js';
-import { noteRangeGiven, noteSent, takesPlace } from './batch_highlights.js';
+import { killsSentFor, noteRangeGiven, noteSent, takesPlace } from './batch_highlights.js';
 import { matchSplitHighlights } from './split_carry.js';
 import { matchRescanHighlights, applyRescanWork } from './rescan_carry.js';
 import { applyMatchedWork } from './set_aside_work.js';
@@ -80,6 +80,45 @@ describe('a batch whose demo is replaced while it runs (#1735)', () => {
       expect(now.streaks.map((s) => s.status)).toEqual(['Captured', 'Captured', undefined]);
       expect(ranges(now)).toEqual([[0, 1], [0, 1], [undefined, undefined]]);
       expect(now.streaks[1].kill_count).toBe(2);
+    });
+
+    it('a kill found between the clip\'s own keeps its range and its take\'s', () => {
+      const between = (demo) => {
+        demo.streaks.forEach((s) => { s.kills.splice(1, 0, [s.start_tick + 20, s.kills[0][1] + 0.2, 'Colt']); s.victims.splice(1, 0, 'c'); });
+        return demo;
+      };
+      const original = fresh('C:/two.dem');
+      const dispatches = createDispatches();
+      const killRanges = [{ start: 0, end: 1 }, { start: 1, end: 1 }];
+      dispatches.add({ sessionId: 's', streaks: original.streaks.slice(0, 2), demoPaths: [original.path, original.path], killRanges });
+      const again = between(fresh(original.path));
+      applyRescanWork(original, matchRescanHighlights(original, again));
+      [0, 1].forEach((i) => markBlockCaptured(block(i), dispatches.of('s'), {}));
+      expect(again.streaks.map((s) => s.capturedRange)).toEqual([{ start: 0, end: 2 }, { start: 2, end: 2 }, undefined]);
+      expect(ranges(again)[0]).toEqual([0, 2]);
+    });
+
+    it('knows the kills it was sent for after a kill is found between them, then one before', () => {
+      const [from, between, before] = [hl(1000, 'K98'), hl(1000, 'K98'), hl(1000, 'K98')];
+      between.kills.splice(1, 0, [1020, 10.2, 'Colt']);
+      before.kills = [[900, 9, 'BAR'], ...between.kills];
+      noteSent([from]);
+      const piece = { path: 'C:/two.dem' };
+      takesPlace({ from, to: between, piece, start_index: 0, end_index: 2, at: [0, 2] });
+      expect(killsSentFor(between)).toEqual({ start_index: 0, end_index: 2 });
+      // Replaced once more, by one with a kill between the last two.
+      const last = { ...hl(1000, 'K98'), kills: [...before.kills.slice(0, 3), [1040, 10.4, 'BAR'], before.kills[3]] };
+      takesPlace({ from: between, to: last, piece, start_index: 1, end_index: 4, at: [1, 2, 4] });
+      expect(killsSentFor(last)).toEqual({ start_index: 1, end_index: 4 });
+      // `at` without one of them: the match's own range.
+      const cut = hl(1000, 'K98');
+      takesPlace({ from: last, to: cut, piece, start_index: 0, end_index: 1, at: [0] });
+      expect(killsSentFor(cut)).toEqual({ start_index: 0, end_index: 1 });
+      // Beside a clip of its own, sent too: both clips' kills.
+      const both = { ...hl(1000, 'K98'), kills: last.kills, start_index: 0, end_index: 1 };
+      noteSent([both]);
+      takesPlace({ from: last, to: both, piece, start_index: 3, end_index: 4, at: [3] });
+      expect(killsSentFor(both)).toEqual({ start_index: 0, end_index: 4 });
     });
 
     it('also when that demo is replaced in turn, with more kills before them too', () => {

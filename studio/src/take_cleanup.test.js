@@ -153,6 +153,14 @@ describe('the reports', () => {
     expect(failed.message).toContain('in use');
   });
 
+  it('names one take that stayed as one, and two as two', () => {
+    const failedToast = (n) => doneToasts({
+      reason: 'finished', method: 'delete', deleted: [], failed: Array(n).fill({ take_folder: 'x', error: 'in use' }),
+    }, gb)[0].message;
+    expect(failedToast(1)).toBe("Couldn't delete a finished take: in use. Scan for Takes to list it again.");
+    expect(failedToast(2)).toBe("Couldn't delete 2 finished takes: in use. Scan for Takes to list them again.");
+  });
+
   it('a pass that deleted a take and failed on another says both', () => {
     const toasts = doneToasts({
       reason: 'capture', method: 'delete', deleted: [take(2 * 1073741824)], failed: [{ take_folder: 'x', error: 'in use' }], short: null,
