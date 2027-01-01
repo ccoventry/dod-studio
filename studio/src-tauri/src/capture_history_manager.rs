@@ -128,4 +128,49 @@ mod tests {
         assert!(!state.exists);
         assert_eq!(state.renders.len(), 1);
     }
+    /// A project knows a clip by its block folder, and the game puts the
+    /// frames in a `take0000` below it: those date the clip, so another
+    /// take's render in its file isn't taken for its own (#2365).
+    #[test]
+    fn a_clips_takes_tell_which_renders_in_its_file_can_be_its_own() {
+        use native::hlcr::take_meta::{self, SessionMeta};
+        use std::time::{Duration, UNIX_EPOCH};
+        let scratch = crate::test_support::Scratch::new("history_block_takes");
+        let block = scratch.path().join("session_1").join("chain_00_b0");
+        let capture = |take: &str, at: u64| {
+            let stream = block.join(take).join("all");
+            std::fs::create_dir_all(&stream).unwrap();
+            let frame = std::fs::File::create(stream.join("00000.bmp")).unwrap();
+            frame
+                .set_modified(UNIX_EPOCH + Duration::from_millis(at))
+                .unwrap();
+        };
+        capture("take0000", 50_000);
+        let mut meta = SessionMeta::new("session_1", 120);
+        meta.renders = serde_json::from_value(serde_json::json!([4, 50_000, 90_000].map(
+            |at| serde_json::json!({
+                "started_unix_ms": at + 1,
+                "stream": "all",
+                "codec": "prores",
+                "fps": 120,
+                "outcome": "finished",
+                "output_path": "E:/made-up/ace.mov",
+                "take_recorded_unix_ms": at,
+            })
+        )))
+        .unwrap();
+        take_meta::write(&block, &meta).unwrap();
+        let may_be_its = || -> Vec<bool> {
+            let state = state_of(&block.to_string_lossy(), &mut CloudCheck::new());
+            let sent = serde_json::to_value(&state).unwrap();
+            let renders = sent["renders"].as_array().unwrap();
+            renders
+                .iter()
+                .map(|render| render["may_be_its_render"].as_bool().unwrap())
+                .collect()
+        };
+        assert_eq!(may_be_its(), [false, true, false]);
+        capture("take0001", 90_000);
+        assert_eq!(may_be_its(), [false, true, true]);
+    }
 }

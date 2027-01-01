@@ -15,13 +15,15 @@ pub(crate) fn kept_history_for(take_folder: &str, cloud: &mut CloudCheck) -> Vec
 }
 
 /// The `attempts` of a take that is gone. No file is left to tell when it was
-/// recorded, so its newest render does, and a render of another take in the
-/// record is still told apart (#2365).
+/// captured, so its newest render does: the record holds another take's before
+/// it, when a batch copied those in as it ended (#2365). Where the clip was
+/// never rendered, that newest one is another take's too, which the project
+/// tells by its session's start (project_renders.js).
 fn gone_take_entries(attempts: Vec<RenderAttempt>, cloud: &mut CloudCheck) -> Vec<HistoryEntry> {
     let recorded = attempts
         .last()
         .and_then(|attempt| attempt.take_recorded_unix_ms);
-    history_entries(attempts, recorded, cloud)
+    history_entries(attempts, recorded.as_slice(), cloud)
 }
 
 #[cfg(test)]

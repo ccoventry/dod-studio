@@ -9,7 +9,7 @@
 
 import { listen } from '@tauri-apps/api/event';
 import { takeCaptureStates, logFrontendEvent } from './ipc_bridge.js';
-import { captureOf } from './take_record.js';
+import { captureOf, sessionBeganAt } from './take_record.js';
 import { isHudRender, recordRender, recordTakeFolderRenders } from './take_renders.js';
 import { renderRecordedLine, rendersPickedUpLine, rendersPickUpFailedLine } from './project_log.js';
 
@@ -22,6 +22,13 @@ export function knownTakeFolders(takeIndex) {
     .map((takeKey) => ({ takeKey, folder: captureOf(takeIndex, takeKey)?.take_folder }))
     .filter((take) => !!take.folder);
 }
+
+/** Whether `render`, out of a take's history, can be of that take, whose session began at
+ *  `began` (undefined when not known). One that can't is another take's video, which an
+ *  older build put there, and doesn't show these highlights (#2365). With the take gone,
+ *  only its start tells. */
+const canBeOfTake = (render, began) => render.may_be_its_render !== false
+  && (began === undefined || render.started_unix_ms >= began);
 
 /**
  * @param {object} app  `getTakeIndex()` the open project's take index,
@@ -70,9 +77,8 @@ export function createProjectRenders({ getTakeIndex, markDirty, io = defaultIo }
     let added = 0;
     const takeKeys = [];
     takes.forEach((take, i) => {
-      // One that can't be a render of this take (#2365) is another take's video: it
-      // doesn't show these highlights.
-      const history = (states[i]?.renders || []).filter((render) => render.may_be_its_render !== false);
+      const began = sessionBeganAt(takeIndex, take.takeKey);
+      const history = (states[i]?.renders || []).filter((render) => canBeOfTake(render, began));
       const pictures = recordTakeFolderRenders(takeIndex, take.takeKey, history.filter((render) => !isHudRender(render)));
       if (pictures > 0) takeKeys.push(take.takeKey);
       added += pictures + recordTakeFolderRenders(takeIndex, take.takeKey, history.filter(isHudRender));

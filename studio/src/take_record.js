@@ -72,6 +72,18 @@ export function capturedAtOf(takeIndex, takeKey) {
 }
 
 /**
+ * When the session that captured `takeKey` began, which no render of the take can be
+ * older than; undefined when neither its folder nor its key says. The name holds the
+ * PC's local time, and reads as later than it was on one that has gone west since:
+ * never after the time noted as the take was checked, then.
+ */
+export function sessionBeganAt(takeIndex, takeKey) {
+  const record = captureOf(takeIndex, takeKey);
+  const named = sessionFolderTime(record?.take_folder) ?? sessionFolderTime(takeKey);
+  return named === undefined ? undefined : Math.min(named, record?.captured_at ?? named);
+}
+
+/**
  * Records the capture facts in `meta` for `takeKey`. A fact that is known
  * overwrites the old one (a re-capture into the same key is the newer
  * capture); an unknown one leaves it.

@@ -89,6 +89,26 @@ describe('opening a project', () => {
     expect(markDirty).toHaveBeenCalledTimes(1);
   });
 
+  it("leaves out a video whose render began before the clip's session, of a take that is gone too", async () => {
+    const began = new Date(2026, 10, 7, 4, 31, 8).getTime();
+    const { index, renders } = setUp([
+      { exists: false, renders: [{ ...finished(began - 60000), may_be_its_render: true }, finished(began + 60000)] },
+      { exists: true, renders: [finished(began - 1)] },
+    ]);
+    const clip = (key) => recordCapture(index, key, { take_folder: `D:/caps/session_20261107_043108/${key}`, captured_at: began + 300000 });
+    ['s/b0', 's/b1'].forEach(clip);
+    expect(await renders.pickUpTakeFolderRenders()).toEqual({ added: 1, takeKeys: ['s/b0'] });
+    expect(rendersOf(index, 's/b0').map((render) => render.started_unix_ms)).toEqual([began + 60000]);
+  });
+
+  it('keeps one begun after the batch when the PC reads the session in another time zone since', async () => {
+    const named = new Date(2026, 10, 7, 4, 31, 8).getTime();
+    const ended = named - 3600000;
+    const { index, renders } = setUp([{ exists: true, renders: [finished(ended + 1)] }, { exists: false, renders: [] }]);
+    recordCapture(index, 's/b0', { take_folder: 'D:/caps/session_20261107_043108/b0', captured_at: ended });
+    expect(await renders.pickUpTakeFolderRenders()).toEqual({ added: 1, takeKeys: ['s/b0'] });
+  });
+
   it("a HUD's own video is picked up but does not render its take", async () => {
     const hud = { ...finished(3), stream: 'hud:hudcolor' };
     const alone = setUp([{ exists: true, renders: [hud] }, { exists: false, renders: null }]);

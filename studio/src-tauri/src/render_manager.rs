@@ -31,7 +31,7 @@ use native::hlcr::renderer::{
 use native::hlcr::scanner::{ClipData, scan_folder_background};
 use native::hlcr::take_cleanup::{attempt_stream, folder_key};
 use native::hlcr::take_meta::{RenderAttempt, RenderOutcome};
-use native::hlcr::take_recorded::{may_be_its_render, recorded_unix_ms};
+use native::hlcr::take_recorded::{may_be_its_render, recorded_times_in};
 use native::hlcr::take_writing::leave_out_being_written;
 use native::log_markdown;
 use native::shared::paths::take_key;
@@ -184,31 +184,37 @@ pub struct HistoryEntry {
     may_be_its_render: bool,
 }
 
-/// A take's render history. `cloud` is the caller's one check for all its takes.
+/// The render history of a take, or of the takes in a block folder. `cloud` is the caller's one check for all its takes.
 pub(crate) fn history_for(take_folder: &str, cloud: &mut CloudCheck) -> Vec<HistoryEntry> {
     let take_folder = std::path::Path::new(take_folder);
     let attempts = native::hlcr::take_meta::read_history(take_folder);
     // A take with no history needs no look at its files.
     let recorded = if attempts.is_empty() {
-        None
+        Vec::new()
     } else {
-        recorded_unix_ms(take_folder)
+        recorded_times_in(take_folder)
     };
-    history_entries(attempts, recorded, cloud)
+    history_entries(attempts, &recorded, cloud)
 }
 
-/// `attempts` of the take recorded at `recorded`, with what the disk says of
-/// each.
+/// `attempts` of the takes recorded at `recorded` (a block folder can hold
+/// several), with what the disk says of each. With no time known, each can be
+/// the take's.
 fn history_entries(
     attempts: Vec<RenderAttempt>,
-    recorded: Option<u64>,
+    recorded: &[u64],
     cloud: &mut CloudCheck,
 ) -> Vec<HistoryEntry> {
+    let is_of_one = |attempt: &RenderAttempt| {
+        recorded
+            .iter()
+            .any(|&at| may_be_its_render(attempt, Some(at)))
+    };
     attempts
         .into_iter()
         .map(|attempt| HistoryEntry {
             output_exists: video_in_place(&attempt, cloud),
-            may_be_its_render: may_be_its_render(&attempt, recorded),
+            may_be_its_render: recorded.is_empty() || is_of_one(&attempt),
             attempt,
         })
         .collect()
