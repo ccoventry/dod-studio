@@ -987,14 +987,25 @@ never throwing it again.
   moment and come back, 0.77 s later at most.
 - **The blast.** An HLTV demo drops many of the events the game sends (about
   60% of the gunshots in one, `goldsrc_hltv_missing_gunshots.md`), and the
-  blast with them: of 13,250 grenades in the 56 HLTV demos 45% go just as
+  blast with them: of 15,733 grenades in the 56 HLTV demos 44% go just as
   their fuse runs out (5.16 s in the middle) with no blast in the demo.
 - **A first throw caught at once.** One caught within about 0.1 s can be back
   in the hand before any update has shown it: three of nine primed grenades in
   `wsod25_ply2_m3_h2_hltv`. The throw's sound and the pickup's are both there,
   on the same player, so those two within 0.25 s, and a grenade in their hand,
   start the ride in the hand.
-- **The whole grenade**, in some HLTV demos (`goldsrc_projectile_kills.md`).
+- **The whole grenade, on a map that fills the snapshot**
+  (`goldsrc_projectile_kills.md`). In the four `dod_lennon5_b1` halves 626 rides
+  end as never thrown again, against 32 in the other 52 HLTV demos. 69 of them
+  began on a grenade seen in the air, always number 48 (the only number a
+  thrown grenade has in the half that was played), and 557 on the two sounds
+  alone. By the numbers those are live grenades as well: 97% of the throws in
+  the 56 demos are caught, and a throw that isn't has a pickup sound of its
+  thrower's within 1.5 s in 3.7% of cases (`goldsrc_hltv_animation_fix.md`
+  §13), so a false start comes to about one throw in a thousand. The view is
+  right in the hand there. What's missing is the next throw: the view waits
+  where it was last in the hand until the fuse is out, and the console says
+  that the demo doesn't show the rest.
 
 ### How a ride ends
 
