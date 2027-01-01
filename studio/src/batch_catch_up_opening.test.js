@@ -38,6 +38,7 @@ const { createProjectSession } = await import('./project_session.js');
 const { createBatchCatchUp } = await import('./batch_catch_up.js');
 const { streakUid } = await import('./take_index.js');
 const { pickSaveFile } = await import('./pick_path.js');
+const { writeProjectFile } = await import('./ipc_bridge.js');
 const { showToast } = await import('./toast.js');
 
 const PATH = 'D:/p/movie.dodstudio';
@@ -103,17 +104,23 @@ describe("a batch caught up on while its project is being opened", () => {
 
   it('marks the open project too when it was opened while the file was being marked', async () => {
     let t;
-    // The open reads the file as it was, just before the marks are written.
-    const writeProject = async (path, text) => {
-      await t.session.openProject(PATH);
-      disk.files[path] = text;
+    // Asked for between the marks' look at the file and their write.
+    let opening;
+    const readProject = async (path) => {
+      const text = disk.files[path];
+      opening ??= t.session.openProject(PATH);
+      await settle();
+      return text;
     };
-    t = studio({ io: { writeProject } });
+    t = studio({ io: { readProject } });
     await t.catchUp.applyBatches([batch]);
+    await opening;
     await settle();
     expect(statusIn(t.demos())).toBe('Captured');
     expect(statusIn(JSON.parse(disk.files[PATH]).demos)).toBe('Captured');
     expect(t.toast).toHaveBeenCalledTimes(1);
+    // The marks are this Studio's own: no other version to keep.
+    expect(Object.keys(disk.files).filter((path) => path.includes('before-save'))).toEqual([]);
   });
 
   it('waits for every file being read when a second project is opened meanwhile', async () => {
@@ -135,6 +142,48 @@ describe("a batch caught up on while its project is being opened", () => {
     await Promise.all([opening, marking]);
     expect(statusIn(t.demos())).toBe('Captured');
     expect(statusIn(JSON.parse(disk.files[PATH]).demos)).toBe('Captured');
+  });
+
+  it('marks for a project whose save is still being written keep that save', async () => {
+    const other = 'D:/p/other.dodstudio';
+    disk.files[other] = JSON.stringify({ version: '0.12.0', demos: queue() });
+    const t = studio();
+    await t.session.openProject(PATH);
+    t.demos()[0].streaks[0].notes = 'a new note';
+    t.session.markProjectDirty();
+    let written;
+    writeProjectFile.mockImplementationOnce((path, text) => new Promise((resolve) => {
+      written = () => { disk.files[path] = text; resolve(); };
+    }));
+    // The first write is the backup of a file in an older format.
+    const saving = t.session.saveProjectSession();
+    await vi.waitFor(() => expect(written).toBeTypeOf('function'));
+    await t.session.loadProjectFile(other);
+    const marking = t.catchUp.applyBatches([batch]);
+    for (let i = 0; i < 4; i += 1) await settle();
+    written();
+    await Promise.all([saving, marking]);
+    const [highlightInFile] = JSON.parse(disk.files[PATH]).demos[0].streaks;
+    expect(highlightInFile).toMatchObject({ notes: 'a new note', status: 'Captured' });
+  });
+
+  it('a file another window saves while it is marked is kept, and told as that', async () => {
+    const schema2 = (extra) => JSON.stringify({ version: '0.12.0', schema: 2, saveNeeds: 1, demos: queue(), ...extra });
+    disk.files[PATH] = schema2();
+    const theirs = schema2({ scanPaths: ['D:/theirs'] });
+    const readProject = async (path) => {
+      const text = disk.files[path];
+      disk.files[path] = theirs;
+      return text;
+    };
+    const t = studio({ io: { readProject } });
+    await t.catchUp.applyBatches([batch]);
+    const [kept] = Object.keys(disk.files).filter((path) => path.includes('before-save'));
+    expect(disk.files[kept]).toBe(theirs);
+    const [[text, kind, ms]] = t.toast.mock.calls;
+    expect([kind, ms]).toEqual(['warning', 12000]);
+    expect(text).toContain(`kept as ${kept}`);
+    expect(text).not.toContain('Updated:');
   });
 
   it('marks only the file when another project is open', async () => {
@@ -172,14 +221,16 @@ describe('a batch whose marks wait behind other work on the open project', () =>
     let done;
     // The batch's project opens just before the marks are written to its file, and
     // work on it is then still going on when the marks' turn would come.
-    const writeProject = async (path, text) => {
-      disk.files[path] = text;
-      if (done) return;
-      await t.session.openProject(PATH);
-      t.session.saveIfOnlyChange(() => new Promise((resolve) => { done = resolve; }), { madeChange: () => false });
-      await settle();
+    const readProject = async (path) => {
+      const text = disk.files[path];
+      if (!done) {
+        t.session.openProject(PATH);
+        t.session.saveIfOnlyChange(() => new Promise((resolve) => { done = resolve; }), { madeChange: () => false });
+        await settle();
+      }
+      return text;
     };
-    t = studio({ io: { writeProject } });
+    t = studio({ io: { readProject } });
     const marking = t.catchUp.applyBatches([batch]);
     while (!done) await settle();
     for (let i = 0; i < 4; i += 1) await settle();
