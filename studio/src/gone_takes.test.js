@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { clipView } from './clip_view.js';
 import { isRendered } from './clip_takes.js';
-import { collectClips, jobsByTake, sortClips } from './clips_page_logic.js';
+import { clipsOfJobs, collectClips, jobsByTake, sortClips } from './clips_page_logic.js';
 import { createGoneTakes } from './gone_takes.js';
 import { finishedTakeFolders } from './render_selection.js';
 import { attachCaptures, capturesToSave } from './take_record.js';
@@ -140,6 +140,13 @@ describe("a clip whose newest take Studio deleted", () => {
       recordTake(takeIndex, 's/b3', ['d#3'], { captured_at: 1.5 });
       const other = { uid: 'd#3', keys: ['s/b3'], streak: { status: 'Captured' } };
       expect(sortClips([other, clipOf()], 'take', { takeIndex, byTake: new Map() }).map(({ uid }) => uid)).toEqual(['d#1', 'd#3']);
+    });
+
+    it('is still one of the clips its render batch left', () => {
+      const { clipOf } = rendered([job('s/b1')]);
+      const clips = [clipOf()];
+      expect(clipsOfJobs([job('s/b2', 'Finished')], clips)).toEqual(clips);
+      expect(clipsOfJobs([job('s/b3', 'Finished')], clips)).toEqual([]);
     });
   });
 

@@ -93,6 +93,13 @@ export function jobsByTake(jobs) {
   return byTake;
 }
 
+/** The `clips` with a take among the render list's rows `jobs`. Any take, not the newest
+ *  alone: the one a batch rendered can be deleted since, with an older one still there. */
+export function clipsOfJobs(jobs, clips) {
+  const takes = new Set(jobs.map((job) => job.take_key));
+  return clips.filter(({ keys }) => keys.some((key) => takes.has(key)));
+}
+
 /** What the renders of one take are doing, `{ kind, percent }`, or null for nothing to
  *  say. A take can have two rows (the HUD's own video): the busiest one speaks. A row
  *  waits only while a batch runs (`running`): one a scan put there waits for a press. */
