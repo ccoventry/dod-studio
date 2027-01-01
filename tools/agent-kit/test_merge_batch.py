@@ -33,7 +33,7 @@ class FakeGitHub:
         self.group = None
         self.on_wait = None  # called when the group's own checks are read
 
-    def required_checks(self):
+    def required_checks(self, base):
         return REQUIRED
 
     def pull(self, number):
@@ -49,11 +49,11 @@ class FakeGitHub:
         body = "no such comment" if number in self.unfinished else "## Review findings\n\nnone"
         return [mb.review_findings.Comment(mb.review_findings.NOTICED_LIST_SINCE, body)], set()
 
-    def open_pr(self, branch):
+    def open_pr(self, branch, base):
         return self.group
 
-    def create_pr(self, branch, title, body):
-        self.group = pull(900, title=title, body=body)
+    def create_pr(self, branch, base, title, body):
+        self.group = pull(900, title=title, body=body, base={"ref": base})
         self.prs[900] = self.group
         self.calls.append(("create", title))
         return self.group
@@ -79,7 +79,7 @@ class FakeGit:
     runs_from_it = False
 
     def __init__(self, base="dev"):
-        self.base, self.from_dev = base, set()
+        self.base, self.from_dev = base, {}
         self.done, self.clashes, self.behind, self.calls, self.commits = {}, {}, 0, [], 0
         self.hand, self.reviewed, self.inside, self.left = [], set(), set(), None
 
@@ -109,8 +109,8 @@ class FakeGit:
     def by_hand(self, heads):
         return self.hand
 
-    def brings_dev_work(self, head):
-        return head in self.from_dev
+    def dev_work(self, head):
+        return self.from_dev.get(head, [])
 
     def holds(self, commit, tip="HEAD"):
         return commit in self.reviewed
@@ -303,7 +303,7 @@ class ReleaseGroupTests(Quiet):
             return FakeGitHub(self.release_pull(1), pull(2), pull(3, base={"ref": "release/0.3.1"}),
                               pull(4, base={"ref": "main"}))
 
-        self.assertEqual(self.stops(self.batch(github(), FakeGit(RELEASE), base=RELEASE), [1, 2, 3, 4]),
+        self.assertEqual(self.stops(self.batch(github(), FakeGit(RELEASE)), [1, 2, 3, 4]),
                          "; ".join(f"#{n} targets {target}, not {RELEASE}"
                                    for n, target in ((2, "dev"), (3, "release/0.3.1"), (4, "main"))))
         self.assertIn(f"#1 targets {RELEASE}, not dev", self.stops(self.batch(github()), [1, 2]))
@@ -311,7 +311,7 @@ class ReleaseGroupTests(Quiet):
     def test_a_pr_whose_target_changes_while_the_tests_run_is_not_merged(self):
         github = FakeGitHub(self.release_pull(1), self.release_pull(2))
         github.on_wait = lambda: github.prs[2].update(base={"ref": "dev"})
-        self.assertIn("#2 targets dev", self.stops(self.batch(github, FakeGit(RELEASE), base=RELEASE), [1, 2]))
+        self.assertIn("#2 targets dev", self.stops(self.batch(github, FakeGit(RELEASE)), [1, 2]))
 
     def test_a_release_branch_that_moved_is_taken_in_and_tested_again(self):
         github, git = FakeGitHub(self.release_pull(1), self.release_pull(2)), FakeGit(RELEASE)
@@ -320,18 +320,31 @@ class ReleaseGroupTests(Quiet):
             github.on_wait, git.behind = None, 1
 
         github.on_wait = once
-        self.batch(github, git, base=RELEASE).run([1, 2])
+        self.batch(github, git).run([1, 2])
         self.assertEqual([c for c in github.calls if c[0] == "merge"], [("merge", 900, "group3")])
         self.assertIn(f"{RELEASE} moved while the checks ran; taking it in and testing again", self.said)
 
     def test_a_pr_made_from_dev_is_refused_before_anything_is_built(self):
         github, git = FakeGitHub(self.release_pull(1), self.release_pull(2)), FakeGit(RELEASE)
-        git.from_dev = {pull(2)["head"]["sha"]}
-        batch = self.batch(github, git, base=RELEASE)
+        git.from_dev = {pull(2)["head"]["sha"]: ["a one", "b two", "c three", "d four", "e five"]}
+        batch = self.batch(github, git)
         for attempt in (batch.preview, batch.run):
-            with self.assertRaisesRegex(mb.Stop, f"^#2 would bring commits of dev that {RELEASE} does not have"):
+            with self.assertRaisesRegex(mb.Stop, r"does not have would come in with #2 \(a one, b two, c three and 2 more\)"):
                 attempt([1, 2])
         self.assertEqual((set(git.calls), github.calls), ({"fetch"}, []))
+
+    def test_a_group_pr_whose_target_changes_while_the_tests_run_is_not_merged(self):
+        for base, other in ((RELEASE, "main"), ("dev", RELEASE)):
+            github = FakeGitHub(pull(1, base={"ref": base}))
+            github.on_wait = lambda g=github, o=other: g.group.update(base={"ref": o})
+            self.assertIn(f"#900, the group's PR, targets {other} now, not {base}",
+                          self.stops(self.batch(github, FakeGit(base)), [1]))
+
+    def test_a_clash_joined_by_hand_names_the_release_branch_in_the_pr(self):
+        github, git = FakeGitHub(self.release_pull(1)), FakeGit(RELEASE)
+        git.hand = [mb.ByHand("a" * 40, "#1", ("docs/a.md",))]
+        self.batch(github, git).run([1])
+        self.assertIn(f"or with {RELEASE},", github.group["body"])
 
     def test_the_texts_name_the_release_branch(self):
         self.assertEqual(mb.pr_title([7], RELEASE), f"Merge #7, tested on the newest {RELEASE}")
@@ -394,18 +407,19 @@ class GitHubTests(unittest.TestCase):
                                   "-f", "sha=abc"]])
 
     def test_a_release_groups_pr_and_checks_are_those_of_its_branch(self):
-        for base, github in (("dev", mb.GitHub()), (RELEASE, mb.GitHub(RELEASE))):
-            _, asked = self.ask(lambda a: [], lambda _g, g=github: (g.open_pr("batch/1"), g.create_pr("batch/1", "t", "b")))
+        rules = ('[{"type": "required_status_checks", "parameters": {"required_status_checks":'
+                 ' [{"context": "Clippy"}]}}]')
+        github = mb.GitHub()
+        for base in ("dev", RELEASE):
+            _, asked = self.ask(lambda a: [], lambda g, b=base: (g.open_pr("batch/1", b), g.create_pr("batch/1", b, "t", "b")))
             self.assertIn(f"&base={base}&", asked[0][1])
             self.assertIn(f"base={base}", asked[1])
-            rules = ('[{"type": "required_status_checks", "parameters": {"required_status_checks":'
-                     ' [{"context": "Clippy"}]}}]')
             with mock.patch.object(github, "_ok", return_value=rules) as ok:
-                self.assertEqual(github.required_checks(), ["Clippy"])
+                self.assertEqual(github.required_checks(base), ["Clippy"])
             ok.assert_called_once_with(["api", f"repos/{{owner}}/{{repo}}/rules/branches/{base}"])
             with mock.patch.object(github, "_ok", return_value="[]"):
                 with self.assertRaisesRegex(mb.ToolError, f"the {base} ruleset lists no required checks"):
-                    github.required_checks()
+                    github.required_checks(base)
 
     def test_pages_are_read_to_the_end(self):
         run = {"name": "x", "status": "completed", "conclusion": "success"}
@@ -417,7 +431,7 @@ class GitHubTests(unittest.TestCase):
         def pr(repo):
             return {"head": {"ref": "batch/1-2", "repo": repo}, "base": {"repo": {"full_name": "o/r"}}}
         for repo, found in (({"full_name": "x/r"}, False), (None, False), ({"full_name": "o/r"}, True)):
-            got, _ = self.ask(lambda a, r=repo: [pr(r)], lambda g: g.open_pr("batch/1-2"))
+            got, _ = self.ask(lambda a, r=repo: [pr(r)], lambda g: g.open_pr("batch/1-2", "dev"))
             self.assertEqual(got is not None, found, repo)
 
     def test_a_hidden_findings_comment_does_not_count(self):
@@ -502,15 +516,23 @@ class CommandTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 mb.parse(["1", "--into", name])
 
-    def test_every_part_gets_the_branch_named(self):
+    def test_the_branch_named_is_the_runs_one_target(self):
         for extra, base in (([], "dev"), (["--into", RELEASE], RELEASE)):
             github = FakeGitHub(pull(1, base={"ref": base}))
-            with (mock.patch.object(mb, "GitHub", return_value=github) as hub,
-                  mock.patch.object(mb, "Git", return_value=FakeGit(base)) as git):
-                code, said = self.run_main(["1", *extra], None, self.store(), git=None)
+            with (mock.patch.object(github, "required_checks", return_value=REQUIRED) as checks,
+                  mock.patch.object(mb, "Git", side_effect=FakeGit) as git):
+                code, said = self.run_main(["1", *extra], github, self.store(), git=None)
             self.assertEqual(code, 0, said)
-            self.assertEqual((hub.call_args, git.call_args), (mock.call(base), mock.call(base=base)))
+            git.assert_called_once_with(base=base)
+            checks.assert_called_once_with(base)
+            self.assertEqual(github.group["base"], {"ref": base})
             self.assertEqual(github.calls[0], ("create", f"Merge #1, tested on the newest {base}"))
+
+    def test_a_dry_run_names_the_release_branch(self):
+        code, said = self.run_main(["1", "--dry-run", "--into", RELEASE], FakeGitHub(pull(1, base={"ref": RELEASE})),
+                                   self.store(), FakeGit(RELEASE))
+        self.assertEqual(code, 0, said)
+        self.assertIn(f"Merge #1, tested on the newest {RELEASE}", said)
 
     def test_a_fix_that_went_into_dev_is_not_taken_for_one_in_the_release(self):
         def github():
@@ -524,6 +546,10 @@ class CommandTests(unittest.TestCase):
         code, said = self.run_main(["1", "2", "--into", RELEASE], hub, self.store(), FakeGit(RELEASE))
         self.assertEqual(code, 0, said)
         self.assertIn("Merged already: #1\n", said)
+        hub = FakeGitHub(pull(1, merged=True, state="closed", base={"ref": RELEASE}), pull(2))
+        code, said = self.run_main(["1", "2"], hub, self.store())
+        self.assertEqual(code, 0, said)
+        self.assertIn(f"Merged already: #1 (into {RELEASE})\n", said)
 
     def test_joins_reviewed_takes_only_a_commit_hash(self):
         self.assertEqual(mb.parse(["1", "--joins-reviewed", "abcdef0"]).joins_reviewed, "abcdef0")
@@ -628,7 +654,7 @@ class ReleaseRepoTests(RealRepo):
         return github
 
     def run_group(self, github, numbers, **options):
-        batch = mb.Batch(github, mb.Git(self.root / "wt", RELEASE), mb.Options(RELEASE, **options), sleep=lambda _s: None,
+        batch = mb.Batch(github, mb.Git(self.root / "wt", RELEASE), mb.Options(**options), sleep=lambda _s: None,
                          out=lambda _t: None)
         batch.preview(numbers)
         batch.run(numbers)
@@ -686,7 +712,7 @@ class ReleaseRepoTests(RealRepo):
         self.heads[4] = self.git("rev-parse", "HEAD")
         self.git("push", "--quiet", "origin", "HEAD:refs/pull/4/head")
         for number in (3, 4):
-            with self.assertRaisesRegex(mb.Stop, f"#{number} would bring commits of dev"):
+            with self.assertRaisesRegex(mb.Stop, rf"come in with #{number} \(.*{self.feature[:9]} Merge pull request #9 "):
                 self.run_group(self.github(1, number), [1, number])
         self.assertNotIn("batch/1-3", self.refs())
         # main's own commit, which dev has too by then, belongs in a release.
@@ -699,14 +725,36 @@ class ReleaseRepoTests(RealRepo):
         self.run_group(self.github(5), [5])
         self.assertEqual(self.files(RELEASE), {"a.txt", "late.txt", "shipped.txt", "fix5.txt"})
 
+    def test_a_branch_made_from_dev_is_refused_when_this_clone_has_an_older_dev(self):
+        other = self.root / "other"
+        self.git("clone", "--quiet", "-b", "dev", str(self.root / "origin.git"), str(other), cwd=self.root)
+        self.git("config", "user.name", "t", cwd=other)
+        self.git("config", "user.email", "t@example.com", cwd=other)
+        # The release has all of dev this clone knows of; what came after is only on GitHub.
+        self.git("push", "--quiet", "origin", f"origin/dev:{RELEASE}")
+        for title, ref in (("new feature", "refs/heads/dev"), ("fix", "refs/pull/3/head")):
+            self.git("commit", "--quiet", "--allow-empty", "-m", title, cwd=other)
+            self.git("push", "--quiet", "origin", f"HEAD:{ref}", cwd=other)
+        self.heads[3] = self.git("rev-parse", "HEAD", cwd=other)
+        with self.assertRaisesRegex(mb.Stop, r"come in with #3 \([0-9a-f]{9} new feature\)"):
+            self.run_group(self.github(3), [3])
+
+    def test_a_fix_dev_already_has_is_refused_and_named(self):
+        self.git("switch", "--quiet", "--detach", "origin/dev")
+        self.git("merge", "--quiet", "--no-ff", "-m", "Merge pull request #1 from o/feat/1", self.heads[1])
+        self.git("push", "--quiet", "origin", "HEAD:dev")
+        with self.assertRaisesRegex(mb.Stop, rf"#1 \({self.heads[1][:9]} fix1.txt\).*git cherry-pick -x"):
+            self.run_group(self.github(1, 2), [1, 2])
+
     def test_a_group_branch_left_from_dev_is_not_used_for_the_release(self):
+        self.move("dev", "late.md")  # a plain commit of Markdown, which could pass for one of the group's own
         old = mb.Git(self.root / "wt")
         old.fetch([1])
         old.open_branch("batch/1-2")
         old.merge(self.heads[1], "Merge pull request #1 from o/feat/1")
         old.push("batch/1-2")
         before, github = self.refs(), self.github(1, 2)
-        with self.assertRaisesRegex(mb.Stop, "not in the group"):
+        with self.assertRaisesRegex(mb.Stop, "batch/1-2 holds commits of dev .* --rebuild --drop-joins"):
             self.run_group(github, [1, 2])
         self.assertEqual((self.refs(), github.calls), (before, []))
         self.run_group(self.github(1, 2), [1, 2], rebuild=True, drop_joins=True)

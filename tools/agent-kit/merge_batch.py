@@ -21,7 +21,8 @@ is checked before the first one is built. For each group:
   3. it is pushed and its PR opened (never as a draft), then the checks the ruleset of
      that branch requires are waited for;
   4. everything in step 1 is checked again, heads included: GitHub marks a PR carried by another
-     as merged even when that PR's own rules are not met, so nothing else would catch a late push;
+     as merged even when that PR's own rules are not met, so nothing else would catch a late push.
+     The group's own PR must still target that branch too;
   5. the PR is merged with a merge commit, and every PR in it must then read as merged.
 It stops at the first problem; up to step 4 nothing in that group has landed then. Run the same
 command again, from the main checkout, to go on: what is built, pushed or open is found and used,
@@ -142,6 +143,12 @@ def as_code(text):
     return "`" + text.replace("`", "'") + "`"
 
 
+def few(commits, most=3):
+    """The first of `commits`, and how many more there are."""
+    more = len(commits) - most
+    return ", ".join(commits[:most]) + (f" and {more} more" if more > 0 else "")
+
+
 def note_of(body):
     """The --note in a group PR's text, so that a later run keeps it."""
     match = NOTE.search((body or "").replace("\r\n", "\n"))
@@ -176,9 +183,6 @@ class GitHub(Gh):
     """Every GitHub call, so the tests can swap in a fake. The train's `Gh` has the reads both
     need (required checks, issue facts), which are `gh api` calls already."""
 
-    def __init__(self, base=BASE):
-        self.base = base
-
     def _get(self, path):
         return gh_util.gh_json(["api", f"repos/{{owner}}/{{repo}}/{path}"])
 
@@ -212,15 +216,15 @@ class GitHub(Gh):
         commits = {c["sha"] for c in self._pages(f"pulls/{number}/commits")}
         return review_findings.comments_from_view({"comments": comments}), commits
 
-    def open_pr(self, branch):
-        """The open PR of this repo's `branch` into the base, or None."""
-        for pr in self._pages(f"pulls?state=open&base={self.base}"):
+    def open_pr(self, branch, base):
+        """The open PR of this repo's `branch` into `base`, or None."""
+        for pr in self._pages(f"pulls?state=open&base={base}"):
             if pr["head"]["ref"] == branch and (pr["head"]["repo"] or {}).get("full_name") == pr["base"]["repo"]["full_name"]:
                 return pr
         return None
 
-    def create_pr(self, branch, title, body):
-        return self._send("POST", "pulls", title=title, body=body, head=branch, base=self.base, draft=False)
+    def create_pr(self, branch, base, title, body):
+        return self._send("POST", "pulls", title=title, body=body, head=branch, base=base, draft=False)
 
     def update_pr(self, number, title, body):
         self._send("PATCH", f"pulls/{number}", title=title, body=body)
@@ -230,7 +234,8 @@ class GitHub(Gh):
 
 
 class Git:
-    """The group branch in a worktree of its own, beside the main checkout."""
+    """The group branch in a worktree of its own, beside the main checkout. `base` is the branch the
+    group goes into, for the whole run."""
 
     def __init__(self, tree=None, base=BASE):
         self.base = base
@@ -240,14 +245,16 @@ class Git:
         return gh_util.run(["git", *args], cwd=self.tree).strip()
 
     def fetch(self, prs):
-        bases = [BASE] if self.base == BASE else [self.base, BASE, "main"]  # the others for brings_dev_work
+        bases = [BASE] if self.base == BASE else [self.base, BASE, "main"]  # the others for dev_work
         refs = [f"+refs/heads/{b}:refs/remotes/origin/{b}" for b in bases]
         gh_util.git(["fetch", "--quiet", "origin", *refs, *(f"refs/pull/{n}/head" for n in prs)])
 
-    def brings_dev_work(self, head):
-        """Whether `head` holds commits of dev that neither the release branch nor main has."""
+    def dev_work(self, head):
+        """The commits of dev in `head` that neither the release branch nor main has, newest first, as
+        "hash subject"."""
         shared = gh_util.git(["merge-base", "--all", head, f"origin/{BASE}"]).split()
-        return gh_util.git(["rev-list", "--count", *shared, "--not", f"origin/{self.base}", "origin/main"]).strip() != "0"
+        return gh_util.git(["log", "--abbrev=9", "--format=%h %s", *shared, "--not", f"origin/{self.base}",
+                            "origin/main"]).splitlines()
 
     def is_worktree(self):
         """Whether the folder is a worktree of this clone, and not only a folder of that name. Git
@@ -422,7 +429,6 @@ class Git:
 
 @dataclass
 class Options:
-    base: str = BASE  # dev, or a release branch
     waived: frozenset = frozenset()
     note: str = ""
     joins_reviewed: str = ""  # the newest commit of the branch whose hand-made changes were read
@@ -441,7 +447,7 @@ class Batch:
 
     def check_members(self, prs):
         """Every PR as a Member, or Stop naming each one that isn't ready."""
-        self.required = self.required or self.github.required_checks()
+        self.required = self.required or self.github.required_checks(self.git.base)
         members, problems = [], []
         for number in prs:
             pull = self.github.pull(number)
@@ -459,8 +465,8 @@ class Batch:
             return f"is merged already, into {pull['base']['ref']}" if pull.get("merged") else "is closed"
         if pull["draft"]:
             return "is a draft"
-        if pull["base"]["ref"] != self.opt.base:
-            return f"targets {pull['base']['ref']}, not {self.opt.base}"
+        if pull["base"]["ref"] != self.git.base:
+            return f"targets {pull['base']['ref']}, not {self.git.base}"
         verdict, names = checks_verdict(self.required, self.github.checks(pull["head"]["sha"]))
         if verdict != PASS:
             return f"has no green run of its own ({', '.join(names)})"
@@ -471,13 +477,28 @@ class Batch:
 
     def stop_dev_work(self, members):
         """Stops a PR that would bring dev's new work into a release."""
-        if self.opt.base == BASE:
+        if self.git.base == BASE:
             return
         self.git.fetch([m.number for m in members])
-        found = [f"#{m.number}" for m in members if self.git.brings_dev_work(m.head)]
+        found = [f"#{m.number} ({few(work)})" for m in members if (work := self.git.dev_work(m.head))]
         if found:
-            raise Stop(f"{', '.join(found)} would bring commits of {BASE} that {self.opt.base} does not have: make the"
-                       f" branch again from {self.opt.base}, with only the fix on it")
+            raise Stop(f"commits of {BASE} that {self.git.base} does not have would come in with {', '.join(found)}:"
+                       f" make the branch again from {self.git.base}, with only the fix on it. A fix {BASE} already has"
+                       " is brought over with `git cherry-pick -x` onto such a branch")
+
+    def stop_dev_group(self, branch):
+        """Stops a group branch that was built for dev, and is used again after its PRs changed target."""
+        work = [] if self.git.base == BASE else self.git.dev_work(self.git.head())
+        if work:
+            raise Stop(f"{branch} holds commits of {BASE} that {self.git.base} does not have ({few(work)}): start it"
+                       " again with --rebuild --drop-joins")
+
+    def stop_other_target(self, number):
+        """Stops when the group's PR no longer goes where the run does: GitHub's merge takes no target."""
+        target = self.github.pull(number)["base"]["ref"]
+        if target != self.git.base:
+            raise Stop(f"#{number}, the group's PR, targets {target} now, not {self.git.base}: nothing was merged."
+                       " Close it and run this again")
 
     def preview(self, prs):
         """Checks every PR of every group, so a problem in the last one shows before the first merge."""
@@ -489,7 +510,7 @@ class Batch:
 
     def dry_run(self, members):
         for group in groups(members):
-            self.out(pr_title([m.number for m in group], self.opt.base))
+            self.out(pr_title([m.number for m in group], self.git.base))
             for member in group:
                 self.out(f"  would merge #{member.number}: {member.title} (head {member.head[:9]})")
 
@@ -502,6 +523,7 @@ class Batch:
             self.start_again(members, branch)
         self.git.open_branch(branch)
         self.build(members, branch)
+        self.stop_dev_group(branch)
         for _update in range(MAX_UPDATES_PER_PR + 1):
             head = self.git.head()
             by_hand = self.git.by_hand({m.number: m.head for m in members})
@@ -513,10 +535,11 @@ class Batch:
             self.git.fetch(prs)
             if self.git.has_base():
                 break
-            self.out(f"{self.opt.base} moved while the checks ran; taking it in and testing again")
+            self.out(f"{self.git.base} moved while the checks ran; taking it in and testing again")
             self.take_in_base()
         else:
-            raise Stop(f"{self.opt.base} kept moving; updated {MAX_UPDATES_PER_PR} times without a current green run")
+            raise Stop(f"{self.git.base} kept moving; updated {MAX_UPDATES_PER_PR} times without a current green run")
+        self.stop_other_target(number)
         self.github.merge(number, head)
         self.confirm_merged([number, *prs])
         self.out(f"#{number} merged, with " + ", ".join(f"#{n}" for n in prs))
@@ -568,23 +591,23 @@ class Batch:
             self.take_in_base()
 
     def take_in_base(self):
-        files = self.git.merge(f"origin/{self.opt.base}", f"Merge {self.opt.base} into the group")
+        files = self.git.merge(f"origin/{self.git.base}", f"Merge {self.git.base} into the group")
         if files:
-            raise Stop(f"{self.opt.base} now clashes in {', '.join(files)}: solve it in {self.git.tree}, commit and"
+            raise Stop(f"{self.git.base} now clashes in {', '.join(files)}: solve it in {self.git.tree}, commit and"
                        " run this again")
 
     def publish(self, members, branch, by_hand):
         """Pushes the branch and opens its PR, or brings the open one up to date. Its number."""
         self.git.push(branch)
         numbers = [m.number for m in members]
-        pr = self.github.open_pr(branch)
+        pr = self.github.open_pr(branch, self.git.base)
         note = self.opt.note or note_of(pr and pr["body"])
-        title = pr_title(numbers, self.opt.base)
-        body = pr_body(members, by_hand, note, self.opt.waived, self.opt.base)
+        title = pr_title(numbers, self.git.base)
+        body = pr_body(members, by_hand, note, self.opt.waived, self.git.base)
         if pr:
             self.github.update_pr(pr["number"], title, body)
         else:
-            pr = self.github.create_pr(branch, title, body)
+            pr = self.github.create_pr(branch, self.git.base, title, body)
         self.out(f"#{pr['number']} holds the group; waiting for its checks")
         return pr["number"]
 
@@ -654,8 +677,8 @@ def main(argv=None, github=None, git=None, store=None):
     args = parse(argv)
     if hasattr(sys.stdout, "reconfigure"):  # a PR title can hold what a piped Windows console can't
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    batch = Batch(github or GitHub(args.into), git or Git(base=args.into),
-                  Options(args.into, frozenset(args.skip_findings_check), args.note, args.joins_reviewed, args.rebuild,
+    batch = Batch(github or GitHub(), git or Git(base=args.into),
+                  Options(frozenset(args.skip_findings_check), args.note, args.joins_reviewed, args.rebuild,
                           args.drop_joins))
     store = store or merge_queue.QueueStore(merge_queue.default_dir())
     locked = False
@@ -668,7 +691,9 @@ def main(argv=None, github=None, git=None, store=None):
         merged = [n for n, pull in pulls.items()
                   if pull.get("merged") and (args.into == BASE or pull["base"]["ref"] == args.into)]
         if merged:
-            print("Merged already: " + ", ".join(f"#{n}" for n in merged))
+            targets = {n: pulls[n]["base"]["ref"] for n in merged}
+            print("Merged already: " + ", ".join(
+                f"#{n}" + (f" (into {target})" if target != args.into else "") for n, target in targets.items()))
         if not args.dry_run:
             if store.peek()["pending"]:
                 raise Stop("merge_train.py still has PRs queued: finish or remove them first (merge_train.py status)")
