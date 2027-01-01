@@ -3,6 +3,7 @@
 // demo would capture every highlight twice, so a scan adds only the first.
 
 import { filesDiffer } from './demo_identity.js';
+import { pathKey, samePath } from './path_display.js';
 import { directoryUnknown, isDamagedDemo, scannedCutOff } from './repair_view.js';
 
 /** Whether `demo` is a fuller copy than `original`, which has its key and no
@@ -23,6 +24,15 @@ function originalOf(demo, allTwins) {
   return maybe.find((d) => !scannedCutOff(d) && !directoryUnknown(d)) ?? maybe[0];
 }
 
+/** Of `scanned`, those not taken out of the queue while the scan ran: a demo in
+ *  `asked` (the queue as the scan began) with no row in `queued` now was removed
+ *  or swapped for its repaired copy, and reading it again must not bring it back. */
+export function withoutRemoved(scanned, asked, queued) {
+  const rows = new Set(queued.map((d) => pathKey(d.path)));
+  const removed = new Set(asked.map((d) => pathKey(d.path)).filter((path) => !rows.has(path)));
+  return scanned.filter((d) => !removed.has(pathKey(d.path)));
+}
+
 /**
  * Splits freshly scanned demos into the ones to add to the queue and the
  * identical copies to skip. A copy is a demo whose file key (size + first
@@ -36,19 +46,19 @@ function originalOf(demo, allTwins) {
  * @returns {{ keep: object[], copies: { demo: object, sameAs: object }[] }}
  */
 export function splitIdenticalCopies(queued, scanned) {
-  const queuedPaths = new Set(queued.map((d) => d.path));
+  const queuedPaths = new Set(queued.map((d) => pathKey(d.path)));
   const byKey = new Map();
   const remember = (d) => {
     if (d.file_key) byKey.set(d.file_key, [...(byKey.get(d.file_key) ?? []), d]);
   };
   // A queued demo scanned again counts as its file is now.
-  const rescans = new Map(scanned.map((d) => [d.path, d]));
-  queued.map((d) => rescans.get(d.path) ?? d).forEach(remember);
+  const rescans = new Map(scanned.map((d) => [pathKey(d.path), d]));
+  queued.map((d) => rescans.get(pathKey(d.path)) ?? d).forEach(remember);
   const keep = [];
   const copies = [];
   scanned.forEach((demo) => {
     const original = demo.file_key ? originalOf(demo, byKey.get(demo.file_key) ?? []) : undefined;
-    if (!queuedPaths.has(demo.path) && original && original.path !== demo.path) {
+    if (!queuedPaths.has(pathKey(demo.path)) && original && !samePath(original.path, demo.path)) {
       copies.push({ demo, sameAs: original });
       return;
     }
