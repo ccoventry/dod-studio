@@ -320,6 +320,32 @@ describe('what is taken back while Steam signs in', () => {
     expect(ipc.calls.findLast(([name]) => name === 'plan_map_builds')[1]).toMatchObject({ demoPaths: [OTHER, THIRD] });
   });
 
+  it('is left out when the project gets another name and a demo leaves it meanwhile', async () => {
+    for (const before of [null, 'C:\\projects\\a.dodstudio']) {
+      projectPath = before;
+      const [, second] = two();
+      demos.push({ path: 'C:\\demos\\third.dem', name: 'third.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true })] });
+      const third = demos[2].streaks[0];
+      steam.signIn = async () => {
+        demos = demos.slice(1); // as queue_state.js's remove: a new list
+        second.selected = false;
+        projectPath = 'C:\\projects\\named.dodstudio';
+      };
+      await start.click();
+      expect(sentPayload().streaks).toEqual([third]);
+      await send('capture_status', { running: false, cancelled: true });
+    }
+  });
+
+  it('is left out of the question on map versions of an open game too', async () => {
+    const [first, second] = two();
+    ipc.answers.check_engine_processes = () => true;
+    ipc.answers.running_game_for_batch = () => { first.selected = false; return 77; };
+    await start.click();
+    expect(ipc.calls.findLast(([name]) => name === 'open_game_map_warnings')[1]).toMatchObject({ demoPaths: [OTHER] });
+    expect(sentPayload()).toMatchObject({ reuse_game_pid: 77, streaks: [second] });
+  });
+
   it('a clip captured alone and marked Skip: says so, not to tick one', async () => {
     const [first] = two();
     steam.signIn = async () => setCuration(first, 'Skip');

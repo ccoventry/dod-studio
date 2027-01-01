@@ -6,9 +6,12 @@ import { logFrontendEvent } from './ipc_bridge.js';
 import { followSwaps, noteSent, rangeOf, takesPlace } from './batch_highlights.js';
 
 /** Whether the project open `now` is the one a batch was started in (both as the page's
- *  state has them): the same file, both never saved, or the same queue under a new name. */
+ *  state has them): the same file, both never saved, or a demo still in the queue, for one
+ *  saved under a new name. A demo taken out, split or repaired leaves a new list. */
 export function isSameProject(started, now) {
-  return (started.projectPath || null) === (now.projectPath || null) || started.currentScannedDemos === now.currentScannedDemos;
+  if ((started.projectPath || null) === (now.projectPath || null)) return true;
+  const queued = new Set(now.currentScannedDemos);
+  return (started.currentScannedDemos || []).some((demo) => queued.has(demo));
 }
 
 /** How many not-yet-created folders the launch banner names before "...and N more". */

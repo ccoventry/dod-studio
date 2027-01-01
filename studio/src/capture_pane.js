@@ -1471,11 +1471,11 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       };
       // A game plays one version of each map (#1547): map_build_confirm.js.
       const mapVersionsStop = () => precheck.stop(STRINGS.CAPTURE_PRECHECK.MAP_VERSIONS);
+      const pathsLeft = () => [...new Set(dispatches.of(activePayload.session_id).demoPaths)];
       const runInFreshGame = async () => {
         const why = nothingLeft();
         if (why) return stopWith(why);
-        const paths = [...new Set(dispatches.of(activePayload.session_id).demoPaths)];
-        return (await confirmMixedMapBuilds(paths, activePayload.game_path)) ? runBatch() : mapVersionsStop();
+        return (await confirmMixedMapBuilds(pathsLeft(), activePayload.game_path)) ? runBatch() : mapVersionsStop();
       };
 
       if (engineAlreadyRunning) {
@@ -1483,7 +1483,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         // same hook DLL, instead of asking to relaunch it (#725).
         const reusePid = await runningGameForBatch(launchRequest, activePayload.capture_mode);
         if (reusePid) {
-          if (!(await confirmOpenGameMapBuilds(pickedPaths, activePayload.game_path))) return mapVersionsStop();
+          const why = nothingLeft();
+          if (why) return stopWith(why);
+          if (!(await confirmOpenGameMapBuilds(pathsLeft(), activePayload.game_path))) return mapVersionsStop();
           showToast(STRINGS.CAPTURE.BATCH_IN_OPEN_GAME_TOAST, "info");
           activePayload.reuse_game_pid = reusePid;
           runBatch();
