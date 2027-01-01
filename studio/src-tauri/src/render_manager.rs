@@ -34,7 +34,7 @@ use native::hlcr::take_meta::{RenderAttempt, RenderOutcome};
 use native::hlcr::take_recorded::{may_be_its_render, recorded_times_in};
 use native::hlcr::take_writing::leave_out_being_written;
 use native::log_markdown;
-use native::shared::paths::take_key;
+use native::shared::paths::{destination_folder, take_key};
 use native::sys::cloud_file::CloudCheck;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -47,7 +47,7 @@ use tauri::{AppHandle, Emitter};
 #[path = "render_scan_merge.rs"]
 mod scan_merge;
 pub use scan_merge::ScanMergeSummary;
-use scan_merge::{NewJobSettings, read_scanned, source_folder, take_rate};
+use scan_merge::{NewJobSettings, read_scanned, take_rate};
 
 #[path = "render_autosave.rs"]
 mod autosave;
@@ -1527,7 +1527,8 @@ async fn scan_and_merge(
         crate::messages::spawn_blocking_result(tokio::task::spawn_blocking({
             let dirs = payload.render_directories.clone();
             move || {
-                let source_folders: Vec<PathBuf> = dirs.into_iter().map(source_folder).collect();
+                let source_folders: Vec<PathBuf> =
+                    dirs.iter().map(|d| destination_folder(d)).collect();
                 let (clip_tx, clip_rx) = std::sync::mpsc::channel();
                 let (status_tx, status_rx) = std::sync::mpsc::channel::<String>();
                 let capture_before = crate::takes_recording::look(&scan_app);

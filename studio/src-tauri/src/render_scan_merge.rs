@@ -26,7 +26,7 @@ use native::sys::cloud_file::CloudCheck;
 use native::sys::file_presence::{FilePresence, FolderLook};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -47,13 +47,6 @@ pub(super) struct ScannedTake {
     /// When the scan read `history`, ms since 1970: a render started since is
     /// not in it, nor may one started just before be.
     pub history_read_unix_ms: u64,
-}
-
-/// A folder to scan, spelled as a batch spells the Destination it captures
-/// into (`patch::builder`), so its takes have the spelling their batch gave
-/// them: Destinations is a text box, and `D:/Captures` works there.
-pub(super) fn source_folder(dir: String) -> PathBuf {
-    std::path::absolute(&dir).unwrap_or_else(|_| PathBuf::from(dir))
 }
 
 /// The rate a take was captured at: its own file's, else the batch's when the
@@ -785,24 +778,6 @@ mod tests {
         .collect();
         let (_, summary) = merge(existing, scan, &[]);
         assert_eq!(summary.pending, 3, "queued, rendering and the new row");
-    }
-
-    /// A scan walks a Destination under the name its batches capture into.
-    #[cfg(windows)]
-    #[test]
-    fn a_destination_is_scanned_as_its_batches_spell_it() {
-        for typed in [
-            r"D:\Captures",
-            "D:/Captures",
-            r"D:\\Captures",
-            r"D:\x\..\Captures",
-        ] {
-            assert_eq!(
-                source_folder(typed.to_string()).as_os_str(),
-                r"D:\Captures",
-                "{typed}"
-            );
-        }
     }
 
     /// A Destination typed `D:/Captures` beside takes queued by their batch's

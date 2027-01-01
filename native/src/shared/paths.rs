@@ -723,6 +723,13 @@ fn bundled_hooks_dll_in(install_dir: &std::path::Path) -> std::path::PathBuf {
     }
 }
 
+/// A Destinations folder, spelled as a batch spells the one it captures into
+/// (`patch::builder`), so the takes found in it have the path their batch gave
+/// them: Destinations is a text box, and `D:/Captures` works there.
+pub fn destination_folder(typed: &str) -> PathBuf {
+    std::path::absolute(typed).unwrap_or_else(|_| PathBuf::from(typed))
+}
+
 /// `path` with every `.` dropped and every `..` taken back a folder, as the
 /// game names a demo from its own folder (`dod/../../demos/a.dem`) and the
 /// Master Demo Queue lists it plainly. Lexical: nothing is read from disk.
