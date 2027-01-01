@@ -274,6 +274,16 @@ describe('a file changed since the save\'s own copy of it', () => {
     expect(copies(io)).toHaveLength(1);
   });
 
+  it('is not one of this window\'s own saves in line', async () => {
+    const path = 'D:/p/between.dodstudio';
+    const io = fakeDisk({ [path]: text('opened') });
+    const save = (name, from) => saveProjectFile(path, built(name), { ...io, knownMark: textMark(text(from)) });
+    await save('first', 'opened');
+    await save('second', 'opened'); // asked for before the first was written
+    await save('third', 'first'); // after it, while the second was being written
+    expect(copies(io)).toEqual([]);
+  });
+
   it('is still kept after a hundred of a day', async () => {
     const path = 'D:/p/in_turn.dodstudio';
     const io = fakeDisk({ [path]: text('opened') });

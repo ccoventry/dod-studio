@@ -267,14 +267,16 @@ export function saveProjectFile(path, built, { knownMark = null, ...overrides } 
 
 /**
  * Writes what `change` makes of the project file at `path`: no save of this
- * window comes between the read and the write, which would lose it.
+ * window comes between the read and the write, which would lose it, and another
+ * window's is kept as saveProjectFile keeps it.
  * `change(text)` returns what buildProjectFile does, or null to leave the file.
  * Resolves and throws as saveProjectFile does; `overrides` likewise.
  */
 export function changeProjectFile(path, change, overrides = {}) {
   const io = { ...defaultIo, ...overrides };
   return inFileTurn(path, async () => {
-    const built = change(await io.read(path));
-    return built ? writeInTurn(path, built, null, io) : null;
+    const text = await io.read(path);
+    const built = change(text);
+    return built ? writeInTurn(path, built, textMark(text), io) : null;
   });
 }

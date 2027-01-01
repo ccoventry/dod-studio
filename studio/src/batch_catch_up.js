@@ -306,6 +306,7 @@ export function createBatchCatchUp({
       if (ticks?.unticked > 0) logLine(STRINGS.BATCH_UNTICK.fileLogLine(fileNameOf(path) || path, ticks.unticked, ticks.shortLeft));
       const note = ` ${STRINGS.BATCH_CATCH_UP.projectUpdated(fileNameOf(path) || path)}`;
       if (!raised) return { result, note };
+      if (raised.otherVersion) return { result, note: `${note} ${STRINGS.PROJECT_FILE.otherVersionNote(raised.backup)}` };
       const summary = await updateSummary(data.demos, data.takeIndex);
       return { result, note: `${note} ${STRINGS.PROJECT_FILE.updatedToast(summary, raised.backup)}` };
     } catch (err) {

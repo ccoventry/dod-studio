@@ -167,6 +167,24 @@ describe("a batch caught up on while its project is being opened", () => {
     expect(highlightInFile).toMatchObject({ notes: 'a new note', status: 'Captured' });
   });
 
+  it('a file another window saves while it is marked is kept, and told as that', async () => {
+    const schema2 = (extra) => JSON.stringify({ version: '0.12.0', schema: 2, saveNeeds: 1, demos: queue(), ...extra });
+    disk.files[PATH] = schema2();
+    const theirs = schema2({ scanPaths: ['D:/theirs'] });
+    const readProject = async (path) => {
+      const text = disk.files[path];
+      disk.files[path] = theirs;
+      return text;
+    };
+    const t = studio({ io: { readProject } });
+    await t.catchUp.applyBatches([batch]);
+    const [kept] = Object.keys(disk.files).filter((path) => path.includes('before-save'));
+    expect(disk.files[kept]).toBe(theirs);
+    const [[text]] = t.toast.mock.calls;
+    expect(text).toContain(`kept as ${kept}`);
+    expect(text).not.toContain('Updated:');
+  });
+
   it('marks only the file when another project is open', async () => {
     disk.files['D:/p/other.dodstudio'] = JSON.stringify({ version: '0.12.0', demos: queue() });
     const t = studio();

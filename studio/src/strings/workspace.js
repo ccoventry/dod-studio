@@ -211,6 +211,7 @@ export const WORKSPACE_STRINGS = {
     writeFailed: (path, err) => `Not saved: could not write ${path}: ${err}`,
     notAProject: (name) => `${name} isn't a DoD Studio project, or it is damaged, so it wasn't opened. What was open before still is.`,
     otherVersionToast: (backup) => `This project's file was changed outside this window, most likely by a second DoD Studio window. Your version is saved, and the other one is kept as ${backup}`,
+    otherVersionNote: (backup) => `Another DoD Studio window saved it at the same moment: that version is kept as ${backup}`,
     CANT_CHECK: 'could not check whether the file is there',
     NO_BACKUP_NAME: 'no backup could be made without overwriting an earlier one',
     noMigrationStep: (schema) => `This build has no way to update a project from format ${schema}.`,

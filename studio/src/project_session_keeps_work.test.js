@@ -295,20 +295,20 @@ describe('a save still being written', () => {
   });
 });
 
-describe('a project being read from a slow drive', () => {
-  /** A window with `a` open, asked to open `b`, whose read waits. */
-  async function openingB() {
-    const window = openWindow();
-    disk.files.set(A, project('a'));
-    disk.files.set(B, project('b'));
-    await window.session.loadProjectFile(A);
-    let arrives;
-    readProjectFile.mockImplementationOnce(() => new Promise((resolve) => { arrives = () => resolve(project('b')); }));
-    const opening = window.session.openProject(B);
-    await vi.waitFor(() => expect(arrives).toBeTypeOf('function'));
-    return { ...window, opening, arrives };
-  }
+/** A window with `a` open, asked to open `b`, whose read waits. */
+async function openingB() {
+  const window = openWindow();
+  disk.files.set(A, project('a'));
+  disk.files.set(B, project('b'));
+  await window.session.loadProjectFile(A);
+  let arrives;
+  readProjectFile.mockImplementationOnce(() => new Promise((resolve) => { arrives = () => resolve(project('b')); }));
+  const opening = window.session.openProject(B);
+  await vi.waitFor(() => expect(arrives).toBeTypeOf('function'));
+  return { ...window, opening, arrives };
+}
 
+describe('a project being read from a slow drive', () => {
   it('does not take the place of one a scan was started in meanwhile', async () => {
     const { names, scanning, opening, arrives } = await openingB();
     scanning.now = true;
@@ -353,14 +353,14 @@ describe('the open project, opened again on a slow drive', () => {
     expect(names()).toEqual(['a.dem', 'edit.dem']);
   });
 
-  it('has the edit saved with Ctrl+S, and asks nothing', async () => {
+  it('has the edit saved with Ctrl+S, whatever the prompt is answered', async () => {
     const { session, names, opening, arrives } = await reopeningA();
     const release = holdWrites();
     const saving = session.saveProjectSession();
     await writes(1);
     arrives();
-    await new Promise((resolve) => { setTimeout(resolve, 0); });
-    expect(modal.style.display).toBe('none');
+    await vi.waitFor(() => expect(modal.style.display).toBe('flex'));
+    clicks.get('#unsaved-changes-discard-btn')();
     release();
     await saving;
     expect(await opening).toBe(true);
@@ -379,6 +379,66 @@ it("Don't Save is asked for once", async () => {
   clicks.get('#unsaved-changes-discard-btn')();
   expect(await opening).toBe(true);
   expect(names()).toEqual(['b.dem']);
+});
+
+describe('a save under way when the next project arrives', () => {
+  it("that is the user's and then fails still has its edit asked about", async () => {
+    const { session, names, opening, arrives } = await openingB();
+    session.markProjectDirty();
+    holdWrites();
+    const saving = session.saveProjectSession();
+    await writes(1);
+    disk.failHeld(new Error('the drive is gone'));
+    pickSaveFile.mockResolvedValueOnce(null);
+    arrives();
+    await vi.waitFor(() => expect(modal.style.display).toBe('flex'));
+    await saving;
+    clicks.get('#unsaved-changes-cancel-btn')();
+    expect(await opening).toBe(false);
+    expect(names()).toEqual(['a.dem']);
+    expect(session.needsSavePrompt()).toBe(true);
+  });
+
+  /** `openingB`, with a change Studio made by itself being saved. */
+  async function savingOwnChange() {
+    const window = await openingB();
+    const release = holdWrites();
+    const saving = window.session.saveIfOnlyChange(async () => window.session.markProjectDirty());
+    await writes(1);
+    return { ...window, release, saving };
+  }
+
+  it("that is Studio's own asks nothing", async () => {
+    const { names, opening, arrives, release, saving } = await savingOwnChange();
+    arrives();
+    expect(await opening).toBe(true);
+    expect(modal.style.display).toBe('none');
+    expect(names()).toEqual(['b.dem']);
+    release();
+    await saving;
+  });
+
+  it("that is Studio's own has a later edit asked about", async () => {
+    const { session, names, opening, arrives, release, saving } = await savingOwnChange();
+    session.markProjectDirty();
+    arrives();
+    await vi.waitFor(() => expect(modal.style.display).toBe('flex'));
+    clicks.get('#unsaved-changes-cancel-btn')();
+    expect(await opening).toBe(false);
+    expect(names()).toEqual(['a.dem']);
+    release();
+    await saving;
+  });
+
+  it("that is Studio's own still lets a scan keep the project", async () => {
+    const { names, scanning, opening, arrives, release, saving } = await savingOwnChange();
+    scanning.now = true;
+    arrives();
+    expect(await opening).toBe(false);
+    expect(names()).toEqual(['a.dem']);
+    release();
+    await saving;
+  });
 });
 
 describe('a scan started while the unsaved-changes prompt is up', () => {

@@ -269,8 +269,8 @@ export function createProjectSession({
     }
   }
 
-  // Saves asked for and not ended yet (snapshotToSave).
-  const savesUnderWay = new Set();
+  // Studio's own quiet saves that have not ended yet (snapshotToSave).
+  const quietSaves = new Set();
 
   // Save Project Session — also called from the Clear All modal's "Save
   // Session First" action, so it lives here as a plain function rather than
@@ -298,8 +298,8 @@ export function createProjectSession({
       if (!target) return false;
       if (projectCount !== project) throw new Error('another one was opened while the Save dialog was up');
       const save = snapshotToSave(target);
-      savesUnderWay.add(save);
-      return await writeSession(save, quiet).finally(() => savesUnderWay.delete(save));
+      if (quiet) quietSaves.add(save);
+      return await writeSession(save, quiet).finally(() => quietSaves.delete(save));
     } catch (err) {
       console.error("Save project error:", err);
       logFrontendEvent(projectFailedLine('save the project', target, err));
@@ -433,10 +433,11 @@ export function createProjectSession({
    *  slow drive leaves time to start a scan, or to edit the project that is
    *  still open. `changesBefore` is changeCount when the read began, so what
    *  the user was asked about then is not asked about twice; nor is a change
-   *  a save under way has, which is written whatever opens. */
+   *  of Studio's own that it is saving (saveIfOnlyChange): the user made none.
+   *  A save the user asked for can still fail, so its change is asked about. */
   async function mayStillReplace(changesBefore) {
-    const isBeingSaved = [...savesUnderWay].some((save) => save.project === projectCount && save.changes === changeCount);
-    if (changeCount === changesBefore || isBeingSaved) return !refuseReplace();
+    const isOwn = [...quietSaves].some((save) => save.project === projectCount && save.changes === changeCount);
+    if (changeCount === changesBefore || isOwn) return !refuseReplace();
     return confirmReplaceProject();
   }
 
