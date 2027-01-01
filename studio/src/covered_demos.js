@@ -51,7 +51,7 @@
 import { bestFirst, first, plays } from './copy_order.js';
 import { hasKillClock } from './kill_clock.js';
 import { fileStem } from './repaired_names.js';
-import { heldByCopies, isPieceNameOfMap, isSplitPieceOf, piecesFirst, recordingKind } from './same_highlight.js';
+import { heldByCopies, isPieceNameOfMap, isSplitPieceOf, piecesFirst, plainMapName, recordingKind } from './same_highlight.js';
 import { scanIsCurrent } from './scan_version.js';
 import { eitherIsDamaged } from './demo_identity.js';
 import { scannedCutOff } from './repair_view.js';
@@ -183,7 +183,7 @@ function isAsLong(frames, demo) {
  *  shares no highlight with its original. */
 function isPieceOfMap(piece, demo, index) {
   return recordingKind(piece) === recordingKind(demo) && isSplitPieceOf(piece, demo, REPAIRED)
-    && piece.signon_maps[0].toLowerCase() === demo.signon_maps[index].toLowerCase()
+    && plainMapName(piece.signon_maps[0]).toLowerCase() === plainMapName(demo.signon_maps[index]).toLowerCase()
     && isPieceNameOfMap(fileStem(piece.path), fileStem(demo.path), demo.signon_maps, index, REPAIRED);
 }
 

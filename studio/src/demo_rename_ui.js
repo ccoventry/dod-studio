@@ -333,7 +333,7 @@ async function refreshUndo() {
   const batch = await demoRenameUndoable();
   btn.disabled = busy || !batch;
   btn.title = batch
-    ? STRINGS.DEMO_RENAME.undoTitle(batch.count, new Date(batch.created_unix_secs * 1000).toLocaleString())
+    ? STRINGS.DEMO_RENAME.undoTitle(batch.count, batch.folders ?? [], new Date(batch.created_unix_secs * 1000).toLocaleString())
     : STRINGS.DEMO_RENAME.NOTHING_TO_UNDO;
 }
 
@@ -351,12 +351,14 @@ async function listDemos() {
   refresh();
   showListProgress(null);
   let cancelled = false;
+  let failed = false;
   try {
     facts = await demoRenameList(folder);
     cancelled = cancelRequested;
   } catch {
     // ipc_bridge already said why.
     facts = [];
+    failed = true;
   } finally {
     listing = false;
     cancelRequested = false;
@@ -364,8 +366,9 @@ async function listDemos() {
   }
   partial = cancelled;
   selected = new Set(facts.map((f) => f.path));
-  listedOnce = true;
+  listedOnce = !failed;
   refresh();
+  if (failed) showNoList();
   if (cancelled) setStatus(STRINGS.DEMO_RENAME.CANCELLED);
   forgetOtherFolder();
 }
@@ -379,6 +382,10 @@ function forgetOtherFolder() {
   failures = new Map();
   listedOnce = false;
   refresh();
+  showNoList();
+}
+
+function showNoList() {
   setStatus('');
   setAuditorFooter('rename', STRINGS.DEMO_RENAME.footer(0, 0));
 }

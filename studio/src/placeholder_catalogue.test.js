@@ -33,7 +33,9 @@ describe('the placeholder catalogue (#751)', () => {
       for (const name of placeholderNames(kind)) expect(placeholderDescription(kind, name), `${kind} {${name}}`).not.toBe('');
     }
     expect(placeholderDescription('clip', 'kills')).not.toBe(placeholderDescription('demo', 'kills'));
-    expect(placeholderDescription('clip', 'kills')).toContain('Rename Demos');
+    expect(placeholderDescription('clip', 'kills')).toContain('scoreboard');
+    // Not in every build (#2273).
+    expect(placeholderDescription('clip', 'kills')).not.toContain('Rename Demos');
     expect(placeholderDescription('demo', 'kills')).toContain('clip name');
   });
 

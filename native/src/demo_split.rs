@@ -454,7 +454,9 @@ pub fn extract(
 
 /// The file name for map `segment` of `demo_stem`:
 /// `<demo>_split<N>_<map>`, `N` the map's place in the original (from 1)
-/// so the pieces sort in playing order, and the map without its `dod_`.
+/// so the pieces sort in playing order, and the map without its folder and
+/// its `dod_`. A character of the map's that Windows refuses in a file name is
+/// a `_`: the name comes from the demo, which any program can have written.
 pub fn split_name(demo_stem: &str, segments: &[MapSegment], segment: &MapSegment) -> String {
     let maps: Vec<&str> = segments.iter().map(|s| s.map.as_str()).collect();
     split_name_at(demo_stem, &maps, segment.index)
@@ -463,8 +465,12 @@ pub fn split_name(demo_stem: &str, segments: &[MapSegment], segment: &MapSegment
 /// [`split_name`] from the demo's map names alone (`maps[index]` is the
 /// piece's map), for knowing a piece's file before the demo is parsed.
 pub fn split_name_at(demo_stem: &str, maps: &[&str], index: usize) -> String {
-    let map = maps.get(index).copied().unwrap_or_default();
-    let short = map.strip_prefix("dod_").unwrap_or(map);
+    let map = map_stem(maps.get(index).copied().unwrap_or_default());
+    let short = map.strip_prefix("dod_").unwrap_or(&map);
+    let short = short.replace(
+        |c: char| crate::shared::paths::REFUSED_IN_FILE_NAMES.contains(&c) || c.is_control(),
+        "_",
+    );
     format!("{demo_stem}_split{}_{short}", index + 1)
 }
 
@@ -472,8 +478,8 @@ pub fn split_name_at(demo_stem: &str, maps: &[&str], index: usize) -> String {
 /// map's place added when the same map appears twice. Only for finding
 /// pieces a split already wrote.
 pub fn old_split_name_at(demo_stem: &str, maps: &[&str], index: usize) -> String {
-    let map = maps.get(index).copied().unwrap_or_default();
-    let repeats = maps.iter().filter(|m| **m == map).count() > 1;
+    let map = map_stem(maps.get(index).copied().unwrap_or_default());
+    let repeats = maps.iter().filter(|m| map_stem(m) == map).count() > 1;
     if repeats {
         format!("{demo_stem}_{map}_{}", index + 1)
     } else {
