@@ -298,12 +298,29 @@ function pastGameNote(note) {
  * `demos`, the `mark`. The game answers from its own copy of them, so
  * applyReviewEdit tells by this what was changed there from what was changed here
  * since. It notes in it what the game sent last, and applyReviewAnswer the mark it set.
+ * What was held before that is its `past`, for a row from an older save (heldFor).
  */
 export function heldByGame(highlights, demos = []) {
   const marks = new Map(demos.flatMap((demo) => (demo.streaks || []).map((s) => [streakUid(demo.path, s), s.curation])));
   return new Map(highlights.map(({ key, from, to, note }) => [key, {
     from, to, note: asGameNote(note), rowNote: note || '', rest: pastGameNote(note), mark: marks.get(key) ?? null,
   }]));
+}
+
+/**
+ * What `held` has of the highlight `key` for its row `streak`, or undefined. Studio can close
+ * with what the game sent not saved: for one kept from then (review_held_store.js) a row that
+ * is as the game had it at any time wasn't changed here, so that is what counts.
+ */
+function heldFor(held, key, streak) {
+  const { past = [], isKept, ...last } = held.get(key) ?? {};
+  if (!held.has(key)) return undefined;
+  const values = [last, ...past];
+  const as = (isRows) => (isKept && values.find(isRows)) || last;
+  const { from, to } = as((was) => isSameRange(streak, was, rangeHere(streak)));
+  const { note, rowNote, rest } = as((was) => was.rowNote === (streak.notes || ''));
+  const { mark } = as((was) => was.mark === (streak.curation ?? null));
+  return { from, to, note, rowNote, rest, mark, past: values };
 }
 
 /** The note for a row that has `ours` once the game sends `theirs`, which isn't what it had
@@ -342,15 +359,15 @@ export function applyReviewEdit(demos, edit, { held = new Map(), stayed = null }
   if (!demo) return null;
   const streak = (demo.streaks || []).find((s) => streakUid(demo.path, s) === edit.key);
   if (!streak) return null;
-  const before = held.get(edit.key);
+  const before = heldFor(held, edit.key, streak);
   const note = asGameNote(edit.note);
   const ours = streak.notes || '';
   const { text, rowNote, rest } = before?.note === note ? { ...before, text: ours } : noteAfter(ours, note, before);
-  held.set(edit.key, { mark: before?.mark ?? null, from: edit.from, to: edit.to, note, rowNote, rest });
+  held.set(edit.key, { mark: before?.mark ?? null, from: edit.from, to: edit.to, note, rowNote, rest, past: before?.past ?? [] });
   // Not known: taken to have been sent with every kill.
   const sent = before ?? { from: 1, to: (streak.kills || []).length };
   if (!isSameRange(streak, sent, edit)) {
-    const here = { from: (streak.start_index ?? 0) + 1, to: (streak.end_index ?? sent.to - 1) + 1 };
+    const here = rangeHere(streak);
     if (stayed && !isSameRange(streak, sent, here)) {
       if (!isSameRange(streak, edit, here)) stayed.add(edit.key);
     } else {
@@ -369,6 +386,9 @@ function killsOf(streak, { from, to }) {
   const start = Math.min(Math.max((from || 1) - 1, 0), last);
   return [start, Math.min(Math.max((to || 1) - 1, start), last)];
 }
+
+/** `streak`'s Kill Range as the game counts it. */
+const rangeHere = (streak) => ({ from: (streak.start_index ?? 0) + 1, to: (streak.end_index ?? (streak.kills || []).length - 1) + 1 });
 
 const isSameRange = (streak, a, b) => String(killsOf(streak, a)) === String(killsOf(streak, b));
 

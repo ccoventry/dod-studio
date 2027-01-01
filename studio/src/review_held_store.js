@@ -6,10 +6,12 @@
 
 const KEY = 'review_held_by_game';
 
-/** The kept map, empty when there is none or it can't be read. */
+/** The kept map, empty when there is none or it can't be read. Each highlight in it is
+ *  `isKept`: its row comes from the last save, which can be from before any of its lines. */
 export function readHeld(storage = globalThis.localStorage) {
   try {
-    return new Map(JSON.parse(storage?.getItem(KEY) ?? '[]'));
+    const held = JSON.parse(storage?.getItem(KEY) ?? '[]');
+    return new Map(held.map(([key, values]) => [key, { ...values, isKept: true }]));
   } catch {
     return new Map();
   }
