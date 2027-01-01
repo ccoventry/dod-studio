@@ -215,6 +215,15 @@ impl State {
         self.salvaged.push(folder.to_path_buf());
     }
 
+    fn note_frozen(&mut self, folder: &Path) {
+        self.frozen.push(folder.to_path_buf());
+    }
+
+    /// Whether the game froze while the take at `folder` recorded (#2388).
+    fn froze_in(&self, folder: &Path) -> bool {
+        self.frozen.iter().any(|f| f == folder)
+    }
+
     fn heard(&self, folder: &Path) -> (bool, bool) {
         (
             self.started_late.iter().any(|f| f == folder),
@@ -807,7 +816,7 @@ impl CaptureRoom {
             // moved to another one waits on the manifest.
             let (reports, frozen) = {
                 let state = room.lock();
-                (state.reports.clone(), state.frozen.contains(&block.folder))
+                (state.reports.clone(), state.froze_in(&block.folder))
             };
             let planned = lock_or_recover(&room.manifest)
                 .as_ref()
@@ -857,7 +866,9 @@ impl CaptureRoom {
             .filter(|m| m.session_id == self.session_id)
             .and_then(|m| crate::clip_verdicts::frozen_take(m, records))
             .map(Path::to_path_buf);
-        self.lock().frozen.extend(folder);
+        if let Some(folder) = folder {
+            self.lock().note_frozen(&folder);
+        }
     }
 
     /// The hook summed up a clip, as it ended.

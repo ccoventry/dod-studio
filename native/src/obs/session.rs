@@ -339,9 +339,8 @@ impl ObsSession {
             // A second trigger with a recording already running means a
             // STOP_RECORD never came. Closing the current one first is the only
             // way the next block gets its own file rather than being appended
-            // to its predecessor. A trigger of the next demo can be the first
-            // word of it: a kill in a demo's first seconds puts its clip's
-            // trigger ahead of the demo's own markers.
+            // to its predecessor. One for the next demo is the first word of
+            // the change only when that demo's own markers were lost.
             log_markdown(crate::messages::OBS_BLOCK_STARTED_WHILE_RECORDING);
             self.end_block(if self.take_folders.next_is_in_another_demo() {
                 BlockEnd::DemoStopped

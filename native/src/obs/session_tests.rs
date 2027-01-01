@@ -571,7 +571,8 @@ fn recording_the_first_of_two_demos(name: &str) -> (Scratch, ObsSession, FakeObs
     let file = dest.join("2026-12-31 20-00-00.mp4");
     std::fs::write(&file, b"x").unwrap();
     let obs = super::super::fake_obs::serve(move |kind, _| match kind {
-        "StopRecord" => Reply::ok(serde_json::json!({ "outputPath": file })),
+        "StopRecord" => Reply::ok(serde_json::json!({ "outputPath": file }))
+            .then_record_state("OBS_WEBSOCKET_OUTPUT_STOPPED"),
         // The next clip's start is no part of this.
         "SetRecordDirectory" => Reply::err("refused"),
         _ => Reply::ok(serde_json::json!({})),
@@ -594,8 +595,8 @@ fn hear(session: &mut ObsSession, line: &str) {
 /// The demo stops mid-clip, so its `STOP_RECORD` never comes: the recording
 /// ends at the first word of it, and the take says that it isn't the whole
 /// clip. That word is the hook's skip, the next demo's start where there is no
-/// events pipe to bring the skip, or the trigger of a clip in the next demo's
-/// first seconds.
+/// events pipe to bring the skip, or the next demo's trigger when its other
+/// markers were lost.
 #[test]
 fn a_clip_whose_demo_stops_ends_its_recording_and_is_partial() {
     let skip = "BATCH_PROBLEM\tdemo 1 of 2 skipped: the demo stopped playing";
@@ -646,9 +647,21 @@ fn a_skip_of_the_next_demo_leaves_the_clip_to_its_own_stop() {
     );
 }
 
-/// What says nothing of the demo of the clip recording: its own start, which
-/// comes after the trigger of a clip in its first seconds, a skip of an
-/// earlier demo from a pipe that connected late, and another batch's.
+/// A `STOP_RECORD` lost between two clips of one demo: the first is whole,
+/// with some of the demo after it, so it isn't marked partial.
+#[test]
+fn a_lost_stop_within_a_demo_leaves_its_clip_whole() {
+    let (root, mut session, obs) = recording_the_first_of_two_demos("stop_lost");
+    let clips = ["chain_01_b0", "chain_01_b1"].map(|clip| root.join(clip));
+    session.take_folders = TakeFolders::by_demo(vec![clips.to_vec()]);
+    session.take_folders.take_next().unwrap();
+    hear(&mut session, "AUDIO_SYNC - Tick 800");
+    assert_eq!(obs.sent("StopRecord"), 1);
+    assert_eq!(take_state::partial_take(&clips[0].join(TAKE_FOLDER)), None);
+}
+
+/// What says nothing of the demo of the clip recording: its own start, a skip
+/// of an earlier demo from a pipe that connected late, and another batch's.
 #[test]
 fn word_of_another_demo_leaves_the_recording_running() {
     let mut session = session_recording(Path::new("unused"), std::time::Instant::now());

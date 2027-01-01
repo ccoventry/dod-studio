@@ -65,8 +65,8 @@ impl TakeFolders {
             MarkerKind::NextClip => marker
                 .next_clip_progress
                 .map(|(demo, of, clip, _)| (demo, of, clip)),
-            // The skip itself, not only the next demo's DEMO_START: a kill in
-            // a demo's first seconds puts its clip's trigger ahead of that.
+            // The skip itself, not only the next demo's DEMO_START: that one
+            // can be lost, and the next clip's trigger names no demo.
             MarkerKind::Other => skipped_demo(&marker.label).map(|(demo, of)| (demo + 1, of, 1)),
             _ => None,
         };

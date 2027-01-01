@@ -806,8 +806,8 @@ Two smaller ones found on the way:
 - **A clip whose demo stops mid-clip is ended there.** No `STOP_RECORD` comes for it: the hook says
   that it skipped the demo (`BATCH_PROBLEM`) and loads the next. The session ends the recording at
   the first word of it: that skip, or the next demo's `DEMO_START`, `NEXT_CLIP` or trigger when no
-  events pipe brought it. A skip of any other demo says nothing of this clip. It writes
-  `cut_by_demo_end` into the take's state: a partial take, which the batch's take check and a
+  events pipe brought it. A skip of any other demo says nothing of this clip. The session
+  writes `cut_by_demo_end` into the take's state: a partial take, which the batch's take check and a
   catch-up mark as not captured, also without the game's own summary of the clip.
 - **A game freeze is kept there too.** OBS records the still window (#2388), and only the batch hears
   of it, so its end writes the longest freeze into the take's state (`frozen_ms`), one still going then
