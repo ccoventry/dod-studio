@@ -48,6 +48,7 @@ describe('the steps before Studio ends (#2206)', () => {
   it('asks about renders, then a protocol-47 convert, then the unsaved project, then saves the review marks and the settings', async () => {
     expect(await prepareToQuit(project(true, 'save'))).toBe(true);
     expect(order).toEqual(['renders', 'p47', 'unsaved', 'marks', 'save']);
+    expect(prompts.renders).toHaveBeenCalledWith(expect.objectContaining({ forUpdate: true }));
   });
 
   it('goes straight on to the save when the project has nothing unsaved', async () => {

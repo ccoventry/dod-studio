@@ -17,18 +17,20 @@ export function countRendering(jobs) {
  * Whether the window may close: true at once when nothing is rendering or
  * combining (or the job list can't be read, which must never trap the user
  * in the app); otherwise asks, and only the red "Stop ... and close" says
- * yes. `isCombining()` says whether a combine is joining now.
+ * yes. `isCombining()` says whether a combine is joining now; `forUpdate`, that
+ * an update asks rather than the window's close.
  */
 export async function confirmCloseDuringRenders({
   fetchJobs = getRenderJobs,
   log = logFrontendEvent,
   isCombining = () => false,
+  forUpdate = false,
 } = {}) {
   const running = countRendering(await fetchJobs());
   const combining = isCombining();
   if (running === 0 && !combining) return true;
   const s = STRINGS.RENDER_CLOSE_MODAL;
-  const close = await themedConfirm(s.message(running, combining), {
+  const close = await themedConfirm(s.message(running, combining, forUpdate), {
     title: s.title(running, combining),
     confirmLabel: s.closeButton(running, combining),
     cancelLabel: s.KEEP_OPEN_BUTTON,

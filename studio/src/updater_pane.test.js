@@ -32,6 +32,8 @@ vi.mock('./project_file_writes.js', () => ({ isSavingProject }));
 const { initUpdater } = await import('./updater_pane.js');
 const { checkForUpdate, downloadUpdate, installUpdate, restartApp } = await import('./ipc_bridge.js');
 const { STRINGS } = await import('./strings.js');
+const { themedConfirm, dismissThemedConfirm, isThemedConfirmOpen } = await import('./themed_confirm.js');
+const { notify } = await import('./os_notifications.js');
 const { showToast, setClosing, state: closingState } = toast;
 
 const elements = {};
@@ -174,6 +176,31 @@ describe('Download & Install (#2206)', () => {
     prepareToQuit.mockResolvedValueOnce(true);
     click('#download-install-update-btn');
     await vi.waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(1));
+  });
+
+  it.each([
+    ['another question is open', () => { void themedConfirm('Delete 3 takes?'); }],
+    ['the update window was closed', () => { elements['#update-modal'].style.display = 'none'; }],
+  ])('asks and installs nothing when the download ends and %s, until the next press', async (_, goElsewhere) => {
+    prepareToQuit.mockResolvedValue(true);
+    let finishDownload;
+    downloadUpdate.mockReturnValueOnce(new Promise((resolve) => { finishDownload = resolve; }));
+    click('#download-install-update-btn');
+    await vi.waitFor(() => expect(downloadUpdate).toHaveBeenCalledTimes(1));
+    goElsewhere();
+    const wasOpen = isThemedConfirmOpen();
+    finishDownload();
+    await vi.waitFor(() => expect(status()).toBe(STRINGS.UPDATE_MODAL.STATUS_DOWNLOADED_NOT_INSTALLED));
+    expect(prepareToQuit).not.toHaveBeenCalled();
+    expect(installUpdate).not.toHaveBeenCalled();
+    expect(isThemedConfirmOpen()).toBe(wasOpen);
+    expect(notify).toHaveBeenCalledWith('updates', STRINGS.UPDATE_CHIP.DOWNLOADED, STRINGS.UPDATE_MODAL.DOWNLOADED_NOTIFICATION);
+
+    dismissThemedConfirm(false);
+    elements['#update-modal'].style.display = 'flex';
+    click('#download-install-update-btn');
+    await vi.waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(1));
+    expect(prepareToQuit).toHaveBeenCalledTimes(1);
   });
 
   it('checks for nothing from the press until the install, and drops the answer of a check under way', async () => {

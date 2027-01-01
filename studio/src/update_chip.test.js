@@ -14,6 +14,11 @@ describe('update_chip (#868)', () => {
     expect(view.title).toMatch(/click/i);
   });
 
+  it('says that a downloaded update waits to be installed, but not for a newer one found since', () => {
+    expect(updateChipView({ version: '0.2.1', downloaded: '0.2.1' }).text).toBe('Install the update');
+    expect(updateChipView({ version: '0.2.2', downloaded: '0.2.1' }).text).toBe('Update 0.2.2 available');
+  });
+
   it('asks for a restart once the update has downloaded', () => {
     const view = updateChipView({ version: '0.2.1', ready: true });
     expect(view.hidden).toBe(false);

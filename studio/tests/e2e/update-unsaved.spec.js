@@ -86,3 +86,21 @@ test("Download & Install downloads first, then asks over the update window: Canc
   await page.locator('#unsaved-changes-discard-btn').click({ timeout: 2000 });
   await expect.poll(() => calls(page, 'install_update')).toBe(1);
 });
+
+test('a download that ends after the update window was closed asks nothing and waits for a press', async ({ page }) => {
+  await page.goto('http://localhost:5184/index.html');
+  await waitForBoot(page);
+  await openUnsavedProject(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.download_update = () => new Promise((resolve) => { window.__endDownload = resolve; });
+  });
+  await page.locator('#update-chip').click();
+  await page.locator('#download-install-update-btn').click();
+  await expect.poll(() => calls(page, 'download_update')).toBe(1);
+  await page.locator('#update-modal-close-btn').click();
+  await expect(page.locator('#update-modal')).toBeHidden();
+  await page.evaluate(() => window.__endDownload());
+  await expect(page.locator('#update-chip')).toHaveText('Install the update');
+  await expect(page.locator('#unsaved-changes-modal')).toBeHidden();
+  expect(await calls(page, 'install_update')).toBe(0);
+});

@@ -203,6 +203,8 @@ export const SHELL_STRINGS = {
   UPDATE_CHIP: {
     available: (v) => `Update ${v} available`,
     AVAILABLE_TITLE: 'A new version of DoD Studio is out. Click to download and install it.',
+    DOWNLOADED: 'Install the update',
+    DOWNLOADED_TITLE: 'The update has downloaded. Click, then Download & Install: nothing downloads again.',
     READY: 'Restart to update',
     READY_TITLE: 'The update has downloaded. Click, then Restart to Apply.',
     RESTART_AFTER_BATCH: 'Restart after the batch',
@@ -268,8 +270,11 @@ export const SHELL_STRINGS = {
     // The download is there; the questions before Studio closes, if any, wait for their answers.
     STATUS_DOWNLOADED_ASKING: 'Downloaded. Getting ready to install…',
     // Cancel on the unsaved-project prompt after the download, or a settings
-    // save that failed then: nothing installs.
+    // save that failed then: nothing installs. Also a download that ended
+    // while the user was doing something else.
     STATUS_DOWNLOADED_NOT_INSTALLED: 'Downloaded, not installed. Press Download & Install when you are ready to install it.',
+    // Windows notification for that last one.
+    DOWNLOADED_NOTIFICATION: 'The update has downloaded. Install it from Help → Check for Updates when you are ready.',
     // Install and Restart close Studio; a Review in the game keeps writing into the open project.
     REVIEW_RUNNING_TOAST: 'A Review is running: stop it before installing or restarting for the update, so its answers are saved.',
     // A save on a slow drive can still be writing after another project is opened; ending Studio would cut it off.

@@ -5,6 +5,7 @@ import { notify } from './os_notifications.js';
 import { STRINGS } from './strings.js';
 import { isSavingProject } from './project_file_writes.js';
 import { createPlainWindow } from './plain_window.js';
+import { isDialogOpenBesides } from './themed_confirm.js';
 import { showUpdateChip, updateButtonsView, RECHECK_MS } from './update_chip.js';
 import { updateDownloadLine, showBytes, showSliding } from './download_progress.js';
 import { showPendingNotes } from './whats_new.js';
@@ -20,10 +21,10 @@ function setStatus(text) {
   if (el) el.textContent = text;
 }
 
-// The version a check found, and whether it has downloaded: shown on the menu
-// bar's update button (#868), and kept so a later check neither notifies
+// The version a check found, the one whose download is kept, and whether it is
+// installed: shown on the menu bar's update button (#868), and kept so a later check neither notifies
 // again for the same version nor undoes "Restart to update".
-const found = { version: null, ready: false, batchRunning: false };
+const found = { version: null, downloaded: null, ready: false, batchRunning: false };
 let notifiedVersion = null;
 // True from Download & Install's click until it ends: that button stays
 // disabled through it whatever a batch does, a second press does nothing, and
@@ -190,9 +191,12 @@ function showBatchHold(batchRunning) {
 /** Downloads, then asks what closing asks right before the install closes
  *  Studio, and only then (#2206): a yes can stop a convert, which must not be
  *  for an update that never came, and the project can change and a Review can
- *  start during the download. `readyToInstall` resolves false to keep the
- *  download and install nothing; a later click reuses it. */
-async function beginDownloadAndInstall(readyToInstall) {
+ *  start during the download. Only when the user is still at the update window
+ *  (`isAtWindow`): a download can take minutes, and its question would land
+ *  under a click meant for another one, or Studio close in the middle of
+ *  other work. `readyToInstall` resolves false to install nothing. Either way
+ *  the download is kept, and a later click reuses it. */
+async function beginDownloadAndInstall({ isAtWindow, readyToInstall }) {
   // Before anything is waited for, so a double click can't start two.
   if (installing) return;
   installing = true;
@@ -217,8 +221,12 @@ async function beginDownloadAndInstall(readyToInstall) {
   };
   try {
     await downloadUpdate();
+    found.downloaded = found.version;
+    showUpdateChip(found);
     setStatus(STRINGS.UPDATE_MODAL.STATUS_DOWNLOADED_ASKING);
-    if (!(await readyToInstall())) {
+    const isWaiting = !isAtWindow();
+    if (isWaiting) notify('updates', STRINGS.UPDATE_CHIP.DOWNLOADED, STRINGS.UPDATE_MODAL.DOWNLOADED_NOTIFICATION);
+    if (isWaiting || !(await readyToInstall())) {
       stopped(STRINGS.UPDATE_MODAL.STATUS_DOWNLOADED_NOT_INSTALLED);
       return;
     }
@@ -298,10 +306,12 @@ export async function initUpdater({ settings, persistSettings, batchGuard, prepa
   // Right before Studio ends: the restart, or on Windows the install (#2206).
   const readyToQuit = async () => !refuseNow() && (await prepareToQuit());
 
+  const isAtWindow = () => modal?.style.display !== 'none' && !isDialogOpenBesides(modal);
+
   document.querySelector('#download-install-update-btn')
     ?.addEventListener('click', () => {
       // Said now rather than after the download, which would be for nothing.
-      if (!refuseNow()) beginDownloadAndInstall(readyToQuit);
+      if (!refuseNow()) beginDownloadAndInstall({ isAtWindow, readyToInstall: readyToQuit });
     });
 
   document.querySelector('#restart-to-apply-btn')?.addEventListener('click', async () => {

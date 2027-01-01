@@ -51,7 +51,7 @@ export function createPrepareToQuit({ needsSavePrompt, requestUnsavedChangesConf
     wentOnLog: STRINGS.UPDATE_SETTINGS_NOT_SAVED_LOG,
   });
   return async function prepareToQuit() {
-    if (!(await confirmQuit({ needsSavePrompt, requestUnsavedChangesConfirmation }))) return false;
+    if (!(await confirmQuit({ needsSavePrompt, requestUnsavedChangesConfirmation, forUpdate: true }))) return false;
     const finalSaves = startFinalSaves();
     if (!(await finalSaves())) return false;
     await drainFrontendLog();
@@ -121,12 +121,12 @@ function createFinalSaves({ flushReviewLibrary, persistAppSettings, stayedOpenTe
 }
 
 /** prepareToQuit's questions, which the window close asks too: it saves after
- *  them itself, already marked as closing (#2012). Resolves false when the
- *  user cancels one. */
-async function confirmQuit({ needsSavePrompt, requestUnsavedChangesConfirmation }) {
+ *  them itself, already marked as closing (#2012). `forUpdate`: an update asks.
+ *  Resolves false when the user cancels one. */
+async function confirmQuit({ needsSavePrompt, requestUnsavedChangesConfirmation, forUpdate = false }) {
   // Renders and a combine can't go on without Studio: ending it stops them
   // (#1439, #1496).
-  if (!(await confirmCloseDuringRenders({ isCombining: isCombineRunning }))) return false;
+  if (!(await confirmCloseDuringRenders({ isCombining: isCombineRunning, forUpdate }))) return false;
   // A protocol-47 Convert or Undo renames the user's demos: it stops after
   // the demo it is on (#1553).
   if (!(await confirmCloseDuringP47())) return false;
