@@ -26,6 +26,7 @@ export const CAPTURE_STRINGS = {
     PATHS_MISSING_WARNING: 'Set hl.exe and hlae.exe on Configuration → Paths (marked in red) before starting a capture.',
     NO_HIGHLIGHTS_SELECTED_WARNING: 'No highlights selected — tick at least one in Highlight Details on the Highlights tab before starting a capture.',
     droppedBeforeStartLog: (dropped, left) => `${counted(dropped, 'highlight', 'highlights')} unticked, marked Skip or taken out while Studio got the batch ready ${plural(dropped, 'is', 'are')} left out, ${left} ${plural(left, 'is', 'are')} captured.`,
+    tickedSinceAsked: (demos) => `Not captured: ${counted(demos, 'demo', 'demos')} ticked while DoD Studio was getting the batch ready. Start another batch for ${plural(demos, 'it', 'them')}.`,
     CLIP_TAKEN_BACK: 'Capture not started: what it was to capture was marked Skip or taken out of the project.',
     DEMO_OF_ONE_MISSING: "Capture not started: this clip's demo is missing. Use its row's Locate… button in Demos.",
     DEMOS_MISSING_NOT_STARTED: "Capture not started: a demo with picked highlights is missing. Use its row's Locate… button, or untick its highlights.",

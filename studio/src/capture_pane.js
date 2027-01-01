@@ -29,7 +29,7 @@ import { captureRateOf } from './take_record.js';
 import { effectiveAgrFps } from './agr_rate.js';
 import { STRINGS } from './strings.js';
 import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText, checkChangedProject, dispatches, pointAtQueue } from './capture_pane_logic.js';
-import { askedAbout, isSameProject, leaveOutTakenBack } from './capture_taken_back.js';
+import { askedAbout, isSameProject, leaveOutTakenBack, noteAsked } from './capture_taken_back.js';
 import { notify, isNotificationEnabled } from './os_notifications.js';
 import { numberField } from './number_field.js';
 import { requestFinishClips, finishSummary, keepRenderSettings } from './finish_clips.js';
@@ -1378,7 +1378,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       const tickedOf = (s) => (s.currentScannedDemos || []).filter((d) => (d.streaks || []).some(isPicked));
       const ticked = tickedOf(state);
       if (!ticked.length) return stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
-      const queuedThen = new Set(state.currentScannedDemos);
+      const asked = noteAsked(ticked);
       let picked = leaveOutDemosWithNoMap(ticked);
       if (!picked.length) return stopWith(STRINGS.NO_MAP_DEMOS.NOT_STARTED);
       let pickedPaths = picked.map((d) => d.path);
@@ -1408,8 +1408,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
           stopWith(line);
           return;
         }
-        const tickedNow = askedAbout(tickedOf(state), ticked, queuedThen);
-        if (!tickedNow.length) return stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
+        const { tickedNow, since } = askedAbout(tickedOf(state), asked, state.currentScannedDemos);
+        if (!tickedNow.length) return stopWith(since ?? STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
+        if (since) showToast(since, 'warning');
         picked = leaveOutDemosWithNoMap(tickedNow, { named: ticked });
         if (!picked.length) return stopWith(STRINGS.NO_MAP_DEMOS.NOT_STARTED);
         pickedPaths = picked.map((d) => d.path);

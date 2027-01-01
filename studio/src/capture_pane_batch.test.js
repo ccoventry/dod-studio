@@ -116,6 +116,7 @@ describe('a demo whose row was swapped while its batch ran', () => {
       getDemos: () => demos, removeDemo: (demo) => { demos = demos.filter((d) => d !== demo); },
       scan: async (_paths, { onAdded }) => {
         await scanned();
+        if (demos.some((d) => d.path === PIECE)) return { ok: true, cancelled: false, added: [] };
         demos.push({ path: PIECE, name: 'two_maps_map1.dem', map_name: 'dod_anzio', streaks: [highlight({ status: undefined })] });
         onAdded([PIECE]);
         return { ok: true, cancelled: false, added: [PIECE] };
@@ -169,6 +170,27 @@ describe('a demo whose row was swapped while its batch ran', () => {
     await send('capture_status', { running: true, stage: 'capturing', index: 0, total: 1, status: 'Capturing' });
     await endBatch();
     expectPieceCaptured();
+  });
+
+  it('split or repaired while the question on cut-off demos is open, into a row that was there before: captured', async () => {
+    const OTHER = 'C:\\demos\\other.dem';
+    const demoAt = (path, selected) => ({ path, name: path, map_name: 'dod_anzio', streaks: [highlight({ selected, source_demo: path, status: undefined })] });
+    for (const [way, others] of [['split', []], ['split', [OTHER]], ['repair', [OTHER]]]) {
+      demos = [demoAt(DEMO, true), demoAt(PIECE, false), ...others.map((path) => demoAt(path, true))];
+      confirmCutOffDemos.mockImplementationOnce(async () => {
+        const [old, piece] = demos;
+        await splitDemo();
+        // Its scan finds the row that is there already.
+        expect(demos).toContain(piece);
+        return way === 'split' ? { go: true, repaired: new Map() } : { go: true, tried: true, repaired: new Map([[old.path, piece]]) };
+      });
+      showToast.mockClear();
+      await start.click();
+      expect(sentPayload()?.streaks.map((s) => s.source_demo).sort()).toEqual([PIECE, ...others].sort());
+      expect(showToast.mock.calls.flat().join()).not.toContain('Not captured');
+      await send('capture_status', { running: false, cancelled: true });
+      ipc.calls = [];
+    }
   });
 
   it('split while Steam signs in: the file that was checked is captured, and the piece marked', async () => {
@@ -416,6 +438,7 @@ describe('what is taken back while Steam signs in', () => {
     });
     await start.click();
     expect(sentPayload().streaks).toEqual([second]);
+    expect(showToast.mock.calls.flat().join()).toContain('Not captured: 1 demo ticked while');
     await send('capture_status', { running: false, cancelled: true });
     ipc.calls = [];
     steam.signIn = vi.fn();
@@ -433,6 +456,32 @@ describe('what is taken back while Steam signs in', () => {
       expect(page['#batch-status'].textContent).toContain(said);
       expect(steam.signIn).not.toHaveBeenCalled();
     }
+  });
+
+  it('with that question open and a demo gone: another highlight of a demo asked about goes, and a batch with only ones ticked since says why not', async () => {
+    const [, second] = two();
+    const late = highlight({ selected: false, source_demo: OTHER, kills: [[9, 9, 'K98'], [10, 10, 'K98']] });
+    demos[1].streaks.push(late);
+    confirmCutOffDemos.mockImplementationOnce(async () => {
+      Object.assign(second, { selected: false });
+      late.selected = true;
+      demos = demos.slice(1);
+      return { go: true, repaired: new Map() };
+    });
+    await start.click();
+    expect(sentPayload().streaks).toEqual([late]);
+    await send('capture_status', { running: false, cancelled: true });
+    ipc.calls = [];
+    two();
+    demos[1].streaks[0].selected = false;
+    confirmCutOffDemos.mockImplementationOnce(async () => {
+      demos[1].streaks[0].selected = true;
+      demos = demos.slice(1);
+      return { go: true, repaired: new Map() };
+    });
+    await start.click();
+    expect(ipc.calls.some(([name]) => name === 'start_capture_batch')).toBe(false);
+    expect(page['#batch-status'].textContent).toContain('Not captured: 1 demo ticked while');
   });
 
   it('while the question on map versions is open is left out too, and a line in the log counts it', async () => {
