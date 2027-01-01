@@ -103,6 +103,22 @@ test('a menu whose button was under a message opens with no scroll after the pre
   await expect(menuItem(page, 'Show in Demos')).toBeVisible();
 });
 
+test('the Menu key on a clip opens its menu on the first item, a right click on none', async ({ page }) => {
+  await bootClips(page);
+  const clip = row(page, 'Garand');
+  await clip.scrollIntoViewIfNeeded();
+  const open = clip.locator('.clip-open');
+  await open.focus();
+  // The event the Menu key raises, which a test's own key press does not.
+  await open.evaluate((el) => el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 0, clientX: 300, clientY: 300 })));
+  await expect(page.locator('.context-menu-item').first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(open).toBeFocused();
+  await clip.click({ button: 'right' });
+  await expect(page.locator('.context-menu')).toBeVisible();
+  await expect(page.locator('.context-menu-item').first()).not.toBeFocused();
+});
+
 /** Picks `name` in the ⋯ menu of the clip that holds `text`. */
 async function pick(page, text, name) {
   await openMenu(row(page, text));

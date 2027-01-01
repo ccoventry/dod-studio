@@ -44,7 +44,8 @@ export function createClipsTable(list, { details, same, onTick, onAction, onMenu
       action: (id) => onAction(entry.clip, id),
       menu(toggle, e) {
         const box = toggle?.getBoundingClientRect();
-        onMenu(entry.clip, { at: box ? { x: box.left, y: box.bottom + 4 } : { x: e.clientX, y: e.clientY }, byKey: !!toggle && e.detail === 0 });
+        // The Menu key's own event has no right button.
+        onMenu(entry.clip, { at: box ? { x: box.left, y: box.bottom + 4 } : { x: e.clientX, y: e.clientY }, byKey: toggle ? e.detail === 0 : e.button !== 2 });
       },
     };
   }

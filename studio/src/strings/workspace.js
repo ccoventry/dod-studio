@@ -662,6 +662,7 @@ export const WORKSPACE_STRINGS = {
     previewPartToast: (name) => `Previewing ${name}, one part of the group.`,
     previewPartLog: (name, count) => `[demo groups] Launch Preview plays one part of a ${count}-part group: ${name}`,
     // Right-click menu items on a queue row, and on a group's row.
+    MENU_REVIEW: 'Review this half',
     MENU_UNGROUP: 'Ungroup this half',
     MENU_GROUP: 'Group the parts of this half',
     MENU_REMOVE_GROUP: 'Remove all parts from Queue',

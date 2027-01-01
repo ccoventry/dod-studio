@@ -20,6 +20,7 @@
 import { logFrontendEvent } from './ipc_bridge.js';
 import { setDemoGroupBadge, setQueueGroups, removeQueuedDemo } from './master_pane.js';
 import { createContextMenu } from './context_menu.js';
+import { copyOfDemo, createDemoFileActions } from './demo_menu_actions.js';
 import { isDemoTracked } from './take_index.js';
 import { busyRemoveText, demoJobOf } from './queue_demo_jobs.js';
 import { themedConfirm } from './themed_confirm.js';
@@ -44,6 +45,8 @@ function namesOf(demos) {
  * each match grouping's answer, `replacePart(gone, replacement)` for a part
  * another copy or its repaired demo stands in for, and `menuActions(demo)` for a queue row's
  * right-click menu (`{ group, ungroup }`, each a function or null).
+ * `startReview(paths, opts)` (review_mode.js) and `ensureDemoFiles(demos)`
+ * (demo_file_recheck.js) are for the half's own right-click menu.
  * `isQuiet()` holds the question back while Rescan Recent Sessions opens
  * projects in the background (#1663): it would flash up and vanish with each
  * session the user isn't looking at. The session it reopens asks again.
@@ -51,8 +54,11 @@ function namesOf(demos) {
  * about, `answer(set, DECISION.GROUPED | DECISION.NEVER | null)` records the
  * reply (null is Not now).
  */
-export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = () => false }) {
+export function createDemoGroups({
+  getDemos, markDirty, renderQueue, isQuiet = () => false, startReview = () => {}, ensureDemoFiles = async () => true,
+}) {
   const W = STRINGS.DEMO_GROUPS;
+  const file = createDemoFileActions(ensureDemoFiles);
   let decisions = [];
   // The sets the last grouping found among the queued demos.
   let found = [];
@@ -93,10 +99,18 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
     },
     ungroup: (view) => ungroup(view.parts[0]),
     openMenu: (view, { at, row, fromKeyboard }) => {
+      // A half's folder is its first part's, or the next one's while that is missing.
+      const here = view.parts.find((d) => !d.missing);
+      const gone = !here && STRINGS.CONTEXT_MENU.DEMO_MISSING;
       row.classList.add('context-target');
       menu.open({
         at,
         items: [
+          { label: W.MENU_REVIEW, disabled: gone, onSelect: () => reviewHalf(view) },
+          { separator: true },
+          { label: STRINGS.CONTEXT_MENU.OPEN_FOLDER, disabled: gone, onSelect: () => file.openFolder(here) },
+          { label: STRINGS.CONTEXT_MENU.COPY_NAME, title: view.parts[0].name, onSelect: () => copyOfDemo(view.parts[0].name || '', STRINGS.CONTEXT_MENU.WHAT_NAME, view.parts[0]) },
+          { separator: true },
           { label: W.MENU_UNGROUP, onSelect: () => ungroup(view.parts[0]) },
           { separator: true },
           { label: W.MENU_REMOVE_GROUP, onSelect: () => removeGroup(view), danger: true },
@@ -108,6 +122,11 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
     },
   });
   setDetailGroupParts(viewOf);
+
+  /** Every part's highlights, as the demo row's own Review does one demo's. */
+  function reviewHalf(view) {
+    startReview(view.parts.map((d) => d.path), { covers: document.querySelector('#review-covers-select')?.value });
+  }
 
   /** Whether a part has a Split or Repair running, with a toast saying so. */
   function refuseBusyGroup(view) {
