@@ -6,6 +6,37 @@
 use native::utils::plural::{counted, plural};
 use std::fmt::Display;
 
+// ── batch_marks.rs ───────────────────────────────────────────────────────
+
+/// A batch that was dealt with, but whose marks never reached the project.
+pub fn marks_never_saved(session: impl Display) -> String {
+    format!(
+        "[batch-marks] session {session}: the marks on what it captured were never saved in its project; making them again"
+    )
+}
+
+/// The same, with its project on a drive that isn't there.
+pub fn marks_wait_for_project(session: impl Display, folder: impl Display) -> String {
+    format!(
+        "[batch-marks] session {session}: its marks were never saved, and its project's folder {folder} is not there now; a later start makes them"
+    )
+}
+
+/// Verdicts of another DoD Studio version.
+pub fn verdicts_not_read(session: impl Display, clips: usize) -> String {
+    format!(
+        "[batch-marks] session {session}: this version can't read what was found of {}",
+        counted(clips, "clip", "clips")
+    )
+}
+
+/// The manifest that says a batch's marks are saved could not be written.
+pub fn marks_saved_not_noted(session: impl Display, err: impl Display) -> String {
+    format!(
+        "[batch-marks] session {session}: could not note that its marks are saved, so the next start makes them again: {err}"
+    )
+}
+
 // ── catch_up_takes.rs ────────────────────────────────────────────────────
 
 /// The game's console log holds no run of the batch.

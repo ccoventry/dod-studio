@@ -25,6 +25,8 @@ const closingFlag = vi.hoisted(() => {
 vi.mock('./toast.js', () => closingFlag);
 const ipc = vi.hoisted(() => ({ logFrontendEvent: vi.fn(), drainFrontendLog: vi.fn(async () => {}), stopTakingOpenFiles: vi.fn(async () => {}), takeOpenFilesAgain: vi.fn(async () => {}) }));
 vi.mock('./ipc_bridge.js', () => ipc);
+const marks = vi.hoisted(() => ({ projectLeft: vi.fn(async () => {}) }));
+vi.mock('./batch_marks.js', () => marks);
 
 const { startCloseGuard } = await import('./close_guard.js');
 const { batchSerial, bumpBatchSerial } = await import('./batch_serial.js');
@@ -60,6 +62,23 @@ describe('close guard (#1747)', () => {
     await closeHandler({ preventDefault: () => {} });
     expect(destroy).not.toHaveBeenCalled();
     expect(app.persistAppSettings).not.toHaveBeenCalled();
+  });
+
+  it("gives up a batch's unsaved marks only as Studio goes, and waits for that", async () => {
+    marks.projectLeft.mockClear();
+    destroy.mockClear();
+    guard({ requestUnsavedChangesConfirmation: vi.fn(async () => false) });
+    await closeHandler({ preventDefault: () => {} });
+    let fail = true;
+    guard({ persistAppSettings: vi.fn(async () => ({ failed: fail, error: 'disk full' })) });
+    await closeHandler({ preventDefault: () => {} });
+    expect(marks.projectLeft).not.toHaveBeenCalled();
+
+    fail = false;
+    marks.projectLeft.mockImplementationOnce(async () => { expect(destroy).not.toHaveBeenCalled(); });
+    await closeHandler({ preventDefault: () => {} });
+    expect(marks.projectLeft).toHaveBeenCalledTimes(1);
+    expect(destroy).toHaveBeenCalledTimes(1);
   });
 
   it('stops taking files from Explorer once closing is decided, before saving (#2080)', async () => {

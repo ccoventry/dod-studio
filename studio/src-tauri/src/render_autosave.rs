@@ -293,14 +293,10 @@ pub(super) fn save_autosave_to(path: &Path, session: &RenderSessionData) {
     let Ok(json) = serde_json::to_string_pretty(session) else {
         return;
     };
-    // Through a temp file and a rename: the file is rewritten at every Start,
-    // Retry and finish now, and a crash mid-write must not leave a cut-off
-    // file that the recovery check reads as no file at all (#1690).
-    let mut temp = path.as_os_str().to_owned();
-    temp.push(".tmp");
-    let temp = PathBuf::from(temp);
-    if let Err(e) = std::fs::write(&temp, json).and_then(|_| std::fs::rename(&temp, path)) {
-        let _ = std::fs::remove_file(&temp);
+    // Whole or not at all: the file is rewritten at every Start, Retry and
+    // finish now, and neither a crash mid-write (#1690) nor a power cut just
+    // after one may leave a file that the recovery check can't read.
+    if let Err(e) = crate::file_replace::replace(path, &json) {
         log_markdown(&crate::messages::render::autosave_write_failed(e));
     }
 }
@@ -366,8 +362,14 @@ impl RenderManager {
             log_markdown(crate::messages::render::RECOVERY_NOT_OFFERED);
             return None;
         }
-        let json = std::fs::read_to_string(path).ok()?;
-        let session: RenderSessionData = serde_json::from_str(&json).ok()?;
+        let session = read_autosave(path)
+            .inspect_err(|e| {
+                // Otherwise no offer would look the same as no batch.
+                if path.exists() {
+                    log_markdown(&crate::messages::render::recovery_unreadable(e));
+                }
+            })
+            .ok()?;
         recovery_summary(session)
     }
 }

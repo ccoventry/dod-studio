@@ -417,7 +417,8 @@ describe('createBatchCatchUp', () => {
   it('offers the clips the newest unfinished batch never got to, once', async () => {
     const d = demos();
     const resume = fakeResume();
-    const done = { ...batch(d, { session_id: 'session_y' }), blocks: batch(d).blocks.map((b) => ({ ...b, captured: true })) };
+    // Another highlight's: a clip this one had captured would be offered no more.
+    const done = batch(d, { session_id: 'session_y', streak_uids: [uid('a.dem', d[0].streaks[2])], blocks: [{ take_key: 'session_y/chain_01_b0', captured: true, source_streak_indices: [0] }] });
     const c = createBatchCatchUp({ resume, getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io: fakeIo() });
     const unfinished = batch(d);
     await c.applyBatches([unfinished, done]);

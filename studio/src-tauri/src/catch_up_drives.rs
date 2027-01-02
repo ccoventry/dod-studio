@@ -18,6 +18,8 @@ pub(crate) struct OutOfReach {
     /// Whether each clip waits, in the order given.
     pub(crate) waits: Vec<bool>,
     pub(crate) folders: Vec<PathBuf>,
+    /// Whether the project's own folder is one of them: no clip can be marked.
+    pub(crate) project_away: bool,
 }
 
 /// The clips of `blocks` with no take, in a capture folder whose drive isn't
@@ -60,7 +62,11 @@ fn out_of_reach_of<'a>(
             away || project_away.is_some()
         })
         .collect();
-    OutOfReach { waits, folders }
+    OutOfReach {
+        project_away: project_away.is_some(),
+        waits,
+        folders,
+    }
 }
 
 #[cfg(test)]

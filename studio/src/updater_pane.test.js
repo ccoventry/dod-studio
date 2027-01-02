@@ -28,6 +28,8 @@ vi.mock('./plain_window.js', () => ({ createPlainWindow: () => ({ open: vi.fn() 
 vi.mock('./toast.js', () => toast);
 const { isSavingProject } = vi.hoisted(() => ({ isSavingProject: vi.fn(() => false) }));
 vi.mock('./project_file_writes.js', () => ({ isSavingProject }));
+const { projectLeft } = vi.hoisted(() => ({ projectLeft: vi.fn(async () => {}) }));
+vi.mock('./batch_marks.js', () => ({ projectLeft }));
 
 const { initUpdater } = await import('./updater_pane.js');
 const { checkForUpdate, downloadUpdate, installUpdate, restartApp } = await import('./ipc_bridge.js');
@@ -76,6 +78,18 @@ afterEach(() => {
 });
 
 describe('Restart to Apply (#2206)', () => {
+  it("gives up a batch's unsaved marks once the questions are answered, before the restart", async () => {
+    projectLeft.mockClear();
+    prepareToQuit.mockResolvedValueOnce(false);
+    click('#restart-to-apply-btn');
+    await settled();
+    expect(projectLeft).not.toHaveBeenCalled();
+    prepareToQuit.mockResolvedValueOnce(true);
+    click('#restart-to-apply-btn');
+    await vi.waitFor(() => expect(restartApp).toHaveBeenCalledTimes(1));
+    expect(projectLeft.mock.invocationCallOrder[0]).toBeLessThan(restartApp.mock.invocationCallOrder[0]);
+  });
+
   it('restarts only once the steps before quitting are done', async () => {
     let finish;
     prepareToQuit.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
@@ -164,6 +178,18 @@ describe('Download & Install (#2206)', () => {
     answer(true);
     await vi.waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(1));
     expect(prepareToQuit).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up a batch's unsaved marks only once nothing can stop the install", async () => {
+    projectLeft.mockClear();
+    prepareToQuit.mockResolvedValueOnce(false);
+    click('#download-install-update-btn');
+    await vi.waitFor(() => expect(status()).toBe(STRINGS.UPDATE_MODAL.STATUS_DOWNLOADED_NOT_INSTALLED));
+    expect(projectLeft).not.toHaveBeenCalled();
+    prepareToQuit.mockResolvedValueOnce(true);
+    click('#download-install-update-btn');
+    await vi.waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(1));
+    expect(projectLeft).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the download and installs nothing when the user cancels, until the next press', async () => {

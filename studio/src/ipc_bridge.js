@@ -1911,6 +1911,27 @@ export async function setBatchProject(path) {
     });
 }
 
+/** The marks of the batches `sessionIds` are in their project's file, or the
+ *  user chose not to save them: the next start doesn't make them again. */
+export async function batchMarksSaved(sessionIds) {
+  return invoke("batch_marks_saved", { sessionIds })
+    .catch((err) => {
+      console.error("IPC Execution Error (batch_marks_saved):", err);
+      logFrontendEvent(STRINGS.BATCH_CATCH_UP.marksNotNotedLog(err));
+    });
+}
+
+/** The batches whose marks never reached the project file at `projectPath`,
+ *  as catchUpUnwatchedBatches gives them. */
+export async function unsavedBatchMarks(projectPath) {
+  return invoke("unsaved_batch_marks", { projectPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (unsaved_batch_marks):", err);
+      logFrontendEvent(STRINGS.BATCH_CATCH_UP.unsavedNotReadLog(err));
+      return [];
+    });
+}
+
 /** Where the running batch's start stands once it is no longer on its way
  *  to the game, or `timeoutMs` has passed (#545): 'preparing', 'pending',
  *  'sent', 'not_needed', 'needs_studio' (an OBS batch, at once: it can't go
@@ -2332,10 +2353,13 @@ export async function overviewScreenHeight() {
     });
 }
 
+/** `{ edits, set_aside }`: the map's edits, and where a file of them that
+ *  can't be read was put. Throws when the file is there and can't be opened. */
 export async function overviewLoadEdits(map, install) {
   return invoke("overview_load_edits", { map, install })
     .catch((err) => {
       console.error("IPC Execution Error (overview_load_edits):", err);
+      showToast(STRINGS.OVERVIEWS.editsNotOpened(map, err), 'error');
       throw err;
     });
 }

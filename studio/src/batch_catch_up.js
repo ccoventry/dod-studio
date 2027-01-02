@@ -30,16 +30,23 @@
 // Where its captured highlights are marked, in the open queue or in the file,
 // they are also unticked (batch_untick.js), as at the end of a watched one.
 //
+// A batch that was dealt with but whose marks never reached the project's file
+// comes back too (`marks_lost`, batch_marks.rs): Studio crashed, or the PC
+// restarted, before the save, or the file could not be written. Those marks
+// are made as any batch's, with words of their own, and nothing is said when
+// the project turns out to have them. What came of each batch's marks goes back
+// to the backend (batch_marks.js), so they aren't made once more.
+//
 // The new look shows the wait for the game and what came of the batch as it does a
 // watched one's: onGameWait() for its Clips page, batch_results.js for its Last Batch.
 
 import { listen } from '@tauri-apps/api/event';
-import { catchUpUnwatchedBatches, checkWaitingClips, filesExist, logFrontendEvent, readProjectFile, writeTextFile } from './ipc_bridge.js';
+import { catchUpUnwatchedBatches, checkWaitingClips, filesExist, logFrontendEvent, readProjectFile, unsavedBatchMarks, writeTextFile } from './ipc_bridge.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { streakUid, recordTake, setVerifiedStatus } from './take_index.js';
 import { noteCapturedRange } from './captured_range.js';
 import { captureOf, captureRateOf, attachCaptures, capturesToSave } from './take_record.js';
-import { openProjectText, buildProjectFile, changeProjectFile } from './project_file.js';
+import { isProjectData, openProjectText, buildProjectFile, changeProjectFile } from './project_file.js';
 import { updateSummary } from './project_migrations.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
@@ -50,6 +57,7 @@ import { createForgetClips } from './catch_up_forget.js';
 import { batchCaughtUp } from './batch_results.js';
 import { clipsLeftToRender } from './catch_up_renders.js';
 import { allHighlights } from './set_aside.js';
+import { batchMarkedInProject, settleBatchMarks, watchOpenedProjects } from './batch_marks.js';
 
 /** The event the backend sends once a running game has closed. */
 const CATCH_UP_EVENT = 'batch_catch_up';
@@ -210,6 +218,15 @@ export function applyCaughtUpBatch(batch, demos, takeIndex) {
   return { captured, total, marked, markedRendered, noVideo, wrongSize, obsSalvaged, obsStateUnreadable, changed: changed || marked > 0 };
 }
 
+/** `unfinished` less the missed clips whose highlights a later one of `batches`
+ *  captured: those aren't offered again. */
+function withoutCapturedLater({ batch, result }, batches) {
+  const captured = new Set(batches.slice(batches.indexOf(batch) + 1).flatMap((one) => capturedTakes(one).flatMap((take) => take.uids)));
+  const uidsOf = (block) => (block.source_streak_indices || []).map((i) => batch.streak_uids?.[i]);
+  const blocks = batch.blocks.filter((block) => block.captured || !uidsOf(block).length || !uidsOf(block).every((uid) => captured.has(uid)));
+  return { batch: { ...batch, blocks }, result: { ...result, total: result.total - (batch.blocks.length - blocks.length) } };
+}
+
 /** How many of `batch`'s takes have video that stops well before its end (#1105). */
 function stoppedEarly(batch) {
   return (batch.blocks || []).filter((block) => block.short_take && !block.captured).length;
@@ -228,6 +245,8 @@ function toastKind(batch, result) {
 function caughtUpText(batch, result, left) {
   const S = STRINGS.BATCH_CATCH_UP;
   const { unchecked = 0, others_checked: othersChecked } = batch;
+  // Studio watched it and said then how each clip went.
+  if (batch.watched) return result.marked > 0 || result.changed ? S.marksMade(result.marked, result.markedRendered) : S.marksNotMade;
   return S.caughtUp(result.captured, result.total, result.marked, result.markedRendered)
     + (left?.clips > 0 ? S.toRender(left.clips, left.copy) : '')
     + (stoppedEarly(batch) > 0 ? S.stoppedEarly(stoppedEarly(batch)) : '')
@@ -250,6 +269,9 @@ const defaultIo = {
   log: logFrontendEvent,
   showResult: batchCaughtUp,
   toRender: clipsLeftToRender,
+  markedInProject: batchMarkedInProject,
+  settleMarks: settleBatchMarks,
+  unsavedMarks: unsavedBatchMarks,
   wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
 };
 
@@ -279,17 +301,23 @@ export function createBatchCatchUp({
   resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture: (one) => startRest(() => startCapture(one)), isCaptureBusy, io: resumeIo }),
   forgetIo,
 }) {
+  // Batches whose marks are being made or were made in this Studio. Opening a
+  // project asks for those it lacks, which at a start are the ones in hand.
+  const inHand = new Set();
   const waitingClips = createForgetClips({ toast: io.toast, lookAgain, ...forgetIo });
 
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
   async function applyToProjectFile(batch, path) {
+    let isProject = true;
     try {
       let data;
       let result;
       let ticks;
       const raised = await changeProjectFile(path, (text) => {
+        isProject = false; // until it reads as one
         const opened = openProjectText(text);
         ({ data } = opened);
+        isProject = isProjectData(data);
         data.takeIndex = data.takeIndex || {};
         attachCaptures(data.takeIndex, data.takeCaptures);
         result = applyCaughtUpBatch(batch, data.demos || [], data.takeIndex);
@@ -310,11 +338,24 @@ export function createBatchCatchUp({
       const summary = await updateSummary(data.demos, data.takeIndex);
       return { result, note: `${note} ${STRINGS.PROJECT_FILE.updatedToast(summary, raised.backup)}` };
     } catch (err) {
+      // A project that is gone, or a file that holds none, never takes the marks.
+      const triesAgain = isProject && await fileIsThere(path);
       return {
         result: applyCaughtUpBatch(batch, [], {}),
-        note: ` ${STRINGS.BATCH_CATCH_UP.projectNotUpdated(fileNameOf(path) || path, err?.message || err)}`,
+        note: ` ${STRINGS.BATCH_CATCH_UP.projectNotUpdated(fileNameOf(path) || path, err?.message || err)}${triesAgain ? ` ${STRINGS.BATCH_CATCH_UP.TRIES_AGAIN}` : ''}`,
         failed: true,
+        triesAgain,
       };
+    }
+  }
+
+  /** Whether the file at `path` exists; one that can't be looked at may. */
+  async function fileIsThere(path) {
+    try {
+      const [there] = await io.exists([path]);
+      return there !== false;
+    } catch {
+      return true;
     }
   }
 
@@ -338,8 +379,18 @@ export function createBatchCatchUp({
     else io.toast(text, kind);
   }
 
+  /** For a batch made again that turned out to be in the project: its save had
+   *  ended, and only the word that it did was lost. No news for the user. */
+  function alreadyMarked(result) {
+    logLine(STRINGS.BATCH_CATCH_UP.MARKS_ALREADY_THERE_LOG);
+    return result;
+  }
+
   /** Toasts what applyToProjectFile() did. Resolves what applyBatch() does. */
-  async function reportFile(batch, { result, note, failed, otherVersion = false }) {
+  async function reportFile(batch, { result, note, failed, triesAgain = false, otherVersion = false }) {
+    if (triesAgain) inHand.delete(batch.session_id);
+    else io.settleMarks?.([batch.session_id]);
+    if (batch.marks_lost && !failed && !result.changed) return alreadyMarked(result);
     const warns = otherVersion && toastKind(batch, result) !== 'error';
     await tell(batch, result, note, failed ? 'error' : warns ? 'warning' : undefined, otherVersion);
     return failed ? null : result;
@@ -388,6 +439,8 @@ export function createBatchCatchUp({
     }, { madeChange: (marks) => !!marks?.changed });
     if (!result) return applyBatch(batch, inFile);
     if (inFile && !result.changed) return reportFile(batch, inFile);
+    io.markedInProject?.(batch.session_id);
+    if (batch.marks_lost && !result.changed) return alreadyMarked(result);
     let note = '';
     if (saved) note = ` ${STRINGS.BATCH_CATCH_UP.SAVED_OPEN_PROJECT}`;
     else if (!result.changed) note = ` ${STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK}`;
@@ -404,20 +457,26 @@ export function createBatchCatchUp({
   /** Marks every batch, says which clips wait for a drive, then offers to
    *  capture what the newest one with clips missing never got to: one message
    *  and one question, not one per batch. */
-  async function applyBatches(batches) {
+  async function applyBatches(found) {
+    const batches = (found || []).filter((batch) => !batch.marks_lost || !inHand.has(batch.session_id));
+    batches.filter((batch) => batch.blocks?.length).forEach((batch) => inHand.add(batch.session_id));
     applying += 1;
     try {
       let unfinished = null;
-      for (const batch of batches || []) {
+      for (const batch of batches) {
         // All its clips wait for their drive: nothing to mark, and neither
         // missing (Last Batch) nor to be captured again.
         if (batch.unchecked > 0 && !batch.blocks?.length) continue;
         const result = await applyBatch(batch);
         io.showResult?.(batch, getDemos());
-        if (result && result.captured < result.total) unfinished = { batch, result };
+        // One Studio watched had its own word on the clips it left out.
+        if (result && result.captured < result.total && !batch.watched) unfinished = { batch, result };
       }
-      waitingClips.tell((batches || []).filter((batch) => batch.unchecked > 0));
-      if (unfinished) await resume.offer(unfinished.batch, unfinished.result);
+      waitingClips.tell(batches.filter((batch) => batch.unchecked > 0));
+      if (unfinished) {
+        const { batch, result } = withoutCapturedLater(unfinished, batches);
+        if (result.captured < result.total) await resume.offer(batch, result);
+      }
     } finally {
       applying -= 1;
     }
@@ -432,9 +491,12 @@ export function createBatchCatchUp({
     // A drive that sleeps takes seconds.
     const looking = io.toast(STRINGS.BATCH_CATCH_UP.LOOKING_AGAIN, 'info', 0, { sticky: true });
     try {
-      const batches = await io.checkAgain(waiting.map((batch) => batch.session_id));
+      // The clips an earlier start checked come along (`earlier`): with no
+      // other, their marks are made already, and no drive is back.
+      const batches = (await io.checkAgain(waiting.map((batch) => batch.session_id)))
+        .map((batch) => (batch.earlier > 0 && batch.earlier === batch.blocks.length ? { ...batch, blocks: [], earlier: 0 } : batch));
       looking?.remove();
-      const found = batches.reduce((n, batch) => n + (batch.blocks?.length || 0), 0);
+      const found = batches.reduce((n, batch) => n + (batch.blocks?.length || 0) - (batch.earlier || 0), 0);
       if (found === 0) return batches.filter((batch) => batch.unchecked > 0);
       io.toast(STRINGS.BATCH_CATCH_UP.driveBack(found), 'info', DRIVE_BACK_TOAST_MS);
       await applyBatches(batches);
@@ -445,9 +507,16 @@ export function createBatchCatchUp({
     }
   }
 
+  /** Makes the marks that the project just opened still lacks. */
+  async function markOpenedProject(path) {
+    const batches = await io.unsavedMarks(path);
+    if (batches?.length > 0) await applyBatches(batches);
+  }
+
   /** Run once at startup, before any batch of this Studio's own. */
   async function start() {
     applying += 1;
+    watchOpenedProjects(markOpenedProject);
     // Listening before asking: the game can close between the backend's look
     // and its reply, so the event may come first, and then there is nothing
     // left to wait for.
