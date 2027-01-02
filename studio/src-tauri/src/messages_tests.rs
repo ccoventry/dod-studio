@@ -307,7 +307,7 @@ fn settings_manager_messages_match_their_original_inline_text() {
 fn lower_crate_errors_name_the_action_then_the_cause() {
     assert_eq!(
         failed_to_copy_demos_for_batch("no room on D:"),
-        "Failed to copy the demos for the batch: no room on D:"
+        "the demos couldn't be copied beside the game: no room on D:"
     );
     assert_eq!(
         failed_to_set_blender_exe("not found"),

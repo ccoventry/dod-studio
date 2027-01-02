@@ -94,7 +94,7 @@ const promptAt = (el) => (el.classList?.contains('over-question') ? '1110' : '10
 globalThis.getComputedStyle = (el) => ({ zIndex: el.zIndex ?? (el === confirmModal ? '1100' : promptAt(el)) });
 const { initThemedConfirm, isThemedConfirmOpen, themedConfirm } = await import('./themed_confirm.js');
 const { createProjectSession } = await import('./project_session.js');
-const { focusableFromCode, takeDialogFocus, returnDialogFocus } = await import('./dialog_focus.js');
+const { closeOnEscape, closeOnEscapeWhileOpen, focusableFromCode, takeDialogFocus, returnDialogFocus } = await import('./dialog_focus.js');
 initThemedConfirm();
 const session = createProjectSession({ getDemos: () => [] });
 
@@ -231,6 +231,30 @@ describe('the keyboard focus when a dialog closes', () => {
     expect(document.activeElement).toBe(save);
   });
 
+  it('goes to the prompt beneath when the button there that opened it is disabled or gone', () => {
+    for (const lose of [() => { save.disabled = true; }, () => { save.isConnected = false; }]) {
+      session.requestUnsavedChangesConfirmation();
+      save.focus();
+      themedConfirm('Save a copy instead?');
+      lose();
+      cancel.fire('click');
+      expect(document.activeElement).toBe(unsavedBox);
+      save.disabled = false;
+      save.isConnected = true;
+      cancelClose.fire('click');
+    }
+  });
+
+  it('goes to the control drawn again in the prompt beneath, in place of the one that opened it (#2273)', () => {
+    session.requestUnsavedChangesConfirmation();
+    save.focus();
+    themedConfirm('Save a copy instead?', { returnTo: () => discard });
+    save.isConnected = false;
+    cancel.fire('click');
+    expect(document.activeElement).toBe(discard);
+    save.isConnected = true;
+  });
+
   it('is not sent to a control that has gone or is hidden', () => {
     for (const hide of [() => { pageButton.isConnected = false; }, () => { pageButton.style.display = 'none'; }]) {
       themedConfirm('Remove the demo?');
@@ -271,6 +295,85 @@ describe('the keyboard focus when a dialog closes', () => {
     expect(stopPropagation).toHaveBeenCalled();
     key('keyup', 'Escape');
     expect(key('keydown', 'Escape')).toBe(false);
+    expect(windowListeners).toEqual([]);
+  });
+});
+
+describe('a press beside a question (#2273)', () => {
+  const press = (target) => key('mousedown', undefined, { target });
+
+  it('on the dark area leaves the focus on its button', () => {
+    themedConfirm('Capture the rest?');
+    expect(press(confirmModal)).toBe(true);
+    // In the box the browser's own rules hold: a text box takes the focus.
+    expect(press(ok)).toBe(false);
+    expect(press(confirmBox)).toBe(false);
+    cancel.fire('click');
+    expect(press(confirmModal)).toBe(false);
+  });
+});
+
+// What's new, Report a problem, Find by Player, Take pictures and the running game question.
+describe('Esc in a window with a Close button (#2273)', () => {
+  const [low, high] = ['1000', '1000'].map((zIndex) => Object.assign(fakeElement({ box: fakeElement() }), { zIndex }));
+  low.compareDocumentPosition = () => 4; // `high` follows it in the page
+  high.compareDocumentPosition = () => 2;
+  const closed = [];
+  let listeners = [];
+  const esc = (extra = {}) => {
+    let stopped = false;
+    const e = { key: 'Escape', repeat: false, defaultPrevented: false, stopImmediatePropagation: () => { stopped = true; }, ...extra };
+    for (const fn of listeners) if (!stopped) fn(e);
+  };
+
+  beforeEach(() => {
+    closed.length = 0;
+    listeners = [];
+    document.addEventListener = (type, fn) => listeners.push(fn);
+    document.querySelectorAll = () => [low, high, confirmModal];
+    for (const [name, modal] of Object.entries({ high, low })) {
+      modal.style.display = 'flex';
+      closeOnEscape(modal, () => {
+        modal.style.display = 'none';
+        closed.push(name);
+      });
+    }
+  });
+  afterEach(() => {
+    delete document.addEventListener;
+    delete document.querySelectorAll;
+  });
+
+  it('closes the one on top, one window a press', () => {
+    esc();
+    expect(closed).toEqual(['high']);
+    esc();
+    expect(closed).toEqual(['high', 'low']);
+    esc();
+    expect(closed).toEqual(['high', 'low']);
+  });
+
+  it('is not theirs under a question, held down, or taken by a control inside', () => {
+    themedConfirm('Delete 3 takes?');
+    esc();
+    cancel.fire('click');
+    esc({ repeat: true });
+    esc({ defaultPrevented: true });
+    expect(closed).toEqual([]);
+  });
+
+  it('is the key of a window made as it opens too, until it closes, and no window beneath hears it', () => {
+    const made = Object.assign(fakeElement({ box: fakeElement() }), { zIndex: '1001' });
+    document.querySelectorAll = () => [low, high, made];
+    const stop = closeOnEscapeWhileOpen(made, () => {
+      made.style.display = 'none';
+      closed.push('made');
+      stop();
+    });
+    const stopImmediatePropagation = vi.fn();
+    key('keydown', 'Escape', { stopImmediatePropagation });
+    expect(closed).toEqual(['made']);
+    expect(stopImmediatePropagation).toHaveBeenCalled();
     expect(windowListeners).toEqual([]);
   });
 });
@@ -390,6 +493,17 @@ describe('the keyboard focus when what opened a dialog is disabled or gone', () 
     expect(document.activeElement).toBe(fallback);
   });
 
+  it("a question goes back to the button that asked, greyed out before it and enabled after the answer (#2608)", () => {
+    pageButton.disabled = true;
+    document.activeElement = document.body;
+    themedConfirm('Close it and start again?', { returnTo: () => pageButton });
+    cancel.fire('click');
+    document.activeElement = document.body;
+    pageButton.disabled = false;
+    vi.advanceTimersByTime(100);
+    expect(document.activeElement).toBe(pageButton);
+  });
+
   it("goes to returnTo's first one on screen when the opener has gone", () => {
     const hidden = fakeElement();
     hidden.style.display = 'none';
@@ -473,6 +587,39 @@ describe('the keyboard focus when what opened a dialog is disabled or gone', () 
   });
 });
 
+// The windows of one layer lie in page order, whichever opened first.
+describe('a window that opens beneath another (#2273)', () => {
+  const [beneath, over] = [0, 1].map(() => {
+    const field = fakeElement();
+    return Object.assign(fakeElement({ box: fakeElement({ focusable: false }), controls: [field] }), { zIndex: '1000', field });
+  });
+  beneath.compareDocumentPosition = () => 4; // `over` follows it in the page
+  over.compareDocumentPosition = () => 2;
+
+  it('leaves the keyboard in the one on top, and gets it once that closes', () => {
+    takeDialogFocus(over, over.field);
+    takeDialogFocus(beneath);
+    expect(document.activeElement).toBe(over.field);
+    expect(key('keydown', 'Tab')).toBe(true);
+    expect(document.activeElement).toBe(over.field);
+    returnDialogFocus(over);
+    expect(document.activeElement).not.toBe(over.field);
+    expect(beneath.contains(document.activeElement)).toBe(true);
+    returnDialogFocus(beneath);
+  });
+
+  it('still gives the focus back to its own button once both have closed', () => {
+    const start = fakeElement();
+    const gone = Object.assign(fakeElement(), { isConnected: false });
+    document.activeElement = gone;
+    takeDialogFocus(over, over.field);
+    takeDialogFocus(beneath, null, { returnTo: () => start });
+    returnDialogFocus(over);
+    returnDialogFocus(beneath);
+    expect(document.activeElement).toBe(start);
+  });
+});
+
 describe('Tab with a dialog drawn over these that keeps its own', () => {
   it.each([['1200', false], ['1000', true]])('at z-index %s: taken by this one is %s', (zIndex, taken) => {
     themedConfirm('Delete 3 takes?');
@@ -482,8 +629,8 @@ describe('Tab with a dialog drawn over these that keeps its own', () => {
   });
 });
 
-// Report a problem and What's new never take the focus from code, and lie in
-// the same layer as Needs attention, over it.
+// Setup and the update window never take the focus from code, and lie in the
+// same layer as Needs attention, over it.
 describe('Tab with a plain window opened over a dialog (#2273)', () => {
   const tab = (shiftKey = false) => key('keydown', 'Tab', { shiftKey });
   const inDialog = fakeElement();
@@ -582,5 +729,16 @@ describe('what a screen reader is told', () => {
     const ids = [...box.matchAll(/aria-(?:labelledby|describedby)="([^"]+)"/g)].flatMap((m) => m[1].split(' '));
     expect(ids.length).toBeGreaterThan(1);
     for (const named of ids) expect(html).toContain(`id="${named}"`);
+  });
+
+  it.each([
+    'queue-attention-modal', 'find-by-player-modal', 'whats-new-modal', 'report-modal', 'process-detector-modal', 'take-sheet-modal',
+    'setting-values-modal', 'render-error-log-modal', 'update-modal',
+  ])('#%s is a dialog named by its heading (#2273)', (id) => {
+    const inside = html.split(`<div id="${id}"`)[1];
+    const box = inside.match(/<div class="modal-content[^>]*>/)[0];
+    expect(box).toContain('role="dialog"');
+    expect(box).toContain('aria-modal="true"');
+    expect(inside.match(/<h2 id="([^"]+)"/)[1]).toBe(box.match(/aria-labelledby="([^"]+)"/)[1]);
   });
 });

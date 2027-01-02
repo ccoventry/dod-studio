@@ -195,6 +195,14 @@ describe('closeGameWithOtherSettings (#666)', () => {
     expect(button.disabled).toBe(false);
   });
 
+  it('Cancel gives the focus back to the button that asked, which its checks greyed out (#2608)', async () => {
+    checkRunningGame.mockResolvedValueOnce(mismatch(['resolution']));
+    const button = { disabled: true };
+    expect(await closeGameWithOtherSettings(null, { button })).toBe(false);
+    expect(themedConfirm.mock.lastCall[1].returnTo()).toBe(button);
+    expect(button.disabled).toBe(true);
+  });
+
   it('a game that would not close stops the caller', async () => {
     checkRunningGame.mockResolvedValueOnce(mismatch(['install']));
     themedConfirm.mockResolvedValueOnce(true);

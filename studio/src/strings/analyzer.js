@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { cutOffDemo } from './repair.js';
+import { withCommas } from '../number_text.js';
 import { counted } from '../plural.js';
 import { mapNames } from '../several_maps.js';
 
@@ -40,7 +41,7 @@ export const ANALYZER_STRINGS = {
     // A cache-format change leaves older analyses behind; they are upgraded
     // first, which is fast, and only the rest are parsed.
     cacheUpgrading: ({ upgrade: { done = 0, total = 0 } = {} }) =>
-      `Upgrading cached analyses: ${done.toLocaleString('en-US')} of ${total.toLocaleString('en-US')}`,
+      `Upgrading cached analyses: ${withCommas(done)} of ${withCommas(total)}`,
     cacheProgress: ({ done, total, already, failed, upgrade }) =>
       `Caching ${done} / ${total}` + cacheCounts(already, failed, upgrade?.upgraded),
     cacheDone: ({ done, total, already, failed, cancelled, upgrade }) =>

@@ -5,19 +5,25 @@
 //! long list. A file saved over in between is another demo: its highlights
 //! are elsewhere in it, and one over the engine's entity limit closes the
 //! game. So Studio writes each file's [`DemoStamp`] with the list, and the
-//! review and the batch ask [`changed`] just before each `viewdemo`.
+//! review and the batch ask [`not_playable`] just before each `viewdemo`. A
+//! file gone from its folder by then is found there too: `viewdemo` only says
+//! so in the console, so the load would be waited for until it is out of time.
 //!
 //! The stamp is the file's size and modified time, not its contents: this
 //! runs on the game's main thread, between two demos. A file replaced by one
 //! of the same size and time isn't noticed. The size has to match exactly, the
 //! time only as far as a drive keeps it ([`same_time`]).
 
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Why a changed demo isn't played. Short: the Review tab shows it after the
 /// highlight's player and kills.
 pub(crate) const CHANGED: &str = "the file changed after Studio checked it";
+/// Why a demo that was deleted, moved or renamed isn't played. As short as
+/// [`CHANGED`], for the same line.
+pub(crate) const GONE: &str = "the file is no longer there";
 
 /// What the batch file's line with a demo's [`DemoStamp`] starts with. Must
 /// match `native::patch::handed_demos::BATCH_CHECK`.
@@ -50,9 +56,9 @@ impl DemoStamp {
         })
     }
 
-    /// `demo`'s as it is now; `None` when Windows doesn't say.
-    fn of(demo: &Path) -> Option<Self> {
-        let file = std::fs::metadata(demo).ok()?;
+    /// The one of a file Windows described as `file`; `None` when it doesn't
+    /// say when the file was modified.
+    fn of(file: &std::fs::Metadata) -> Option<Self> {
         Some(Self {
             size: file.len(),
             modified_ns: since_1970_ns(file.modified().ok()?),
@@ -79,17 +85,67 @@ fn same_time(a: i128, b: i128) -> bool {
     apart <= ZONE_MOST_NS && past_a_step.min(ZONE_STEP_NS - past_a_step) <= TIME_STEP_NS
 }
 
-/// Whether the file at `demo` is another one than `handed`, Studio's stamp.
-/// Only a stamp that can be read and differs says so: with none from an older
-/// Studio, or a file Windows says nothing about, the demo is left to
-/// `viewdemo`, as before there were stamps.
-pub(crate) fn changed(demo: &str, handed: Option<DemoStamp>) -> bool {
-    match (handed, DemoStamp::of(Path::new(demo))) {
-        (Some(handed), Some(now)) => {
-            handed.size != now.size || !same_time(handed.modified_ns, now.modified_ns)
-        }
-        _ => false,
+/// Why no `viewdemo` is sent for `demo`, a full path: [`GONE`], or
+/// [`CHANGED`] when its file is another one than `handed`, Studio's stamp.
+/// Only a stamp that can be read and differs says that: with none from an
+/// older Studio, or a file Windows says nothing about (no access to it, say),
+/// the demo is left to `viewdemo`.
+///
+/// For a demo in `dod`, `viewdemo` would go on to open a file of the same name
+/// in `dod_addon`, `dod_downloads` or `valve`. That is no demo Studio checked,
+/// so [`GONE`] holds for it too.
+pub(crate) fn not_playable(demo: &str, handed: Option<DemoStamp>) -> Option<&'static str> {
+    let demo = Path::new(demo);
+    let file = match look_for(
+        || std::fs::metadata(demo).map_err(|e| e.kind()),
+        || can_be_read(demo.parent()),
+    ) {
+        Look::There(file) => file,
+        Look::Gone => return Some(GONE),
+        Look::Unknown => return None,
+    };
+    let (handed, now) = (handed?, DemoStamp::of(&file)?);
+    (handed.size != now.size || !same_time(handed.modified_ns, now.modified_ns)).then_some(CHANGED)
+}
+
+/// What a look for a file says.
+#[derive(Debug, PartialEq)]
+enum Look<F> {
+    There(F),
+    /// Not in its folder, which is there.
+    Gone,
+    /// Windows doesn't say: no access, or the drive is away.
+    Unknown,
+}
+
+/// Looks for a file with `look`. Windows says `NotFound` for a drive or a
+/// share that is away as well, which may be back in a moment: waiting for one
+/// demo's load then costs that demo, where skipping would cost every demo left
+/// on the drive. So the folder is read too, and the file looked for once more
+/// after it: the drive can have come back between the two.
+fn look_for<F>(
+    look: impl Fn() -> Result<F, ErrorKind>,
+    folder_can_be_read: impl FnOnce() -> bool,
+) -> Look<F> {
+    match look() {
+        Ok(file) => Look::There(file),
+        Err(ErrorKind::NotFound) if folder_can_be_read() => match look() {
+            Ok(file) => Look::There(file),
+            Err(ErrorKind::NotFound) => Look::Gone,
+            Err(_) => Look::Unknown,
+        },
+        Err(_) => Look::Unknown,
     }
+}
+
+fn can_be_read(folder: Option<&Path>) -> bool {
+    folder.is_some_and(|f| std::fs::read_dir(f).is_ok())
+}
+
+/// Whether `why` is about the demo's file ([`not_playable`]), so nothing in
+/// that demo can play.
+pub(crate) fn is_about_the_file(why: &str) -> bool {
+    [CHANGED, GONE].contains(&why)
 }
 
 #[cfg(test)]
@@ -117,8 +173,8 @@ mod tests {
     fn only_a_file_that_differs_from_its_stamp_is_a_changed_one() {
         // A file that is there while the test runs, and never written by it.
         let demo = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
-        let now = DemoStamp::of(Path::new(demo)).unwrap();
-        assert!(!changed(demo, Some(now)));
+        let now = DemoStamp::of(&std::fs::metadata(demo).unwrap()).unwrap();
+        assert_eq!(not_playable(demo, Some(now)), None);
         let (another_size, another_time) = (
             DemoStamp {
                 size: now.size + 1,
@@ -129,11 +185,43 @@ mod tests {
                 ..now
             },
         );
-        assert!(changed(demo, Some(another_size)));
-        assert!(changed(demo, Some(another_time)));
-        // An older Studio's file, and a demo that isn't there.
-        assert!(!changed(demo, None));
-        assert!(!changed("no such demo.dem", Some(now)));
+        assert_eq!(not_playable(demo, Some(another_size)), Some(CHANGED));
+        assert_eq!(not_playable(demo, Some(another_time)), Some(CHANGED));
+        // An older Studio's file.
+        assert_eq!(not_playable(demo, None), None);
+    }
+
+    /// Whether or not Studio said what it was. With its folder away (a drive's
+    /// letter gone reads the same) it may only be out of reach for now.
+    #[test]
+    fn a_file_is_gone_only_when_its_folder_is_there_without_it() {
+        for (demo, why) in [
+            ("no such demo.dem", Some(GONE)),
+            ("no such folder/x.dem", None),
+        ] {
+            let demo = format!("{}/{demo}", env!("CARGO_MANIFEST_DIR"));
+            for handed in [None, DemoStamp::parse("1:1")] {
+                assert_eq!(not_playable(&demo, handed), why, "{demo}");
+            }
+        }
+        // Windows says nothing about the file: `viewdemo` may still open it.
+        for look in [ErrorKind::PermissionDenied, ErrorKind::TimedOut] {
+            assert_eq!(look_for(|| Err::<(), _>(look), || true), Look::Unknown);
+        }
+        assert!(is_about_the_file(GONE) && is_about_the_file(CHANGED));
+        assert!(!is_about_the_file("the demo stopped"));
+    }
+
+    /// The drive was away for the first look and is back for the folder's.
+    #[test]
+    fn a_file_whose_drive_came_back_meanwhile_is_there() {
+        let back = std::cell::Cell::new(false);
+        let look = || back.get().then_some("file").ok_or(ErrorKind::NotFound);
+        let folder = || {
+            back.set(true);
+            true
+        };
+        assert_eq!(look_for(look, folder), Look::There("file"));
     }
 
     #[test]

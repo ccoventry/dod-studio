@@ -333,13 +333,13 @@ pub fn batch_file_playing(
 /// for a 21-minute HLTV demo, measured). Sent ahead of [`start_lines`],
 /// which wait for the game (`game_handoff`), so the game holds the user's
 /// screen and mouse for as short a time as it can. With `keep_game_behind`
-/// off the game stays in front, and the setting goes to 0 in case a game left
-/// from an earlier batch (#666) still has it on.
+/// off the game stays in front; the setting is sent then too, as a game left
+/// from an earlier batch (#666) can still have it on.
 pub fn early_lines(keep_game_behind: bool) -> Vec<String> {
-    use crate::patch::builder::{RUN_IN_BACKGROUND, STAY_BEHIND};
+    use crate::patch::builder::{RUN_IN_BACKGROUND, stay_behind_line};
     let mut lines = vec![
         format!("{RUN_IN_BACKGROUND} 1"),
-        format!("{STAY_BEHIND} {}", u8::from(keep_game_behind)),
+        stay_behind_line(keep_game_behind),
     ];
     if keep_game_behind {
         lines.push(format!("{BATCH_COMMAND} away"));
@@ -561,6 +561,33 @@ mod tests {
         assert!(text.contains("at\t329.000\tsys_record_start"), "{text}");
     }
 
+    /// A demo recorded faster in its last seconds than on average: the clip's
+    /// end can't be due after the demo has run out.
+    #[test]
+    fn no_line_is_due_past_the_demos_end() {
+        // 200 s of 10,000 frames, with a kill 10 s before the end.
+        let mut s = streak("a.dem", &[(9000, 490.0)], 50.0);
+        s.frame_times = Arc::new(Vec::new());
+        s.total_demo_frames = 10_000;
+        s.kills[0].1 = 190.0;
+        let jobs = [job(
+            "a.dem",
+            &[
+                (8900, "sys_record_start"),
+                (9400, "sys_record_stop"),
+                (9750, "dodstudio_chain_01_next"),
+            ],
+        )];
+        let batch = |s: &CaptureStreak| batch_file(&jobs, std::slice::from_ref(s), false).unwrap();
+        let text = batch(&s);
+        assert!(text.contains("at\t488.000\tsys_record_start"), "{text}");
+        assert!(text.contains("at\t498.000\tsys_record_stop"), "{text}");
+        assert!(text.contains("next\t500.000"), "{text}");
+        // A length the kill doesn't fit in says nothing of the demo's end.
+        s.kills[0].1 = 900.0;
+        assert!(batch(&s).contains("next\t505.000"));
+    }
+
     #[test]
     fn obs_mode_waits_for_the_recording_at_each_audio_sync() {
         let streaks = [streak("a.dem", &[(3000, 330.0)], 100.0)];
@@ -601,7 +628,7 @@ mod tests {
         let mut s = streak("a.dem", &[(3000, 330.0)], 100.0);
         s.viewdemo_times.clear();
         let e = batch_file(&[job("a.dem", &[(1, "x")])], &[s], false).unwrap_err();
-        assert!(e.contains("no demo-player times"), "{e}");
+        assert!(e.contains("no clip times yet"), "{e}");
     }
 
     #[test]
@@ -741,7 +768,7 @@ mod tests {
         );
         assert_eq!(
             early_lines(false),
-            ["ds_capture_run_in_background 1", "ds_capture_stay_behind 0"]
+            ["ds_capture_run_in_background 1", "ds_capture_stay_behind 2"]
         );
         let mut batch = RuntimeBatch {
             file: PathBuf::from("C:/x y/b.txt"),

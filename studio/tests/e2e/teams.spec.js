@@ -70,3 +70,41 @@ test.describe('Teams list', () => {
     await expect(page.locator('#teams-modal')).toBeHidden();
   });
 });
+
+test.describe('Its keyboard (#2273)', () => {
+  const focused = (page) => page.evaluate(() => document.activeElement.className || document.activeElement.id);
+
+  test('Tab stays inside, and Esc closes it and gives the focus back', async ({ page }) => {
+    await openTeams(page);
+    await page.locator('#teams-close-btn').focus();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#teams-read-btn')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.locator('#teams-close-btn')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#teams-modal')).toBeHidden();
+    await expect(page.locator('#teams-btn')).toBeFocused();
+  });
+
+  test('Enter and Tab in a name go on from there, though the list is drawn again', async ({ page }) => {
+    await openTeams(page);
+    const names = page.locator('#teams-table-body .teams-name-input');
+    await names.nth(0).fill('Dice');
+    await page.keyboard.press('Enter');
+    await expect(names.nth(0)).toBeFocused();
+    await names.nth(0).fill('Dices');
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#teams-table-body .teams-same-select').nth(0)).toBeFocused();
+    expect(await page.evaluate(() => window.__projectTeams.names)).toEqual({ dicE: 'Dices' });
+    await expect(names.nth(0)).toHaveValue('Dices');
+  });
+
+  test('a merge goes on to the button that undoes it, and that to the name', async ({ page }) => {
+    await openTeams(page);
+    await row(page, 'jover').locator('.teams-same-select').focus();
+    await row(page, 'jover').locator('.teams-same-select').selectOption('over');
+    expect(await focused(page)).toBe('teams-split-btn');
+    await page.keyboard.press('Enter');
+    await expect(row(page, 'jover').locator('.teams-name-input')).toBeFocused();
+  });
+});

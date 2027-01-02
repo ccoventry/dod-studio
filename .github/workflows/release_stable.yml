@@ -94,20 +94,30 @@ jobs:
         shell: bash
         env:
           MANUAL_VERSION: ${{ github.event.inputs.version }}
+          REF: ${{ github.event.inputs.ref }}
         run: |
+          MAJOR_MINOR=$(grep -m1 '^version = ' studio/src-tauri/Cargo.toml | sed -E 's/version = "([0-9]+\.[0-9]+)\.[0-9]+.*/\1/')
           if [ -n "$MANUAL_VERSION" ]; then
             RELEASE_VERSION="$MANUAL_VERSION"
           else
-            MAJOR_MINOR=$(grep -m1 '^version = ' studio/src-tauri/Cargo.toml | sed -E 's/version = "([0-9]+\.[0-9]+)\.[0-9]+.*/\1/')
             LATEST_PATCH=$(git tag -l "v${MAJOR_MINOR}.*" | sed -E "s/^v${MAJOR_MINOR}\.//" | sort -n | tail -1)
             NEXT_PATCH=$(( ${LATEST_PATCH:--1} + 1 ))
             RELEASE_VERSION="${MAJOR_MINOR}.${NEXT_PATCH}"
           fi
           # X.Y.Z only, before anything is built: a `v0.11.0` or ` 0.11.0`
           # override otherwise fails only inside tauri-action, or tags `vv0.11.0`
-          # (#2189).
+          # (#2189). Studio reads a pre-release suffix as an experimental build, and
+          # would then offer this stable build any version, an older one
+          # included (#2163).
           if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Version '${RELEASE_VERSION}' is not X.Y.Z (digits only, no leading 'v')"
+            exit 1
+          fi
+          # A number typed too high (3.0.1 for 0.3.1) can't be taken back: Studio
+          # then refuses every release up to it (#2163). So only the X.Y that
+          # Cargo.toml sets, but for a rebuild of a release that is out already.
+          if [ -z "$REF" ] && [ "${RELEASE_VERSION%.*}" != "$MAJOR_MINOR" ]; then
+            echo "::error::Version ${RELEASE_VERSION} is not ${MAJOR_MINOR}.Z, the line studio/src-tauri/Cargo.toml sets. Check the number, or bump Cargo.toml first."
             exit 1
           fi
           echo "RELEASE_VERSION=${RELEASE_VERSION}" >> "$GITHUB_OUTPUT"
@@ -144,9 +154,10 @@ jobs:
       # results instead of running the Rust and frontend tests again (~2.5-10
       # min, #915): every required check of `main`'s ruleset must have passed on
       # this commit or on a commit with the same tree (its PR head; a merge
-      # commit has no CI of its own). It waits while a run is still going, at
-      # most 25 minutes: the wait plus the slowest build (17 min) and the
-      # symbols' steps stay under the job's 60-minute limit (#2155). CI's own jobs stop at 30.
+      # commit has no CI of its own), and none may be red on any of them. It
+      # waits while a run is still going, at most 25 minutes: the wait plus
+      # the slowest build (17 min) and the symbols' steps stay under the job's
+      # 60-minute limit (#2155). CI's own jobs stop at 30.
       - name: Require passing CI on this commit
         shell: bash
         env:

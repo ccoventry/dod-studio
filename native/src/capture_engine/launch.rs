@@ -86,13 +86,15 @@ impl LaunchPlan {
             }
         };
         // A batch in the game that is already open (#725): it stops what
-        // that game was doing and loads the helper cfg a launch gets from
-        // `+exec`, ahead of the usual early lines.
+        // that game was doing, loads the helper cfg a launch gets from
+        // `+exec` and has the HUD streams as a launch would, ahead of the
+        // usual early lines.
         let reuse_game = runtime_batch.and_then(|b| b.reuse_game);
         let early_lines = if reuse_game.is_some() {
             crate::patch::batch_reuse::REUSE_LINES
                 .iter()
                 .map(|l| l.to_string())
+                .chain([crate::game_config::separate_hud::at_launch_line(config)])
                 .chain(early_lines)
                 .collect()
         } else {
@@ -157,8 +159,6 @@ pub(super) struct Launched {
     pub(super) reuse_game: Option<u32>,
     pub(super) foreground_lock: crate::sys::foreground_lock::ForegroundLock,
     pub(super) foreground_locked_at: Instant,
-    /// `dod/dod_quit.cfg`, written for the batch.
-    pub(super) cfg_path: PathBuf,
     /// The done marker in the export folder, cleared before the launch.
     pub(super) dummy_path: PathBuf,
     /// The games already running when HLAE was started, so the batch's own
@@ -168,13 +168,9 @@ pub(super) struct Launched {
 
 /// Starts the batch's game (or takes over the open one, #725) and marks the
 /// batch's start as pending or not needed. `None` once a launch failure is
-/// reported; the quit cfg goes with it, and the batch's `Leftovers` take
-/// the demos copied into `dod/` (#1212).
-pub(super) fn start_game(
-    batch: &super::Batch,
-    export_dir: &Path,
-    dod_dir: &Path,
-) -> Option<Launched> {
+/// reported; the batch's `Leftovers` take the demos copied into `dod/`
+/// (#1212).
+pub(super) fn start_game(batch: &super::Batch, export_dir: &Path) -> Option<Launched> {
     let config = &batch.config;
     let mut plan = LaunchPlan::new(config, batch.runtime_batch.as_ref(), &batch.jobs);
     let handoff = plan.handoff();
@@ -191,11 +187,11 @@ pub(super) fn start_game(
 
     let mut cmd = config.build_hlae_process(&plan.extra_args);
 
-    let cfg_path = dod_dir.join("dod_quit.cfg");
-    std::fs::write(&cfg_path, "quit\n").ok();
-
     if reuse_game.is_some() {
         crate::tool_versions::log_reused_game(config);
+        log_markdown(&crate::messages::open_game_hud_streams(
+            crate::game_config::separate_hud::at_launch_line(config),
+        ));
     } else {
         crate::tool_versions::log_hlae_launch(config);
         crate::problem_report::console_log::note_launch(Path::new(&config.game_path));
@@ -223,7 +219,6 @@ pub(super) fn start_game(
                 super::game::kill_hl_exe_and_wait(&mut super::processes::Live::new(), &mut game);
             }
             let _ = batch.tx.send(super::EngineEvent::Cancelled);
-            std::fs::remove_file(&cfg_path).ok();
             return None;
         }
         Err(e) => {
@@ -231,7 +226,6 @@ pub(super) fn start_game(
                 &batch.tx,
                 &crate::messages::failed_to_launch_hlae(cmd.get_program().to_string_lossy(), e),
             );
-            std::fs::remove_file(&cfg_path).ok();
             return None;
         }
     };
@@ -246,7 +240,6 @@ pub(super) fn start_game(
         reuse_game,
         foreground_lock,
         foreground_locked_at,
-        cfg_path,
         dummy_path,
         games_before_launch,
     })
@@ -386,7 +379,7 @@ mod tests {
         );
         assert_eq!(
             plan.early_lines,
-            lines(&["ds_capture_run_in_background 1", "ds_capture_stay_behind 0"])
+            lines(&["ds_capture_run_in_background 1", "ds_capture_stay_behind 2"])
         );
     }
 
@@ -424,7 +417,11 @@ mod tests {
         );
         assert_eq!(
             plan.early_lines[reset..],
-            lines(&["ds_capture_run_in_background 1", "ds_capture_stay_behind 0"])[..]
+            lines(&[
+                "mirv_movie_separate_hud 0",
+                "ds_capture_run_in_background 1",
+                "ds_capture_stay_behind 2"
+            ])[..]
         );
     }
 

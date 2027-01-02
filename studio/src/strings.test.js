@@ -130,7 +130,7 @@ describe('takesFoundMissing (#1081)', () => {
     expect(STRINGS.CAPTURE.takesFoundMissing(1, 3, { missing: 1, failed: 1 })).toBe(
       '1/3 takes found on disk — 1 missing, 1 failed in the game (not captured).',
     );
-    expect(STRINGS.BATCH_RESULTS.clipFailed('no_start')).toBe('Failed: the game never started recording it (not captured)');
+    expect(STRINGS.BATCH_RESULTS.clipFailed('no_start')).toBe('Failed: the game never started capturing it (not captured)');
     expect(STRINGS.BATCH_RESULTS.clipShort(16.75, 16.76, 1)).toBe('Captured, but missing 1 kill: 16.75 s of 16.76 s planned');
     expect(STRINGS.BATCH_RESULTS.clipShort(10, 19.88, 0)).toBe('Captured, but short: 10.00 s of 19.88 s planned');
   });
@@ -231,5 +231,30 @@ describe('catalog areas', () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.keys(STRINGS).sort());
+  });
+});
+
+describe('partialProblemsWarning', () => {
+  it('counts the Capture Output entries that are left out', () => {
+    expect(STRINGS.CAPTURE.partialProblemsWarning(1)).toBe(
+      "One Capture Output entry won't be used (see the red row in the list). Capture will proceed using the rest."
+    );
+    expect(STRINGS.CAPTURE.partialProblemsWarning(2)).toBe(
+      "Some Capture Output entries won't be used (see the red rows in the list). Capture will proceed using the rest."
+    );
+  });
+});
+
+describe('a sentence that ends in a clock time (#2273)', () => {
+  it('ends in one full stop, in every language of Windows', () => {
+    expect(STRINGS.HD.checkedAt('8:27:00 p.m.')).toBe('Checked at 8:27:00 p.m.');
+    expect(STRINGS.HD.checkedAt('20:27:00')).toBe('Checked at 20:27:00.');
+    const undo = (...folders) => STRINGS.DEMO_RENAME.undoTitle(2, folders, '1/1/2027, 8:27:00 p.m.');
+    expect(undo()).toBe('Put back the 2 demos renamed 1/1/2027, 8:27:00 p.m.');
+    expect(undo('D:\\demos')).toBe('Put back the 2 demos in D:\\demos renamed 1/1/2027, 8:27:00 p.m.');
+    const crashed = (date, build) => STRINGS.CRASH_MAPS.seen(1, date, build);
+    expect(crashed('2027. 01. 15.')).toBe('Seen once, last on 2027. 01. 15.');
+    expect(crashed('1/15/2027', 'Anniversary')).toBe('Seen once, last on 1/15/2027, Anniversary build.');
+    expect(undo('D:\\a', 'D:\\b', 'D:\\c')).toContain('in D:\\a and 2 more folders renamed');
   });
 });

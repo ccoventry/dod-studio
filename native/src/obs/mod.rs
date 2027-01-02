@@ -40,8 +40,10 @@ pub mod marker_gate;
 mod own_sound;
 pub mod pipe_tail;
 pub mod provision;
+mod reconnect;
 pub mod recover;
 pub mod session;
+mod stop_retry;
 pub mod take_folders;
 pub mod take_state;
 

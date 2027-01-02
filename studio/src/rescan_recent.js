@@ -19,6 +19,8 @@ import { fileNameOf } from './path_display.js';
 import { showToast } from './toast.js';
 import { holdDemoJobsForRescan } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
+import { closeOnEscape, focusBoxWhenSpent, ignoreHeldPress, returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
+import { redrawKeepingFocus } from './redraw_focus.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
 import { TURN_POLL_MS, waitMs } from './themed_confirm_turn.js';
 import { durationTextMs } from './time_format.js';
@@ -253,11 +255,22 @@ export function createRescanRecent({
     if (fillEl) fillEl.style.width = `${Math.round(f * 1000) / 10}%`;
   }
 
-  function show(shown) {
-    if (modal) modal.style.display = shown ? 'flex' : 'none';
+  /** Shows the window, the keyboard on `control`, else on its box. */
+  function show(control = null) {
+    if (!modal) return;
+    modal.style.display = 'flex';
+    takeDialogFocus(modal, control);
   }
 
-  function renderRows(rows) {
+  function hide() {
+    if (!modal) return;
+    modal.style.display = 'none';
+    returnDialogFocus(modal);
+  }
+
+  const renderRows = (rows) => redrawKeepingFocus(listEl, '.rescan-recent-row', () => drawRows(rows));
+
+  function drawRows(rows) {
     if (!listEl) return;
     listEl.replaceChildren();
     const timed = rows.filter((r) => r.state === 'outdated');
@@ -329,10 +342,11 @@ export function createRescanRecent({
       startBtn.disabled = true;
     }
     if (cancelBtn) cancelBtn.disabled = true;
-    show(true);
+    show();
   }
 
-  function askToStart(rows) {
+  /** At start-up the keyboard goes on the box: a key meant for the page starts nothing. */
+  function askToStart(rows, { startup }) {
     if (messageEl) messageEl.textContent = S.MESSAGE;
     if (progressEl) progressEl.hidden = true;
     if (startBtn) startBtn.hidden = false;
@@ -342,8 +356,9 @@ export function createRescanRecent({
     }
     renderRows(rows);
     estimateRows(rows);
-    show(true);
-    startBtn?.focus();
+    // The Enter that picked it in the menu may still be held.
+    ignoreHeldPress();
+    show(startup ? null : startBtn);
     return new Promise((resolve) => { answer = resolve; });
   }
 
@@ -362,9 +377,13 @@ export function createRescanRecent({
     if (running) {
       stopRequested = true;
       cancelBtn.disabled = true;
+      focusBoxWhenSpent(modal, cancelBtn);
       if (stepEl) stepEl.textContent = `${stepEl.textContent.replace(/:.*$/, '')}: ${S.STOPPING}`;
     }
   });
+
+  // Nothing while the button is off: the sessions are read, or a run ends.
+  if (modal && cancelBtn) closeOnEscape(modal, () => cancelBtn.click());
 
   async function backup(path) {
     const date = localDate(new Date(now()));
@@ -384,7 +403,7 @@ export function createRescanRecent({
     if (progressEl) progressEl.hidden = false;
     setFraction(0);
     renderRows(rows);
-    show(true);
+    show();
     const result = await rescanSessions(rows, {
       backup,
       open: (path) => session.loadProjectFile(path, { quiet: true }),
@@ -464,13 +483,13 @@ export function createRescanRecent({
         if (isSetupOpen() || isScanning()) return null;
       }
       // Shown before it is saved: another window could open while that is written.
-      const asked = askToStart(rows);
+      const asked = askToStart(rows, { startup });
       await spend();
       const yes = await asked;
       if (!yes) return null;
       // The open session is replaced: its unsaved changes are asked about
       // first, with the dialog out of the way.
-      show(false);
+      hide();
       if (!(await session.confirmReplaceProject())) return null;
       // Asked again: one may have started while the dialogs were up.
       if (isScanning()) {
@@ -487,7 +506,7 @@ export function createRescanRecent({
       busy = false;
       running = false;
       scanning = null;
-      show(false);
+      hide();
     }
   }
 

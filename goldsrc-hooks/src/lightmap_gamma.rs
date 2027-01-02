@@ -83,6 +83,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::detour;
 use crate::names::console_name;
+use crate::plural::{counted, plural};
 use crate::scan;
 use crate::setting::Setting;
 
@@ -301,7 +302,8 @@ pub fn poll() {
     LOGGED.store(now, Ordering::Relaxed);
     unsafe {
         crate::debug::report(&format!(
-            "lightmap_gamma: the gamma tables were out of date at a map load ({now} time(s) so far) -- refreshed before building its lightmaps (#365)"
+            "lightmap_gamma: the gamma tables were out of date at a map load ({} so far) -- refreshed before building its lightmaps (#365)",
+            counted(now, "time", "times")
         ))
     };
 }
@@ -310,9 +312,10 @@ pub fn poll() {
 pub fn status_line() -> Option<String> {
     INSTALLED.load(Ordering::Relaxed).then(|| {
         format!(
-            "first-load lighting fix ({NAME}): {}, refreshed stale gamma tables before {} lightmap build(s)",
+            "first-load lighting fix ({NAME}): {}, refreshed stale gamma tables before {} lightmap {}",
             if SETTING.on() { "on" } else { "off" },
-            REFRESHED.load(Ordering::Relaxed)
+            REFRESHED.load(Ordering::Relaxed),
+            plural(REFRESHED.load(Ordering::Relaxed), "build", "builds")
         )
     })
 }

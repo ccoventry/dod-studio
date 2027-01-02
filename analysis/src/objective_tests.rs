@@ -157,6 +157,20 @@ fn objective_points_add_up_rises_across_a_counter_reset() {
     assert_eq!(get(&state, "a1").obj_points, 4);
 }
 
+/// Going live needs every score at 0. A first point in the match is a point
+/// even when the warm-up's last value was the same.
+#[test]
+fn the_first_point_of_the_match_counts_after_an_equal_warm_up_score() {
+    let mut state = two_teams();
+    obj_score(&mut state, 1, 1);
+    next_frame(&mut state);
+    state.objectives.clear_match_totals();
+    state.find_player_by_client_index_mut(0).unwrap().obj_points = 0;
+    obj_score(&mut state, 1, 1);
+    next_frame(&mut state);
+    assert_eq!(get(&state, "a1").obj_points, 1);
+}
+
 #[test]
 fn a_cancelled_attempt_is_a_block_for_the_defenders() {
     let mut state = two_teams();
@@ -464,7 +478,8 @@ fn one_of_two_cappers_killed_is_no_cancel_and_no_break() {
 
 /// Cap breaks over a few real demos (`DOD_ANALYSIS_DEMOS`, a folder or one
 /// file, else six spread over the PRE install's `dod` folder), printed for
-/// a person to read. Ignored because CI has no demos:
+/// a person to read. A demo that doesn't parse is named and the rest are still
+/// checked. Ignored because CI has no demos:
 /// `cargo test -p analysis --release -- --ignored cap_breaks_on_real_demos --nocapture`.
 #[test]
 #[ignore = "prints cap breaks over real demos: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
@@ -475,10 +490,19 @@ fn cap_breaks_on_real_demos() {
         "no demos found: set DOD_ANALYSIS_DEMOS to a folder or a .dem file"
     );
     let mut totals = [0u32; 4];
+    let mut skipped = Vec::new();
     for path in &paths {
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let analysis = crate::Analysis::try_from_bytes(&bytes)
-            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let analysis = match crate::Analysis::try_from_bytes(&bytes) {
+            Ok(analysis) => analysis,
+            Err(e) => {
+                let line = format!("{}: {e}", path.display());
+                // Printed here as well as at the end: a demo that fails the checks below ends the loop.
+                println!("left out: {line}");
+                skipped.push(line);
+                continue;
+            }
+        };
         let objectives = &analysis.state.objectives;
         let cancelled: Vec<&CaptureAttempt> = objectives
             .attempts
@@ -516,10 +540,11 @@ fn cap_breaks_on_real_demos() {
     }
     println!(
         "{} demos: {} cancelled, {} breaks, {} unattributed, {} abandoned",
-        paths.len(),
+        paths.len() - skipped.len(),
         totals[0],
         totals[1],
         totals[2],
         totals[3]
     );
+    crate::tests::name_skipped_demos(paths.len(), &skipped);
 }

@@ -39,6 +39,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::clear;
+use crate::demo_seek::time_scale;
 use crate::engine;
 
 /// One notice that arrived while a seek was recording: the HUD clock it was
@@ -117,14 +118,6 @@ fn start(clock: f64, arrivals: Vec<Arrival>) {
         });
         ON.store(true, Ordering::Relaxed);
     }
-}
-
-/// The player's time scale, or 1 when it has none worth dividing by.
-fn time_scale() -> f64 {
-    crate::demo_seek::clock()
-        .map(|c| f64::from(c.time_scale))
-        .filter(|s| s.is_finite() && *s > 0.01)
-        .unwrap_or(1.0)
 }
 
 /// The notices stamped `stamps` up at demo time `clock`, the client clock at

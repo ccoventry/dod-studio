@@ -1,7 +1,9 @@
 // strings/hd.js: the app's text for the HD Textures page.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { withCommas } from '../number_text.js';
 import { counted, plural } from '../plural.js';
+import { ended } from '../sentence_end.js';
 
 export const HD_STRINGS = {
   // ── hd_pane.js: the HD Textures page (#372) ─────────────────────────────
@@ -12,7 +14,7 @@ export const HD_STRINGS = {
     STATUS_TITLE: "What's built",
     REFRESH_BUTTON: 'Refresh',
     REFRESHING: 'Checking...',
-    checkedAt: (time) => `Checked at ${time}.`,
+    checkedAt: (time) => ended(`Checked at ${time}`),
     TABLE_STYLE: 'Style',
     USE_TITLE: 'Use it in the game',
     USE_HINT: "HD turns itself on when the game finds the dodstudio_hd folder. Put these lines in movie.cfg to pick the style from the first map. The gl_max_size line is the size the game shows textures at: the game's own default is 256, which would shrink every HD file back down.",
@@ -61,14 +63,14 @@ export const HD_STRINGS = {
     // Asset types, as the hook's folder names.
     TYPE_NAMES: { world: 'Map textures', models: 'Model skins', sprites: 'Sprites', decals: 'Decals', detail: 'Detail textures', sky: 'Skies' },
     NOTHING_BUILT: 'Nothing yet',
-    cellSummary: (files, size) => `${files.toLocaleString()} ${plural(files, 'file', 'files')}, ${size}`,
+    cellSummary: (files, size) => `${withCommas(files)} ${plural(files, 'file', 'files')}, ${size}`,
     // #426: how much of the game a style covers.
-    cellSummaryOf: (files, most, size) => `${files.toLocaleString()} of ${most.toLocaleString()} ${plural(most, 'file', 'files')}, ${size}`,
+    cellSummaryOf: (files, most, size) => `${withCommas(files)} of ${withCommas(most)} ${plural(most, 'file', 'files')}, ${size}`,
     CELL_OF_TITLE: 'Fewer files than the fullest style has for this type. Wherever this style has none, the game shows the stock texture.',
     largestSize: (width, height) => `up to ${width}×${height}`,
     LARGEST_SIZE_TITLE: "The size of this style's biggest file of this type.",
     TYPE_NAMES_LOWER: { world: 'map textures', models: 'model skins', sprites: 'sprites', decals: 'decals', detail: 'detail textures', sky: 'skies' },
-    someOf: (files, most, type) => `${files} of ${most} ${type}`,
+    someOf: (files, most, type) => `${withCommas(files)} of ${withCommas(most)} ${type}`,
     styleGaps: (style, none, some) => {
       const list = (items, word) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${word} ${items[items.length - 1]}`);
       const parts = [];

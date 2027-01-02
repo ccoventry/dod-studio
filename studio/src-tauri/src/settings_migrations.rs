@@ -89,12 +89,8 @@ impl AppSettings {
         // No one-time change writes a log line today; the list stays for the
         // next one that does.
         let notes = Vec::new();
-        if self.settings_migrations < 1 {
-            // Seek Between Clips was off by default while experimental; a
-            // file saved then has the old default and gets the new one once
-            // (#434). Turning it off again after this sticks.
-            self.hook_runs_batch = true;
-        }
+        // Migration 1 turned Seek Between Clips on once (#434). There is no
+        // such setting now: every batch seeks, so 1 has nothing left to do.
         // Migration 2 added Clean clips as an editable profile (#898). It is
         // built in now (#911), so 2 has nothing left to do, and the copies it
         // made are sorted out below with every other profile that has a

@@ -133,8 +133,8 @@ export function createLaunchFiles({
       }
     } else {
       // Cancelled at the unsaved-changes prompt, Load Session's dialog was
-      // up, or a batch or a demo's Split or Repair holds the project: none
-      // of them opened.
+      // up, or a batch, a scan or a demo's Split or Repair holds the project:
+      // none of them opened.
       const names = [project, ...otherProjects].map(nameOf);
       sayNotOpened(O.noProjectOpenedToast(names), names.length);
     }

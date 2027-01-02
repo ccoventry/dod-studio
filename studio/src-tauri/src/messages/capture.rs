@@ -260,10 +260,29 @@ pub fn hook_dll_missing(file: impl Display, folder: impl Display, dev_build: boo
     )
 }
 
+/// An Initial or Scheduled Command of `len` bytes doesn't fit a demo's frame.
+pub fn command_too_long(command: impl Display, len: usize, max: usize) -> String {
+    format!(
+        "\"{command}\" is {len} bytes — Initial and Scheduled Commands must be under {max} bytes each to fit in a demo. Split it into shorter commands."
+    )
+}
+
+pub fn command_not_allowed(command: impl Display, cvar: impl Display) -> String {
+    format!(
+        "\"{command}\" is not allowed in Initial or Scheduled Commands — {cvar} is controlled entirely by the app."
+    )
+}
+
+pub fn command_not_allowed_scheduled(command: impl Display, cvar: impl Display) -> String {
+    format!(
+        "\"{command}\" is not allowed in Scheduled Commands — {cvar} must not change mid-demo; set it in Initial Commands instead."
+    )
+}
+
 /// A missing hook DLL's text for any feature that needs it: where it was
 /// looked for, `needs` (what goes without it) and the fix for the kind of
-/// build, so Start Capture Batch, Watch in Game and Launch Preview say the
-/// same thing about the same file.
+/// build, so Start Capture Batch, Watch in Game, Launch Preview and Review
+/// highlights say the same thing about the same file.
 pub fn hook_dll_missing_for(
     needs: impl Display,
     file: impl Display,
@@ -713,7 +732,7 @@ pub const ROOM_NO_DRIVE_HINT: &str = "; no capture drive had room for it, so fre
 /// The batch stops before a clip because there is no room.
 pub fn room_stopping_batch(clip: usize, why: impl Display) -> String {
     format!(
-        "[render-while-capturing] Stopping the batch before clip {clip}: {why}. The clips recorded so far are kept."
+        "[render-while-capturing] Stopping the batch before clip {clip}: {why}. The clips captured so far are kept."
     )
 }
 

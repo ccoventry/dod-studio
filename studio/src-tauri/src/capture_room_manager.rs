@@ -22,13 +22,15 @@
 //!   has a folder link of its own: it records to the capture drive with the
 //!   most room instead, before it starts (#1489, `capture_room_route.rs`).
 //!
-//! Only a batch the hook DLL runs (Seek Between Clips) can hold: a patched
+//! Only a batch the hook DLL runs (one that seeks) can hold: a patched
 //! batch still renders as it goes, but can't wait.
 
+use crate::capture_manager::Records;
 use crate::render_manager::RenderManager;
 use crate::render_manager::TakeRender;
 use crate::settings_manager::SettingsManager;
 use crate::take_cleanup_manager::Shortfall;
+use crate::wrong_size_takes::settled_wrong_size;
 use lines::{
     drive_label, holding_lines, moved_lines, partial_on, room_look, stuck_reason, unplanned_reason,
 };
@@ -60,12 +62,14 @@ mod room_check;
 mod room_start;
 #[path = "capture_room_route.rs"]
 pub(crate) mod route;
+#[path = "capture_room_settle.rs"]
+mod settling;
+
+use settling::{settle, take_renderable};
 
 /// How long a take may keep changing after `STOP_RECORD` before it is left
 /// on disk: HLAE's FFmpeg closes the video a moment after the stop.
 pub(crate) const SETTLE_LIMIT: Duration = Duration::from_secs(120);
-/// How often a settling take is looked at (`settle` waits twice this).
-const POLL: Duration = Duration::from_millis(500);
 /// How often the hold watcher looks at a held batch's drive
 /// (`WatchEnv::pause`): its status line and debounce clocks count in these.
 const HOLD_POLL: Duration = Duration::from_secs(1);
@@ -147,6 +151,9 @@ struct State {
     /// Take folders whose OBS stop failed and that were salvaged (#2066):
     /// partial takes too.
     salvaged: Vec<PathBuf>,
+    /// Take folders with a game freeze in them (#2388): whole takes, rendered
+    /// without their kill times.
+    frozen: Vec<PathBuf>,
     /// The hook's summary of each clip so far (#1221): one that came up
     /// short is rendered without its kill times (#2067).
     reports: Vec<ClipSummary>,
@@ -208,6 +215,15 @@ impl State {
 
     fn note_salvaged(&mut self, folder: &Path) {
         self.salvaged.push(folder.to_path_buf());
+    }
+
+    fn note_frozen(&mut self, folder: &Path) {
+        self.frozen.push(folder.to_path_buf());
+    }
+
+    /// Whether the game froze while the take at `folder` recorded (#2388).
+    fn froze_in(&self, folder: &Path) -> bool {
+        self.frozen.iter().any(|f| f == folder)
     }
 
     fn heard(&self, folder: &Path) -> (bool, bool) {
@@ -417,6 +433,16 @@ fn pending_take(take: &TakeFacts) -> PendingTake {
             deleting: take.deleting,
         }),
     }
+}
+
+/// What a take's videos hold, for the clip bytes a take's bytes come to
+/// (`OutputRatio`). `None` until all its renders have finished, and for one
+/// whose video stops before the take does: it is too small for the whole take,
+/// and later clips would be given too little room.
+fn whole_video_bytes(renders: &[TakeRender]) -> Option<u64> {
+    let is_whole = |r: &TakeRender| r.status == "Finished" && !r.video_stops_short;
+    (!renders.is_empty() && renders.iter().all(is_whole))
+        .then(|| renders.iter().filter_map(|r| r.output_size_bytes).sum())
 }
 
 /// What a running batch's Render While Capturing needs; one per batch.
@@ -729,6 +755,7 @@ impl CaptureRoom {
             state.settling += 1;
             (index, block)
         };
+        crate::takes_recording::clip_settling(&block.folder);
         let room = Arc::clone(self);
         std::thread::spawn(move || {
             let settled = settle(&block.folder, SETTLE_LIMIT);
@@ -749,10 +776,14 @@ impl CaptureRoom {
                 salvaged,
                 &block.folder,
                 short,
+                settled.and_then(|_| {
+                    settled_wrong_size(&room.manifest, &room.session_id, &block.folder)
+                }),
             );
             room.lock()
                 .take_settled(index, block.planned_bytes, settled, held.is_some());
             let Some(bytes) = settled else {
+                crate::takes_recording::clip_never_settled(&block.folder);
                 // Nothing there, or still changing: a take still being
                 // written is never rendered (and so never deleted) from here.
                 // Nothing after the batch renders it either (the finish step
@@ -787,12 +818,16 @@ impl CaptureRoom {
             // before that and needs the plan for the kill times (#2067).
             // Copied out first: the write waits on the drive, and a clip being
             // moved to another one waits on the manifest.
-            let reports = room.lock().reports.clone();
+            let (reports, frozen) = {
+                let state = room.lock();
+                (state.reports.clone(), state.froze_in(&block.folder))
+            };
             let planned = lock_or_recover(&room.manifest)
                 .as_ref()
                 .filter(|m| m.session_id == room.session_id)
                 .map(|m| {
-                    let plan = crate::clip_verdicts::plan_so_far(m, &reports, &block.folder);
+                    let plan =
+                        crate::clip_verdicts::plan_so_far(m, &reports, frozen, &block.folder);
                     (plan, m.settings.clone())
                 });
             if let Some((plan, settings)) = planned {
@@ -827,6 +862,19 @@ impl CaptureRoom {
         self.lock().note_salvaged(folder);
     }
 
+    /// The game froze. Comes ahead of the `STOP_RECORD` of the clip it froze
+    /// in, if any: the engine prints nothing until it is back.
+    pub(crate) fn game_froze(&self, records: Records) {
+        let folder = lock_or_recover(&self.manifest)
+            .as_ref()
+            .filter(|m| m.session_id == self.session_id)
+            .and_then(|m| crate::clip_verdicts::frozen_take(m, records))
+            .map(Path::to_path_buf);
+        if let Some(folder) = folder {
+            self.lock().note_frozen(&folder);
+        }
+    }
+
     /// The hook summed up a clip, as it ended.
     pub(crate) fn clip_reported(&self, clip: &ClipSummary) {
         self.lock().reports.push(clip.clone());
@@ -859,12 +907,7 @@ impl CaptureRoom {
             .filter_map(|(index, raw)| {
                 let block = blocks.get(index)?;
                 let renders = render.renders_under(&block.folder.to_string_lossy());
-                (!renders.is_empty() && renders.iter().all(|r| r.status == "Finished")).then(|| {
-                    (
-                        raw,
-                        renders.iter().filter_map(|r| r.output_size_bytes).sum(),
-                    )
-                })
+                Some((raw, whole_video_bytes(&renders)?))
             })
             .collect();
         let mut state = self.lock();
@@ -1178,34 +1221,6 @@ fn stop_for_room(
     cancel.store(true, Ordering::Relaxed);
 }
 
-/// Waits for a take to stop changing (HLAE's FFmpeg closes the video a
-/// moment after the stop) and returns what it holds. `None` when it holds
-/// nothing or was still changing after `limit`: a take that may still be
-/// written is never handed over. The batch ending or being cancelled
-/// meanwhile stops no wait: the clip was recorded whole before that, and
-/// nothing after the batch would render it.
-fn settle(folder: &Path, limit: Duration) -> Option<u64> {
-    let started = Instant::now();
-    let mut last = None;
-    let mut steady = 0;
-    while started.elapsed() < limit {
-        let bytes = folder_bytes(folder);
-        if bytes > 0 && Some(bytes) == last {
-            steady += 1;
-            // Looks a second apart with nothing written, and a take the
-            // Render tab would admit.
-            if native::hlcr::take_writing::is_settled(folder, steady) && take_renderable(folder) {
-                return Some(bytes);
-            }
-        } else {
-            steady = 0;
-        }
-        last = Some(bytes);
-        std::thread::sleep(POLL * 2);
-    }
-    None
-}
-
 /// What a capture keeps free on the drive of the block at `folder`: the usual
 /// headroom, or on the Windows drive "Keep free on the Windows drive" when
 /// that is more (#1430). Read at every check, so a change applies to the next
@@ -1223,7 +1238,7 @@ fn block_headroom(folder: &Path) -> u64 {
 fn windows_drive_note(folder: &Path) -> String {
     let headroom = native::sys::disk::MIN_DRIVE_HEADROOM_BYTES;
     if block_headroom(folder) > headroom {
-        native::messages::windows_drive::kept_free_note(
+        native::messages::windows_drive::kept_free_in_reason(
             native::sys::windows_drive::keep_free_bytes(),
         )
     } else {
@@ -1246,18 +1261,6 @@ fn stop_hint(block: &RoomBlock) -> &'static str {
 /// block's folder (and its session's) only appear once HLAE writes there.
 fn existing_ancestor(path: &Path) -> &Path {
     path.ancestors().find(|p| p.is_dir()).unwrap_or(path)
-}
-
-/// HLAE writes the take into a numbered folder inside the block's.
-fn take_renderable(folder: &Path) -> bool {
-    native::hlcr::scanner::is_renderable_take(folder)
-        || std::fs::read_dir(folder)
-            .map(|entries| {
-                entries
-                    .flatten()
-                    .any(|e| native::hlcr::scanner::is_renderable_take(&e.path()))
-            })
-            .unwrap_or(false)
 }
 
 #[cfg(test)]

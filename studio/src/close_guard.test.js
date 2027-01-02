@@ -7,7 +7,8 @@ vi.mock('@tauri-apps/api/window', () => ({
 }));
 const batchPrompt = vi.hoisted(() => ({ confirmCloseDuringBatch: vi.fn(async () => true) }));
 vi.mock('./batch_close_prompt.js', () => batchPrompt);
-vi.mock('./capture_pane.js', () => ({ isCaptureRunning: () => false }));
+const isCaptureCancelled = vi.hoisted(() => () => false);
+vi.mock('./capture_pane.js', () => ({ isCaptureRunning: () => false, isCaptureCancelled }));
 vi.mock('./render_close_prompt.js', () => ({ confirmCloseDuringRenders: async () => true }));
 vi.mock('./combine_clips.js', () => ({ isCombineRunning: () => false }));
 vi.mock('./p47_close_prompt.js', () => ({ confirmCloseDuringP47: async () => true }));
@@ -121,6 +122,12 @@ describe('close guard (#1747)', () => {
     expect(batchId()).toBe(batchSerial());
     bumpBatchSerial();
     expect(batchId()).toBe(batchSerial());
+  });
+
+  it('tells the batch prompt whether Cancel Batch was pressed', async () => {
+    guard();
+    await closeHandler({ preventDefault: () => {} });
+    expect(batchPrompt.confirmCloseDuringBatch.mock.calls.at(-1)[0].isCancelled).toBe(isCaptureCancelled);
   });
 
   it('marks Studio as closing before the shutdown work, so a teardown rejection shows no toast (#2012)', async () => {
@@ -335,6 +342,22 @@ describe('close guard (#1747)', () => {
     destroy.mockClear();
     await closeHandler({ preventDefault: () => {} });
     expect(destroy).not.toHaveBeenCalled();
+  });
+
+  it('a close that went on unsaved and whose window stayed quits at the next close too (#2206)', async () => {
+    vi.useFakeTimers();
+    guard({ persistAppSettings: vi.fn(async () => ({ failed: true, error: 'disk full' })) });
+    destroy.mockClear();
+    await closeHandler({ preventDefault: () => {} });
+    expect(destroy).not.toHaveBeenCalled();
+    destroy.mockRejectedValueOnce(new Error('window gone wrong'));
+    await expect(closeHandler({ preventDefault: () => {} })).rejects.toThrow('window gone wrong');
+    vi.advanceTimersByTime(10000);
+    destroy.mockClear();
+    closingFlag.showToast.mockClear();
+    await closeHandler({ preventDefault: () => {} });
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(closingFlag.showToast).not.toHaveBeenCalled();
   });
 
   it('a destroy that rejects keeps Studio marked as closing, so its error shows no toast (#2012)', async () => {

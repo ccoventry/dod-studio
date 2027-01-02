@@ -168,8 +168,14 @@ class WiringTests(unittest.TestCase):
         self.assertIn(f"          BRANCH: {branch}\n", workflow[guard:workflow.index("uses: actions/checkout@")])
         self.assertIn(f"          ref: refs/heads/{branch}\n", workflow)
         self.assertRegex(workflow, r"(?m)^      branch:\n(?:        .*\n)*        default: dev$")
-        # Release branches share dev's required checks (one ruleset covers both).
-        self.assertIn('require_ci_passed.py --sha "$SHA" --branch dev', workflow)
+
+    def test_the_experimental_build_asks_for_its_own_branchs_checks(self):
+        # dev and release branches each have a ruleset, and the lists can differ.
+        workflow = text("release_experimental.yml")
+        step = workflow[workflow.index("- name: Require passing CI on this commit"):]
+        step = step[:step.index("- name: Install Rust")]
+        self.assertIn("          BRANCH: ${{ github.event.inputs.branch || 'dev' }}\n", step)
+        self.assertIn('require_ci_passed.py --sha "$SHA" --branch "$BRANCH"', step)
 
     def test_a_pull_request_into_a_release_branch_gets_devs_workflows(self):
         for name in ("ci.yml", "dependency_audit.yml", "close_issues_on_dev.yml"):

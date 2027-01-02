@@ -404,17 +404,13 @@ function treeLeft() {
   if (parent) setCurrentDir(parent).then(() => scrollTreeRowIntoView(parent));
 }
 
-async function forgetInvalidFolder(path) {
-  if ((getPinnedFolders() || []).includes(path)) await unpinFolder(path);
-  await forgetDemoFolderVisit(path);
-}
-
 // Sets the single folder the Demos panel and Explorer Tree are scoped to.
 // Key mechanic: whenever a node's ancestor chain contains `currentDir`, that
 // node force-opens on the next render — so simply changing `currentDir`
 // (from a tree click *or* a Quick Links click) is what makes the tree
 // auto-expand down to the newly selected folder (tree.rs:358-368).
-async function setCurrentDir(path) {
+// `keepInRecent`: a folder that start-up only tries stays in Recent unread.
+async function setCurrentDir(path, { keepInRecent = false } = {}) {
   // currentDir (and the tree's ancestor-open state) update unconditionally,
   // even when the folder below turns out to be unreadable — an inaccessible
   // folder (permission denied, etc.) still exists and is still a real place
@@ -451,7 +447,9 @@ async function setCurrentDir(path) {
     listingDir = null;
     browserError = String(err);
     currentFolderDemos = [];
-    await forgetInvalidFolder(path);
+    // Out of Recent, but a pin stays: the folder may only be on a drive that
+    // isn't plugged in, and its 📌 takes a pin off.
+    if (!keepInRecent) await forgetDemoFolderVisit(path);
     renderQuickLinksSection();
     await renderExplorerTree();
     renderDemoTable();
@@ -459,6 +457,8 @@ async function setCurrentDir(path) {
   }
 
   dirCache.set(path, listing);
+  // A pin on a drive that was out counted 0 demos.
+  quickLinkCountCache.set(path, listing.demos.length);
   if (currentDir !== path) return;
   listingDir = null;
   browserError = null;
@@ -731,10 +731,14 @@ function initAnalyzerBrowser() {
   triggerLocalFoldersScan();
 
   (async () => {
-    const startDir = (getPinnedFolders() || []).filter(isFolderPath)[0]
-      || (getDemoFolderHistory() || []).filter(isFolderPath)[0]
-      || (await defaultBrowseDir());
-    if (startDir) setCurrentDir(startDir);
+    // The first that can be read: a pin can be on a drive that isn't plugged in.
+    const folders = [...(getPinnedFolders() || []), ...(getDemoFolderHistory() || [])].filter(isFolderPath);
+    for (const folder of folders) {
+      await setCurrentDir(folder, { keepInRecent: true });
+      if (currentDir !== folder || !browserError) return;
+    }
+    const startDir = await defaultBrowseDir();
+    if (startDir && (currentDir === null || browserError)) setCurrentDir(startDir);
   })();
 }
 
@@ -750,7 +754,9 @@ const EXPLORER_DEFAULT_WIDTH = 260;
 // column get squeezed below a usable width — rather than a window-relative
 // percentage, which produced a confusingly different max % depending on
 // whether the window was maximized, restored, or moved to another monitor.
-const MIN_MAIN_COLUMN_WIDTH = 500;
+// The page's padding and the drag handle come out of it too, so a drag leaves
+// the column itself about 470 px, and a saved width 460 (styles.css).
+const ROOM_BESIDE_EXPLORER = 500;
 
 function initExplorerResize() {
   const handle = document.querySelector('#analyzer-explorer-resize-handle');
@@ -763,7 +769,7 @@ function initExplorerResize() {
     handle,
     axis: 'x',
     measure: () => sidebar.getBoundingClientRect().width,
-    limits: () => ({ min: EXPLORER_DEFAULT_WIDTH, max: page.clientWidth - MIN_MAIN_COLUMN_WIDTH }),
+    limits: () => ({ min: EXPLORER_DEFAULT_WIDTH, max: page.clientWidth - ROOM_BESIDE_EXPLORER }),
     apply: (px) => { sidebar.style.width = `${px}px`; },
     commit: (px) => { setAnalyzerExplorerWidth(px).catch(() => {}); }, // best-effort: a width that is not saved falls back to the default
     reset: () => {

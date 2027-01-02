@@ -117,7 +117,7 @@ pub struct ClipData {
     /// Why the take is not the whole clip (`take_length::why_partial`): from
     /// the OBS state beside it (#2110), a late start, a failed stop, a
     /// recording Studio never saw stop, a state file that can't be read, or a
-    /// clip the batch's end cut (#2115); or a sound file never finished.
+    /// clip the batch's end (#2115) or its demo's cut; or a sound file never finished.
     /// The Render tab marks the row, and take cleanup never deletes the take
     /// by itself. Read by the scan; `None` for a whole take.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -352,6 +352,16 @@ pub(super) fn stream_frame_counts(folder: &Path) -> Vec<usize> {
             None => Some(count_bmps(stream)),
         })
         .collect()
+}
+
+/// The picture size of the streams directly inside `folder` (one take
+/// folder), from an AVI's header or the first frame's. `None` when no stream
+/// there says it this cheaply (an OBS take, no stream).
+pub(crate) fn take_picture_size(folder: &Path) -> Option<(u32, u32)> {
+    collect_image_folders(folder)
+        .iter()
+        .map(|stream| stream_dimensions(stream))
+        .find(|&(width, height)| width > 0 && height > 0)
 }
 
 /// The audio HLAE wrote beside the streams in one take folder (#1105): the

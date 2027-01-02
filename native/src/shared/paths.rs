@@ -249,6 +249,33 @@ pub fn is_chain_demo_filename(filename: &str) -> bool {
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// True for a batch's chain and primer demos ([`is_chain_demo_filename`]). The
+/// plain copies it plays from are `patch::source_copies::is_copy_file_name`.
+pub fn is_studio_demo_filename(filename: &str) -> bool {
+    let name = filename.to_ascii_lowercase();
+    is_chain_demo_filename(&name) || name.strip_suffix(".dem") == Some(PRIMER_DEMO_STEM)
+}
+
+/// The characters Windows refuses in a file name, besides control ones.
+/// `clip_name.js` and `same_highlight.js` refuse the same.
+pub const REFUSED_IN_FILE_NAMES: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
+
+/// Windows device names: no file or folder can carry one, whatever
+/// follows its first dot.
+const RESERVED_NAMES: &[&str] = &[
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
+/// Whether Windows keeps the name `name` for a device. A file made under one by
+/// a `\\?\` path can't be opened, renamed or deleted by its normal one.
+pub fn is_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default();
+    RESERVED_NAMES
+        .iter()
+        .any(|r| stem.trim_end().eq_ignore_ascii_case(r))
+}
+
 /// Stable identity for one capture take, shared by the capture and render
 /// pipelines so they can correlate without either knowing about the other.
 ///
@@ -529,7 +556,6 @@ pub fn clear_capture_scratch(game_root: &Path, clear: ScratchClear) {
             &dod_dir.join("dodstudio_capture_done.cfg"),
             "Auto-clear Logs",
         );
-        remove_scratch_file(&dod_dir.join("dod_quit.cfg"), "Auto-clear Logs");
         // Legacy only: nothing has written a per-chain cfg since the helper cfg
         // absorbed those aliases. Kept so a user upgrading from a build that
         // did write them still gets them cleared, not because anything current

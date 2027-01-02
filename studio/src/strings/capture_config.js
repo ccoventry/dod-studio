@@ -2,7 +2,9 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { DEFAULT_AGR_FPS } from '../agr_rate.js';
+import { withCommas } from '../number_text.js';
 import { counted } from '../plural.js';
+import { ended } from '../sentence_end.js';
 
 // Demos Review's left-out line names before "and N more".
 const REVIEW_LEFT_OUT_NAMED = 3;
@@ -157,7 +159,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     OBS_ENABLE_HINT:
         'OBS 28+: enable this under Tools → WebSocket Server Settings (the checkbox, not the Connect Info panel).',
     OBS_PROVISION_HINT:
-        'DoD Studio records with its own OBS profile and scene ([DoD-Studio]), with your desktop sound and mic muted, then puts your own setup back.',
+        'DoD Studio captures with its own OBS profile and scene ([DoD-Studio]), with your desktop sound, mic and any sound you put into that scene muted, then puts your own setup back.',
     // ── Orphaned recording left by a previous run ───────────────────────────
     OBS_ORPHAN_TITLE: 'OBS is still recording',
     obsOrphanPrompt: (directory) =>
@@ -258,12 +260,9 @@ export const CAPTURE_CONFIG_STRINGS = {
     DECAL_FLUSH_TITLE:
       'Clear bullet holes and blood off the walls between one clip and the next, so a later capture does not inherit the damage from an earlier one. Off captures the walls exactly as the engine leaves them. How many decals the engine keeps is a separate thing — set r_decals in Initial Commands.',
     SAVE_LOCAL_PATCHED_LABEL: 'Save Local Patched Copy',
-    HOOK_RUNS_BATCH_LABEL: 'Seek Between Clips',
-    HOOK_RUNS_BATCH_TITLE:
-      'Play the original demos and jump straight to each clip, instead of patching a copy of every demo and fast-forwarding through it. Demos on other drives play where they are, with nothing copied (an older hook DLL copies them into the game folder for the batch and removes them afterwards). Needs the DoD Studio hook DLL; a batch that cannot run this way is patched as before. Turn off to patch every batch.',
     KEEP_GAME_BEHIND_LABEL: 'Keep the Game Behind Your Windows While Capturing',
     KEEP_GAME_BEHIND_TITLE:
-      'The game captures behind your other windows and leaves your mouse alone. Off: the game comes to the front while it records each clip, so you can watch. Full speed either way. Needs the DoD Studio hook DLL. Only a capture batch uses this: a game that Launch Game, Launch Preview or a review starts comes to the front when it opens, and a preview or review sent to a game that is already open leaves it where it is.',
+      'The game captures behind your other windows and leaves your mouse alone. Off: the game comes to the front as each clip starts, so you can watch. It leaves your keyboard alone, and may have no sound until you click it. Full speed either way. Needs the DoD Studio hook DLL. Only a capture batch uses this: a game that Launch Game, Launch Preview or a review starts comes to the front when it opens, and a preview or review sent to a game that is already open leaves it where it is.',
     PRE_ROLL_LABEL: 'Pre-roll (s):',
     PRE_ROLL_HINT: 'Time between the game reaching the clip and capture starting.',
     POST_ROLL_LABEL: 'Post-roll (s):',
@@ -279,22 +278,19 @@ export const CAPTURE_CONFIG_STRINGS = {
     KILL_GAPS_FAST_FORWARD: 'Fast-forward',
     KILL_GAPS_SPEED_UNIT: 'x',
     KILL_GAPS_HINT:
-      "Fast-forward speeds up a long wait between two kills inside the clip, from 2 s after one to 4 s before the next. It's part of the clip (no undo in the edit), and its sound is choppy. Needs Seek Between Clips.",
-    INITIAL_DELAY_LABEL: 'Initial Delay (s):',
-    INITIAL_DELAY_HINT: 'Time between the demo loading and the game moving to the first clip.',
+      "Fast-forward speeds up a long wait between two kills inside the clip, from 2 s after one to 4 s before the next. It's part of the clip (no undo in the edit), and its sound is choppy. A batch that can't jump to its clips keeps the wait at normal speed.",
     // Timing diagram (#150) — a visual timeline under the fields above,
     // showing how they relate to each other and to the recording window.
-    timingDiagramInitialDelayNote: (v) => `This timeline starts after Initial Delay (${v} s) has already passed — a once-per-demo wait, not part of the per-clip cycle below.`,
     TIMING_DIAGRAM_COL_TIME: 'Relative Time',
     TIMING_DIAGRAM_COL_EVENT: 'Event',
     // Signed offset from the first kill (0.0s) — matches the pre-Tauri egui
     // build's "+{n} sec" / "{n} sec" formatting.
     timingDiagramTime: (v) => (v >= 0 ? `+${v.toFixed(1)} s` : `${v.toFixed(1)} s`),
     timingDiagramPreRollEvent: (v) => `Normal speed, Pre-roll starts — Pre-roll is ${v} s`,
-    timingDiagramRecordStartEvent: (v) => `Recording starts — Start Lead is ${v} s`,
+    timingDiagramRecordStartEvent: (v) => `Capturing starts — Start Lead is ${v} s`,
     TIMING_DIAGRAM_FIRST_KILL_EVENT: 'First kill (anchor)',
     TIMING_DIAGRAM_LAST_KILL_EVENT: 'Last kill (anchor — illustrative gap, not a real streak length)',
-    timingDiagramRecordStopEvent: (v) => `Recording stops — Stop Trail is ${v} s`,
+    timingDiagramRecordStopEvent: (v) => `Capturing stops — Stop Trail is ${v} s`,
     timingDiagramPostRollEvent: (v) => `Post-roll ends, on to the next clip — Post-roll is ${v} s`,
     CAPTURE_FPS_LABEL: 'Capture FPS:',
     // Worth stating outright. This used to sit under Timing Options, and the
@@ -302,8 +298,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     // own tickrate is a different number entirely, and conflating the two is
     // how a "3 second" margin turned out to be 0.6.
     CAPTURE_FPS_TITLE:
-      'Frames per second written to the recorded video. Nothing to do with the demo\'s own tickrate, which is a property of how the demo was recorded and is not adjustable here. Not used in OBS mode — see OBS Capture FPS in the OBS Connection section below.',
-    OUTPUT_DIR_PLACEHOLDER: 'Capture output directory path...',
+      'Frames per second written to the captured video. Nothing to do with the demo\'s own tickrate, which is a property of how the demo was recorded and is not adjustable here. Not used in OBS mode — see OBS Capture FPS in the OBS Connection section below.',
+    OUTPUT_DIR_PLACEHOLDER: 'Capture output folder path...',
     // The chip at the end of each Capture Output row (#25).
     OUTPUT_ROW_CHECKING: 'Checking…',
     outputRowsCheckedLog: (folders, bad, ms) => `Capture Output: checked ${counted(folders, 'folder', 'folders')}, ${bad} with a problem, in ${ms} ms`,
@@ -316,16 +312,16 @@ export const CAPTURE_CONFIG_STRINGS = {
     OUTPUT_ROW_NOT_FULL_PATH_TITLE: 'Start the path with a drive letter, for example D:/captures.',
     OUTPUT_ROW_MALFORMED: 'Not a valid path',
     OUTPUT_ROW_MALFORMED_TITLE: 'This path has characters Windows does not allow in a folder name.',
-    OUTPUT_ROW_NOT_A_FOLDER: 'That is a file',
-    OUTPUT_ROW_NOT_A_FOLDER_TITLE: 'This path points at a file, not a folder.',
+    OUTPUT_ROW_NOT_A_FOLDER: 'Not a folder',
+    OUTPUT_ROW_NOT_A_FOLDER_TITLE: 'This path is a file, or has a file where a folder should be.',
     // The line under a row that cannot be used (#25): what is wrong with that path.
     OUTPUT_ROW_DRIVE_MISSING_DETAIL: "This drive isn't connected, so nothing can be captured here. Connect it, or remove this folder.",
     OUTPUT_ROW_NOT_FULL_PATH_DETAIL: 'Start with a drive letter, for example D:/captures.',
     OUTPUT_ROW_MALFORMED_DETAIL: "This has characters Windows doesn't allow in a folder name.",
-    OUTPUT_ROW_NOT_A_FOLDER_DETAIL: 'This is a file, not a folder. Pick the folder to write captures into.',
+    OUTPUT_ROW_NOT_A_FOLDER_DETAIL: 'This is a file, or has a file where a folder should be. Pick the folder to write captures into.',
     OUTPUT_ROW_OK_TITLE: 'This folder exists.',
     OUTPUT_ROW_CHECKING_TITLE: 'Checking this folder.',
-    ADD_DIRECTORY_BUTTON: 'Add Directory',
+    ADD_FOLDER_BUTTON: 'Add Folder',
     DESTINATIONS_HELP_TEXT: 'Captures are written here, and Render Studio scans these same locations for takes to render.',
     AUTO_CLEAR_LOGS_LABEL: 'Auto-clear Logs',
     AUTO_CLEAR_TEMP_DEMOS_LABEL: 'Auto-clear Temp Demos',
@@ -390,7 +386,7 @@ export const CAPTURE_CONFIG_STRINGS = {
       "ds_hud_hide_hints is now ds_hud_hide_mg_hint and hides only the machine gun's reload prompt. Demos show their auto-help hints as recorded: to hide them, set ds_hud_hints_follow_ah 1 and _ah 0 (the game saves _ah, so live hints go off too).",
     INIT_COMMANDS_LABEL: 'Initial Commands (run once at demo load):',
     INIT_COMMANDS_INFO_TITLE:
-      "If you already exec a movie config from your config.cfg or autoexec, you don't need to add anything here. If you exec one manually instead, add exec and its name here (it runs with Seek Between Clips on), or use Import Config below to pull its lines in as Initial Commands. Only a capture batch runs these: Launch Preview and Launch Game don't.",
+      "If you already exec a movie config from your config.cfg or autoexec, you don't need to add anything here. If you exec one manually instead, add exec and its name here, or use Import Config below to pull its lines in as Initial Commands. Only a capture batch runs these: Launch Preview and Launch Game don't.",
     ADD_INIT_COMMAND_BUTTON: '+ Add Initial Command',
     IMPORT_CFG_BUTTON: 'Import Config...',
     SETTING_VALUES_BUTTON: 'Show Setting Values...',
@@ -419,6 +415,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     HLAE_PATH_EMPTY: 'Set the path to hlae.exe: Start Capture needs it.',
     OUTPUT_DIR_EMPTY: 'Add a Capture Output folder: Start Capture needs somewhere to write.',
     AGR_FPS_EMPTY: 'Set AGR FPS: AGR captures need their own rate.',
+    // A Width and Height the game doesn't have (game_size_check.js).
+    sizeNotInGame: (size, near) => `This screen has no ${size}, so the game will most likely capture 640x480 instead.${near.length ? ` Sizes it has: ${near.join(', ')}.` : ''}`,
   },
   // ── main.js: sessions, settings dialogs, scan status, Clear actions ─────
   // Map library warnings. A demo names the map it was recorded on and stamps
@@ -577,6 +575,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     SETTING_FOR_CVAR: {
       mirv_movie_fps: 'Output Format → Capture FPS',
       r_decals: 'Pipeline → Flush Decals Between Clips',
+      // Its 1 when nothing sets it, a config's own value when only a config does (#2300).
+      mirv_movie_export_sound: 'its sound export rule: 1, or the value a config sets',
     },
     UNKNOWN_SETTING: 'its own setting',
     BANNED_TITLE: 'These commands are not allowed:',
@@ -637,9 +637,12 @@ export const CAPTURE_CONFIG_STRINGS = {
       'To keep your own values, make config.cfg read-only (right-click it, Properties, tick Read-only). The trade-off: settings you change inside the game, like binds and options, stop being saved too. DoD Studio never changes this file.',
     NOOP_TITLE: 'These commands have no effect:',
     NOOP_ADVICE:
-      'The pipeline (or the engine itself) always overrides or drops these before they could ever apply — not wrong, just wasted keystrokes.',
+      'The pipeline (or the engine itself) always overrides, drops or ignores these, so they never change a capture — not wrong, just wasted keystrokes.',
     NOOP_REASONS: {
       mirv_movie_filename: 'the pipeline sets this itself before every clip is captured',
+      ds_capture_run_in_background: 'every batch turns this on itself',
+      ds_capture_stay_behind: 'every batch sets this from Keep the Game Behind Your Windows While Capturing',
+      ds_demo_seek_skip_between: "a capture's own jumps never skip; only jumps you type in the game do",
     },
     noopRow: (command, reason, source) => {
       const isPlainSource = source === 'Initial Commands' || source === 'Scheduled Commands';
@@ -660,7 +663,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     // #679: the engine's filter for commands a demo carries.
     FILTERED_TITLE: 'The game drops these commands without running them:',
     FILTERED_ADVICE:
-      "Seek Between Clips (Pipeline tab) is off, so Initial and Scheduled Commands reach the game inside a patched copy of the demo, and the game filters every command a demo carries. With no message, it drops any command whose name contains bind, _set, kill, exit, quit, retry, _restart, writecfg, motdfile or motd_write, any name starting with connect, any alias, and any line containing exec. Turn Seek Between Clips on and DoD Studio's hook runs them all. A config file the game runs at start-up isn't filtered.",
+      "Studio can't jump to each clip in this game (its DemoPlayer.dll is missing or isn't a build it knows), so a batch plays patched copies of your demos. Initial and Scheduled Commands are then part of the demo, and the game filters every command a demo carries. With no message, it drops any command whose name contains bind, _set, kill, exit, quit, retry, _restart, writecfg, motdfile or motd_write, any name starting with connect, any alias, and any line containing exec. A config file the game runs at start-up isn't filtered.",
     // An Initial Command `exec <file>` the game refuses or won't find.
     MISSING_EXEC_TITLE: "The game won't run the file these Initial Commands exec:",
     MISSING_EXEC_ADVICE:
@@ -682,7 +685,7 @@ export const CAPTURE_CONFIG_STRINGS = {
   ROLLS: {
     BANNER_TITLE: 'These timings are shorter than this capture needs:',
     ADVICE:
-      'Playback only returns to real time one pre-roll before recording starts. Anything that has to happen at normal speed — the engine flushing its audio buffers after the fast-forward, the decal sweep, a Scheduled Command — has to fit inside that window, or it happens while the engine is still racing through frames.',
+      'Playback only returns to real time one pre-roll before capturing starts. Anything that has to happen at normal speed — the engine flushing its audio buffers after the fast-forward, the decal sweep, a Scheduled Command — has to fit inside that window, or it happens while the engine is still racing through frames.',
     tooShort: (name, have, need, binding) =>
       `<code>${name} ${have.toFixed(1)} s</code> — needs at least <code>${need.toFixed(1)} s</code> for ${binding}`,
   },
@@ -701,7 +704,7 @@ export const CAPTURE_CONFIG_STRINGS = {
   // ── skipped_demos_line.js: demos the game's batch skipped (#2025) ──────
   SKIPPED_DEMOS: {
     line: (demo, why) => (demo ? `The game skipped ${demo}: ${why}` : `The game's batch: ${why}`),
-    LINE_TITLE: "The hook DLL said so while the batch ran: the clips it had not recorded yet have no takes. The activity log has the hook's own words.",
+    LINE_TITLE: "The hook DLL said so while the batch ran: the clips it had not captured yet have no takes. The activity log has the hook's own words.",
     MORE: 'More demos were skipped: each is listed under the status line on the Capture page.',
   },
   // ── crash_map_warnings.js: maps a session crashed on (#207) ────────────
@@ -709,7 +712,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     title: (count) => `${count} demo${count === 1 ? ' is' : 's are'} on a map the game crashed on`,
     message: (maps) => `A capture on ${maps === 1 ? 'this map' : 'these maps'} ended in a crash before, for a reason the demo file can't show. Start the batch anyway?`,
     demos: (names) => (names.length <= 2 ? names.join(', ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`),
-    seen: (count, date, build) => `Seen ${count === 1 ? 'once' : `${count} times`}, last on ${date}${build ? `, ${build} build` : ''}.`,
+    seen: (count, date, build) => `Seen ${count === 1 ? 'once' : `${count} times`}, last on ${ended(`${date}${build ? `, ${build} build` : ''}`)}`,
     START_ANYWAY: 'Start anyway',
   },
   // ── packet_entity_limit.js: demos over the engine's limit (#207) ───────
@@ -728,7 +731,7 @@ export const CAPTURE_CONFIG_STRINGS = {
       window_resizing: "resizing the game's windows",
       other_drive_demos: 'playing a demo from another drive',
       map_lighting: 'the map lighting fixes',
-      demo_seek: 'jumping to each clip (Seek Between Clips)',
+      demo_seek: 'jumping to each clip (a batch plays patched copies of your demos instead)',
     },
     which: (exeBuild, differing) => (exeBuild
       ? `build ${exeBuild.number} from ${exeBuild.date}`
@@ -741,8 +744,11 @@ export const CAPTURE_CONFIG_STRINGS = {
     GAME_QUITS_OVER: "DoD quits the game if this isn't 1, so it's refused here.",
     FREEZES_THE_GAME: "This stops the game on purpose to test the hang report, so it's refused here.",
     SCHEDULED_BANNED: "Initial Commands only: it's refused as a Scheduled Command.",
-    droppedFromDemo: (pattern) => `Does nothing while Seek Between Clips is off: the game drops any command from a demo with '${pattern}' in it.`,
+    droppedFromDemo: (pattern) => `Does nothing here: Studio can't jump to each clip in this game, so a batch plays patched copies of your demos, and the game drops any command from a demo with '${pattern}' in it.`,
     NOOP_IN_INIT: 'Does nothing here: DoD Studio sets it before anything reads it.',
+    NOOP_OWN_TEXT: {
+      ds_demo_seek_skip_between: "Does nothing in a capture: its own jumps never skip. It's for jumps you type in the game.",
+    },
     HAS_A_SETTING: 'DoD Studio has a setting for this; typing it here is flagged.',
     FAST_FORWARD_RESTORED: "Lasts until the next clip: the fast-forward between clips sets this, and every clip's pre-roll puts your Initial Commands value back.",
     describe: (source, kind, builds) => {
@@ -857,7 +863,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     recording: (rate, status) => `Capturing at ${rate} fps: ${status || 'starting…'}`,
     // No count until the clip's frame total is known, rather than "frame 0 of 0".
     readingClip: (done, total) => (total > 0
-      ? `Reading the clip: frame ${done.toLocaleString()} of ${total.toLocaleString()}`
+      ? `Reading the clip: frame ${withCommas(done)} of ${withCommas(total)}`
       : 'Reading the clip…'),
     DELETING: 'Deleting the test clip…',
     RESTORING: 'Putting OBS back to your OBS Capture FPS…',
@@ -880,7 +886,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     GAME_UNMEASURED: "The game's own frame rate wasn't measured: the hook DLL in use is older than this test.",
     soundOk: (peak) => `Sound: present, loudest moment ${peak} dB.`,
     SOUND_MISSING: "Sound: the clip has no sound track. Check OBS's [DoD-Studio] Game Audio source.",
-    SOUND_SILENT: "Sound: the clip is silent. Check that OBS's [DoD-Studio] Game Audio source isn't muted.",
+    SOUND_SILENT: "Sound: the clip is silent. Check that OBS's [DoD-Studio] Game Audio source and the game's own volume aren't turned down.",
     COUNTERS_UNREAD: "OBS's own frame counters couldn't be read, so only the clip itself was checked.",
     ladderBest: (best, recommended, quality) =>
         `Steady up to ${best} fps at OBS Quality ${quality} on this demo. Recommended: ${recommended} fps (one step lower, for busier maps).`,

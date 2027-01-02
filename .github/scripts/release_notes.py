@@ -158,6 +158,12 @@ def classify(note: str, labels: list[str] | None = None) -> tuple[str, str]:
     return "Changed", note
 
 
+def _has_note(pr: PullRequest) -> bool:
+    """Whether the PR adds a line to the notes; `Changed: none` adds none."""
+    note = extract_release_note(pr.body)
+    return note is not None and classify(note)[1] != ""
+
+
 def group_notes(prs: list[PullRequest]) -> dict[str, list[tuple[str, int]]]:
     """{group: [(note, pr number)]}, each list in PR-number order."""
     groups: dict[str, list[tuple[str, int]]] = {name: [] for name in GROUPS}
@@ -244,10 +250,10 @@ def apply_supersedes(prs: list[PullRequest]) -> tuple[list[PullRequest], list[st
             f"#{number} dropped: superseded by #{by}"
             + (f" (in turn superseded by #{top})" if top != by else "")
         )
-        if extract_release_note(by_number[number].body) is not None:
+        if _has_note(by_number[number]):
             lost.setdefault(top, []).append(number)
     for top, numbers in sorted(lost.items()):
-        if extract_release_note(by_number[top].body) is None:
+        if not _has_note(by_number[top]):
             log.append(
                 f"warning: #{top} supersedes {_list(numbers)} but has no release note of its own; "
                 f"their notes are dropped with nothing in their place"

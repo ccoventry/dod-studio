@@ -1126,8 +1126,9 @@ file too. So a demo cut off before its end plays up to the cut wherever
 lists); only the console's `playdemo` needs it repaired. In the stock game
 that holds only for the session's first demo: after another demo the
 reader keeps that demo's directory count and loads nothing of the cut file
-(`docs/goldsrc_viewdemo.md` §2), which the hook's `demo_directory_reset`
-fixes.
+(`docs/goldsrc_viewdemo.md` §2), and a demo with two `NextSection` frames in a
+row after its loading part ends right there, first or not (#2273). The hook's
+`demo_directory_reset` fixes both.
 
 ### 14.3 The clock: `playdemo`'s speed, `host_framerate` and `timedemo`
 

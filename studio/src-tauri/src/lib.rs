@@ -4,10 +4,14 @@ mod analyzer_cmd;
 mod audit_cmd;
 mod audit_manager;
 mod auditor_build;
+mod auditor_capture;
+mod auditor_folder;
 mod batch_catch_up;
 mod batch_close;
 mod batch_copies;
 mod batch_eta;
+mod batch_owner;
+mod batch_project;
 mod blender_manager;
 mod builtin_profiles;
 mod capture_batch_cmd;
@@ -17,9 +21,12 @@ mod capture_history_manager;
 mod capture_manager;
 mod capture_room_manager;
 mod capture_room_partial;
+mod catch_up_drives;
+mod catch_up_forget;
 mod catch_up_takes;
 mod changed_demos;
 mod clip_relink_manager;
+mod clip_tally;
 mod clip_verdicts;
 mod combine_manager;
 mod config_checks_cmd;
@@ -44,6 +51,7 @@ mod file_replace;
 mod form_history;
 mod game_folder;
 mod game_process_manager;
+mod game_sizes_cmd;
 mod hand_over;
 mod hd_manager;
 mod hlae_release_cmd;
@@ -110,6 +118,7 @@ mod stop_after_clip;
 mod take_checks_manager;
 mod take_cleanup_manager;
 mod take_delete_manager;
+mod take_delete_turn;
 mod take_leaving;
 mod take_preview_manager;
 mod take_readers;
@@ -122,6 +131,7 @@ mod update_leftovers;
 mod updater_manager;
 mod vegas_manager;
 mod watch_in_game;
+mod wrong_size_takes;
 
 /// Helpers this crate's own tests share. See `Scratch` on why a temporary
 /// directory needs a guard rather than a trailing `remove_dir_all` (#253).
@@ -355,6 +365,9 @@ pub fn run() {
             read_cfg_commands,
             check_engine_processes,
             batch_catch_up::catch_up_unwatched_batches,
+            batch_catch_up::check_waiting_clips,
+            catch_up_forget::forget_waiting_clips,
+            batch_project::set_batch_project,
             batch_close::wait_for_batch_start,
             kill_engine_processes,
             game_process_manager::check_running_game,
@@ -363,6 +376,7 @@ pub fn run() {
             steam_state,
             start_steam,
             send_preview_to_running_game,
+            review_manager::review_hook_dll_missing,
             review_manager::start_highlight_review,
             review_manager::stop_highlight_review,
             review_manager::game_review_progress,
@@ -379,6 +393,7 @@ pub fn run() {
             export_space_cmd::capture_pool_room,
             export_space_cmd::capture_folder_drives,
             export_space_cmd::diagnose_capture_output_paths,
+            game_sizes_cmd::game_sizes,
             queue_render_batch,
             start_queued_render,
             cancel_render_job,
@@ -536,7 +551,8 @@ pub fn run() {
             updater_manager::check_for_update,
             hlae_release_cmd::look_for_newer_hlae,
             hlae_release_cmd::newer_hlae,
-            updater_manager::download_and_install_update,
+            updater_manager::download_update,
+            updater_manager::install_update,
             updater_manager::restart_app,
             updater_manager::release_history,
             updater_manager::is_debug_build,

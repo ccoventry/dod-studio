@@ -93,10 +93,10 @@ export function createDetailDamageWarning({ getHandlers, getTail = configuredTai
   });
 
   /** One damaged demo's line, `{ el, hint, paint }`: its Repair hint, and what
-   *  writes its texts again. `clock` is where it breaks, `part` its
+   *  writes its texts again. `place` is where it breaks, `part` its
    *  `{ number, count }` in a group or null, `near` its highlights within
    *  `tail` seconds of the damage, `isShown(streak)` the list's Player filter. */
-  function damageLine(demo, { clock, part, near, tail, isShown }) {
+  function damageLine(demo, { place, part, near, tail, isShown }) {
     const line = document.createElement('div');
     line.className = 'detail-damage-line';
     const text = document.createElement('span');
@@ -114,8 +114,8 @@ export function createDetailDamageWarning({ getHandlers, getTail = configuredTai
       const after = afterDamageFacts(tries?.of(demo), isShown);
       const name = demo.name || fileNameOf(demo.path || '');
       const damaged = part
-        ? R.detailPartDamaged({ ...part, name }, clock, offer, tried, after)
-        : R.detailDamaged(clock, offer, tried, after);
+        ? R.detailPartDamaged({ ...part, name }, place, offer, tried, after)
+        : R.detailDamaged(place, offer, tried, after);
       percent.textContent = after?.percent === undefined ? '' : R.detailLooking(after.percent);
       setText(text, damaged + (missingEnd ? R.MISSING_END : ''));
       setText(note, near > 0 ? R.detailAfterRoll(near, secondsText(tail), tellsToRepairFirst(offer, tried)) : '');
@@ -142,11 +142,12 @@ export function createDetailDamageWarning({ getHandlers, getTail = configuredTai
     box.className = 'detail-damage-warning';
     box.setAttribute('role', 'status');
     const tail = getTail();
-    for (const { demo, index, clock } of damaged) {
+    for (const { demo, index, clock, map } of damaged) {
+      const place = map ? R.detailPlace(clock, map.name, map.number) : clock;
       const isShown = (streak) => isVisible(demo, streak);
       const near = afterRollsHittingDamage(demo, tail, isShown);
       const part = numbers ? { number: numbers[index], count } : null;
-      const build = () => damageLine(demo, { clock, part, near, tail, isShown });
+      const build = () => damageLine(demo, { place, part, near, tail, isShown });
       const line = { demo, build, ...build() };
       lines.push(line);
       box.append(line.el);

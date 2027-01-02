@@ -20,7 +20,7 @@
 import { cancelDemoRepair, demosWithoutDirectory, logFrontendEvent } from './ipc_bridge.js';
 import { themedConfirm } from './themed_confirm.js';
 import { repairEndedSince, repairJobFor, repairJobsEnded, runRepairJob } from './queue_repair_hint.js';
-import { leftUnrepaired } from './repair_error.js';
+import { ALREADY_REPAIRING, leftUnrepaired } from './repair_error.js';
 import { isStalledDemo } from './repair_view.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { clockFloor, durationTextMs } from './time_format.js';
@@ -121,13 +121,16 @@ export function demoToPreview(demo, cut) {
 }
 
 /** The line a batch (or, with `preview`, a Launch Preview) stops with
- *  after `cut` (confirmCutOffDemos' result) was cancelled, or waited on a
- *  row's Repair & Split, else null. A cancel counts only the copies the
- *  queue holds. */
+ *  after `cut` (confirmCutOffDemos' result) was cancelled, waited on a
+ *  row's Repair & Split, or met a repair it can't wait on, else null. A cancel
+ *  counts only the copies the queue holds. */
 export function cutOffStopLine(cut, preview) {
   if (cut?.cancelled) return STRINGS.REPAIR.cutOffRepairsCancelled(copiesInQueue(cut.repaired));
-  if (cut?.split?.length) return STRINGS.REPAIR.cutOffSplitWhileWaiting(cut.split, preview);
-  return null;
+  // With both, each demo is named: the user has something to do for either.
+  const lines = [];
+  if (cut?.split?.length) lines.push(STRINGS.REPAIR.cutOffSplitWhileWaiting(cut.split, preview));
+  if (cut?.elsewhere?.length) lines.push(STRINGS.REPAIR.cutOffRepairedElsewhere(cut.elsewhere, preview));
+  return lines.length ? lines.join(' ') : null;
 }
 
 /** The demos of `paths` cut off before their end, each once, `[{ path,
@@ -174,8 +177,10 @@ function waitOnRowJob(run, job) {
  *  bar in the queue and logs its own lines), calling `onRepair(done,
  *  total)` before each. A repair the row already runs for a path is waited
  *  on, not started again; when that is a Repair & Split, the demo is now its
- *  pieces and is listed in `split`. Resolves to `{ repaired, split,
- *  cancelled }`: `repaired` a Map from each repaired path to the queue entry
+ *  pieces and is listed in `split`. A repair started elsewhere (the Demo
+ *  Analyzer, the Damaged Demos tab, the game's damaged-demo notice) is no such
+ *  job, so its demo is listed in `elsewhere`. Resolves to `{ repaired, split,
+ *  elsewhere, cancelled }`: `repaired` a Map from each repaired path to the queue entry
  *  of its repaired copy (null when it is not in the queue: its scan was
  *  cancelled or failed, or the job threw after it wrote the copy, and the
  *  original's row stays, still cut off, queue_swap.js); the ones not
@@ -186,6 +191,7 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now, e
   const repaired = new Map();
   const notRepaired = [];
   const split = [];
+  const elsewhere = [];
   const run = { preview, cancelled: false, path: null, stopWaiting: null };
   runs.add(run);
   try {
@@ -196,8 +202,10 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now, e
       const demo = (demos || []).find((d) => samePath(d.path, path));
       const rowJob = demo ? repairJobFor(path) : null;
       // A row job (Repair all's too) that ended after the ask opened: its
-      // result stands, as a waited-on job's does (#2046).
-      const ended = demo && !rowJob ? endedSince(path) : null;
+      // result stands, as a waited-on job's does (#2046). Not one turned away
+      // for a repair elsewhere: that one can be over by now, so it is tried again.
+      const last = demo && !rowJob ? endedSince(path) : null;
+      const ended = last?.result === ALREADY_REPAIRING ? null : last;
       let copy;
       if (rowJob || ended) {
         copy = rowJob ? await waitOnRowJob(run, rowJob) : ended.result;
@@ -217,7 +225,8 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now, e
         copy = demo ? await repair(demo).catch(() => null) : false;
         run.path = null;
       }
-      if (leftUnrepaired(copy)) notRepaired.push(name);
+      if (copy === ALREADY_REPAIRING) elsewhere.push(name);
+      else if (leftUnrepaired(copy)) notRepaired.push(name);
       else repaired.set(path, typeof copy === 'object' ? copy : null);
     }
   } finally {
@@ -226,15 +235,15 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now, e
   const elapsed = durationTextMs(now() - started);
   if (run.cancelled) {
     log(R.cutOffRepairsCancelledLog(preview, repaired.size, copiesInQueue(repaired), found.length, elapsed, stalled.length > 0));
-    return { repaired, split, cancelled: true };
+    return { repaired, split, elsewhere, cancelled: true };
   }
   const stallNames = stalled.map(({ path }) => fileNameOf(path));
   const [stalls, cuts] = [true, false].map((want) => notRepaired.filter((name) => stallNames.includes(name) === want));
   if (cuts.length > 0) log(R.cutOffNotRepairedLog(preview, cuts));
   if (stalls.length > 0) log(R.stallNotRepairedLog(preview, stalls));
-  // A split stops it instead (confirmCutOffDemos logs that line).
-  if (split.length === 0) log(R.cutOffRepairsEndedLog(preview, repaired.size, found.length, elapsed, stalled.length > 0));
-  return { repaired, split, cancelled: false };
+  // A split or a repair elsewhere stops it instead (confirmCutOffDemos logs that line).
+  if (split.length === 0 && elsewhere.length === 0) log(R.cutOffRepairsEndedLog(preview, repaired.size, found.length, elapsed, stalled.length > 0));
+  return { repaired, split, elsewhere, cancelled: false };
 }
 
 /**
@@ -243,11 +252,13 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now, e
  * stops it outside DoD Studio (stalledAmong), offers Repair first or Start
  * anyway, once for all of them. `demos`: the queue entries of `paths`, which Repair first repairs.
  * `onRepair(done, total)`: the caller's progress line while it repairs.
- * Resolves `{ go, repaired, tried, cancelled, split }`: `go` false on
+ * Resolves `{ go, repaired, tried, cancelled, split, elsewhere }`: `go` false on
  * Cancel, when Repair first was cancelled (`cancelled`,
- * cancelCutOffRepairs), and when a demo it waited on was repaired and split
+ * cancelCutOffRepairs), when a demo it waited on was repaired and split
  * from its row meanwhile (`split`, its names: the queue holds its pieces,
- * so the picks are the user's to check, and this is logged);
+ * so the picks are the user's to check, and this is logged), and when one is
+ * being repaired elsewhere (`elsewhere`, its names, logged too: played now it
+ * would be the unrepaired original);
  * `repaired` maps each path repaired to the queue entry of its repaired
  * copy, which the queue holds in its place now (null when the copy is not
  * in it and the original's row stayed); `tried` true when Repair first ran,
@@ -287,12 +298,13 @@ export async function confirmCutOffDemos(paths, { preview = false, demos, onRepa
   if (stalled.length > 0) log(R.stallAskedLog(preview, stalled.map(({ path, clock }) => ({ name: fileNameOf(path), clock })), answer));
   if (answer === 'anyway') return none;
   if (answer !== 'repair') return { go: false, repaired: new Map() };
-  const { repaired, split, cancelled } = await repairEach(found, demos, {
+  const { repaired, split, elsewhere, cancelled } = await repairEach(found, demos, {
     preview, repair, log, onRepair, now, endedSince: (path) => endedSince(path, since), stalled,
   });
-  if (!cancelled && split.length > 0) {
-    log(R.cutOffPicksLostLog(preview, R.cutOffSplitWhileWaiting(split, preview)));
-    return { go: false, tried: true, cancelled: false, repaired, split };
+  const result = { go: !cancelled, tried: true, cancelled, repaired, split, elsewhere };
+  if (!cancelled && (split.length > 0 || elsewhere.length > 0)) {
+    log(R.cutOffPicksLostLog(preview, cutOffStopLine(result, preview)));
+    result.go = false;
   }
-  return { go: !cancelled, tried: true, cancelled, repaired, split };
+  return result;
 }

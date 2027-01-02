@@ -42,8 +42,13 @@ fn write_temp(temp: &Path, contents: &str) -> std::io::Result<()> {
 /// read-only target is refused. Blocks on the disk, so call it off the main
 /// thread. Returns the error text to show.
 pub fn replace_file(path: &Path, contents: &str) -> Result<(), String> {
-    let shown = path.display().to_string();
-    refuse_read_only(path).map_err(|e| messages::failed_to_write_file(&shown, e))?;
+    replace(path, contents)
+        .map_err(|e| messages::failed_to_write_file(&path.display().to_string(), e))
+}
+
+/// [`replace_file`], for a caller with words of its own for a failure.
+pub fn replace(path: &Path, contents: &str) -> std::io::Result<()> {
+    refuse_read_only(path)?;
     let temp = temp_path(path);
     let result = write_temp(&temp, contents).and_then(|()| std::fs::rename(&temp, path));
     if result.is_err() {
@@ -51,7 +56,7 @@ pub fn replace_file(path: &Path, contents: &str) -> Result<(), String> {
         // and the write's own error is the one to show.
         let _ = std::fs::remove_file(&temp);
     }
-    result.map_err(|e| messages::failed_to_write_file(&shown, e))
+    result
 }
 
 #[cfg(test)]

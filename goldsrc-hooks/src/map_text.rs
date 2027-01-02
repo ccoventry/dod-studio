@@ -65,6 +65,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::engine::{self};
 use crate::names::console_name;
+use crate::plural::plural;
 use crate::setting::Cvar;
 
 pub const NAME: &str = console_name!("hud_hide_map_text");
@@ -287,8 +288,9 @@ fn load(level: &str) {
             "map_text: could not parse the entity lump of {level} ({why}) -- nothing will be hidden on {map}"
         ),
         Some(Ok(_)) => format!(
-            "map_text: {map} declares {} on-screen string(s){}",
+            "map_text: {map} declares {} on-screen {}{}",
             strings.len(),
+            plural(strings.len(), "string", "strings"),
             if strings.is_empty() {
                 String::new()
             } else {
@@ -424,7 +426,10 @@ pub fn status_line() -> Option<String> {
     let map = if map.is_empty() {
         "no map read yet".to_string()
     } else {
-        format!("{map} declares {count} on-screen string(s)")
+        format!(
+            "{map} declares {count} on-screen {}",
+            plural(count, "string", "strings")
+        )
     };
     Some(format!(
         "{NAME} = {} -- {map}; {hidden} hidden this session",

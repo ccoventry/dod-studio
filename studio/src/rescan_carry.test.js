@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { matchRescanHighlights, matchSetAside, applyRescanWork, rescanReport } from './rescan_carry.js';
 import { keepSetAside } from './set_aside.js';
+import { noteSent } from './batch_highlights.js';
 import { UNCARRIED_REASON } from './split_carry.js';
 import { renameUidsInTakeIndex, streakUid, recordTake, resolveTake } from './take_index.js';
 
@@ -47,6 +48,242 @@ describe('carrying work across a rescan', () => {
     expect(triple).toMatchObject({ notes: 'the triple', curation: 'Keep', status: 'Captured', start_index: 0, end_index: 2 });
     expect(nade.notes).toBeUndefined();
     expect(resolveTake(takeIndex, 'sess/chain_01_b0')).toEqual([streakUid(PATH, triple)]);
+  });
+
+  it('a life that gained a kill in its middle keeps the work, its range and its take', () => {
+    const kills = [[100, 10, 'K98'], [400, 13, 'K98'], [600, 15, 'K98'], [800, 17.5, 'BAR']];
+    const older = [kills[0], kills[2], kills[3]];
+    const carry = (work) => {
+      const [previous, fresh] = [demo([hl(older, work)]), demo([hl(kills), hl([[5000, 60, 'BAR']])])];
+      const result = matchRescanHighlights(previous, fresh);
+      expect(result.setAside).toEqual([]);
+      applyRescanWork(previous, result);
+      return fresh.streaks[0];
+    };
+    expect(carry({ notes: 'n', curation: 'Keep' })).toMatchObject({ notes: 'n', curation: 'Keep', start_index: 0, end_index: 3 });
+    expect(carry({ curation: 'Keep', start_index: 1, end_index: 2 })).toMatchObject({ start_index: 2, end_index: 3 });
+    expect(carry({ status: 'Captured', start_index: 0, end_index: 1, capturedRange: { start: 0, end: 1 } }))
+      .toMatchObject({ status: 'Captured', start_index: 0, end_index: 2, capturedRange: { start: 0, end: 2 } });
+  });
+
+  it('a life that gained a kill takes its work although a victim is named another way now', () => {
+    const kills = [[100, 10, 'K98'], [400, 13, 'K98'], [600, 15, 'K98']];
+    const from = hl([kills[0], kills[2]], { victims: ['Player 40', 'Bob'], notes: 'n' });
+    const to = hl(kills, { victims: ['Andr\u{fffd}', 'Carl', 'Bob'] });
+    expect(matchRescanHighlights(demo([from]), demo([to])).carried).toEqual([expect.objectContaining({ from, to })]);
+  });
+
+  it('a grenade that killed two keeps the Kill Range and the take on the victim they were made for', () => {
+    const both = [[1000, 10, 'Grenade'], [1000, 10, 'Grenade']];
+    const carry = (from, to) => {
+      const [previous, fresh] = [demo([from]), demo([to])];
+      applyRescanWork(previous, matchRescanHighlights(previous, fresh));
+      return fresh.streaks[0];
+    };
+    const captured = { status: 'Captured', start_index: 0, end_index: 0, capturedRange: { start: 0, end: 0 } };
+    expect(carry(hl(both.slice(1), { victims: ['Bob'], ...captured }), hl(both, { victims: ['Andr\u{fffd}', 'Bob'] })))
+      .toMatchObject({ status: 'Captured', start_index: 1, end_index: 1, capturedRange: { start: 1, end: 1 } });
+    // A later kill makes it a life with one between: the same.
+    const last = [1500, 15, 'K98'];
+    const older = hl([both[1], [1200, 12, 'BAR'], last], { victims: ['Bob', 'Carl', 'Dan'], ...captured, end_index: 1, capturedRange: { start: 0, end: 1 } });
+    expect(carry(older, hl([...both, [1200, 12, 'BAR'], [1300, 13, 'BAR'], last], { victims: ['Andr\u{fffd}', 'Bob', 'Carl', 'Ed', 'Dan'] })))
+      .toMatchObject({ start_index: 1, end_index: 2, capturedRange: { start: 1, end: 2 } });
+    // Both known before, one of them by another name.
+    expect(carry(hl([...both, last], { victims: ['Player 40', 'Bob', 'Dan'], start_index: 0, end_index: 1 }), hl([...both, [1200, 12, 'BAR'], last], { victims: ['Andr\u{fffd}', 'Bob', 'Carl', 'Dan'] })))
+      .toMatchObject({ start_index: 0, end_index: 1 });
+  });
+
+  it('a life that gained a kill is only found as the same player\'s, in one place, and once', () => {
+    const kills = [[100, 10, 'K98'], [400, 13, 'K98'], [600, 15, 'K98']];
+    const from = hl([kills[0], kills[2]], { notes: 'n' });
+    const reasonFor = (...fresh) => matchRescanHighlights(demo([from]), demo(fresh)).uncarried.map((u) => u.reason);
+    expect(reasonFor(hl(kills, { player_index: 4, steam_id: '2' }))).toEqual([UNCARRIED_REASON.NOT_FOUND]);
+    expect(reasonFor(hl(kills), hl(kills))).toEqual([UNCARRIED_REASON.NOT_FOUND]);
+
+    // Two highlights that are one life now: the last one's work finds it taken.
+    const one = [kills[0], [400, 13, 'BAR'], kills[2]];
+    const middle = hl([one[1]], { curation: 'Keep' });
+    const result = matchRescanHighlights(demo([from, middle]), demo([hl(one)]));
+    expect(result.carried.map((c) => c.from)).toEqual([from]);
+    expect(result.uncarried).toEqual([{ from: middle, reason: UNCARRIED_REASON.TAKEN }]);
+    // And so does one whose kills lie apart in a life that kept its id.
+    const whole = hl(one, { curation: 'Skip' });
+    const kept = matchRescanHighlights(demo([whole, hl([one[0], one[2]], { player_index: 3, notes: 'n' })]), demo([hl(one), hl([[5000, 50, 'K98'], [5200, 55, 'K98']])]));
+    expect(kept.carried.map((c) => c.from)).toEqual([whole]);
+    expect(kept.uncarried.map((u) => u.reason)).toEqual([UNCARRIED_REASON.TAKEN]);
+  });
+
+  it('a life that gained a kill keeps its work though one other life looks like the old one', () => {
+    const KEY = '100-old';
+    const gained = hl([[1000, 10, 'K98'], [1200, 12, 'BAR'], [1300, 13, 'K98']], { victims: ['x', 'z', 'y'] });
+    const lookalike = hl([[5000, 50, 'K98'], [5300, 53, 'K98']], { victims: ['x', 'y'] });
+    // Known to be the same file, another file, and work from before keys were kept.
+    [[KEY, KEY], [KEY, '200-new'], [undefined, undefined]].forEach(([made, now]) => {
+      const from = hl([[1000, 10, 'K98'], [1300, 13, 'K98']], { victims: ['x', 'y'], curation: 'Keep', source_key: made });
+      const result = matchRescanHighlights({ ...demo([from]), file_key: made }, { ...demo([gained, lookalike]), file_key: now });
+      expect(result.carried).toEqual([expect.objectContaining({ from, to: gained, start_index: 0, end_index: 2 })]);
+    });
+    // A lone kill whose victim has another name now, in a life that gained one after it.
+    const lone = hl([[1000, 10, 'K98']], { victims: ['Player 40'], notes: 'n', source_key: KEY });
+    const longer = hl([[1000, 10, 'K98'], [1200, 12, 'BAR']], { victims: ['Andr\u{fffd}', 'z'] });
+    const unnamed = hl([[9000, 90, 'K98']], { victims: [undefined] });
+    expect(matchRescanHighlights({ ...demo([lone]), file_key: KEY }, { ...demo([longer, unnamed]), file_key: KEY }).carried)
+      .toEqual([expect.objectContaining({ from: lone, to: longer, start_index: 0, end_index: 0 })]);
+    // Set aside with the demo, it comes back to its own life too.
+    const aside = hl([[1000, 10, 'K98'], [1300, 13, 'K98']], { victims: ['x', 'y'], curation: 'Keep', source_key: KEY });
+    expect(matchRescanHighlights({ ...demo([]), setAside: [aside] }, { ...demo([gained, lookalike]), file_key: KEY }).carried.map((c) => c.to)).toEqual([gained]);
+  });
+
+  it('a one-kill highlight that fits two places goes to the one with its kill at its own tick', () => {
+    const from = hl([[600, 15, 'K98']], { notes: 'n' });
+    const [gained, other] = [hl([[400, 13, 'BAR'], [600, 15, 'K98']]), hl([[9000, 99, 'K98']])];
+    expect(matchRescanHighlights(demo([from]), demo([gained, other])).carried).toEqual([expect.objectContaining({ from, to: gained, start_index: 1, end_index: 1 })]);
+  });
+
+  it('a take whose kills aren\'t all the highlight\'s has no range on the life that gained one', () => {
+    const kills = [[100, 10, 'K98'], [400, 13, 'K98'], [600, 15, 'K98']];
+    const from = hl([kills[0], kills[2]], { status: 'Captured', capturedRange: { start: 0, end: 2 } });
+    expect(matchRescanHighlights(demo([from]), demo([hl(kills)])).carried[0].captured).toBeNull();
+  });
+
+  it('the same match with its start cut off keeps its work, though no kill is at its tick or time', () => {
+    const KEY = '100-old';
+    const lives = [[[5000, 50, 'K98'], [5400, 54, 'BAR']], [[9000, 90, 'Colt'], [9700, 97, 'K98']], [[15000, 150, 'BAR']]];
+    const worked = (extra) => lives.map((kills) => hl(kills, { notes: 'n', source_key: KEY, ...extra }));
+    const cut = lives.map((kills) => hl(kills.map(([tick, secs, weapon]) => [tick - 2000, secs - 20, weapon])));
+    const carried = (streaks, fresh) => matchRescanHighlights({ ...demo(streaks), file_key: KEY }, { ...demo(fresh), file_key: '200-new' }).carried.length;
+    expect(carried(worked(), cut)).toBe(3);
+    // One life that fits says nothing.
+    expect(carried(worked().slice(1), cut.slice(1))).toBe(0);
+    // The lives with no work on them count, for a highlight a batch was sent with too.
+    const one = worked({ notes: undefined });
+    one[0].notes = 'n';
+    noteSent([one[1]]);
+    const result = matchRescanHighlights({ ...demo(one), file_key: KEY }, { ...demo(cut), file_key: '200-new' });
+    expect([result.carried, result.pick].map((l) => l.map((c) => c.from))).toEqual([[one[0]], [one[1]]]);
+    // Nor do lives that each moved by something else, or a clock that stands still.
+    const apart = cut.map((s, i) => hl(s.kills.map(([tick, secs, weapon]) => [tick, secs + i * 200, weapon])));
+    expect(carried(worked(), apart)).toBe(0);
+    // A cut moves every kill alike: two lives of another recording that fit within a
+    // second of each other don't.
+    const nameless = (streaks) => streaks.map((s) => ({ ...s, victims: undefined }));
+    const near = cut.map((s, i) => hl(s.kills.map(([tick, secs, weapon]) => [tick, secs + i * 0.4, weapon])));
+    expect(carried(nameless(worked()), nameless(near))).toBe(0);
+    const still = (streaks) => streaks.map((s, i) => ({ ...s, kills: s.kills.map(([tick, , weapon]) => [tick, 5, `${weapon} ${i}`]) }));
+    expect(carried(still(worked()), still(cut))).toBe(0);
+  });
+
+  it('a match turned down doesn\'t keep the place from the work that belongs there', () => {
+    const KEY = '100-old';
+    const [one, two] = [1000, 6000].map((tick) => hl([[tick, tick / 100, 'K98']], { notes: `at ${tick}`, source_key: KEY }));
+    const to = hl([[5500, 55, 'BAR'], [6000, 60, 'K98']]);
+    const result = matchRescanHighlights({ ...demo([one, two]), file_key: KEY }, { ...demo([to]), file_key: '200-new' });
+    expect(result.carried).toEqual([expect.objectContaining({ from: two, to })]);
+    expect(result.uncarried).toEqual([{ from: one, reason: UNCARRIED_REASON.OTHER_MOMENT }]);
+
+    // Nor do two turned down one after the other.
+    const early = hl([[500, 5, 'K98']], { notes: 'at 500', source_key: KEY });
+    const three = matchRescanHighlights({ ...demo([early, one, two]), file_key: KEY }, { ...demo([to]), file_key: '200-new' });
+    expect(three.carried.map((c) => c.from)).toEqual([two]);
+    expect(three.uncarried.map((u) => [u.from, u.reason])).toEqual([[early, UNCARRIED_REASON.OTHER_MOMENT], [one, UNCARRIED_REASON.OTHER_MOMENT]]);
+  });
+
+  it('a place already given isn\'t given again on a later look', () => {
+    const KEY = '100-old';
+    const worked = (tick, weapon) => hl([[tick, tick / 100, weapon]], { notes: weapon, source_key: KEY });
+    const [x, y, z] = [worked(1000, 'K98'), worked(1200, 'BAR'), worked(3000, 'Colt')];
+    const fresh = demo([hl([[1000, 10, 'K98'], [1200, 12, 'BAR']]), hl([[9000, 90, 'Colt']])]);
+    const result = matchRescanHighlights({ ...demo([x, y, z]), file_key: KEY }, { ...fresh, file_key: '200-new' });
+    expect(result.carried.map((c) => c.from)).toEqual([x]);
+    expect(result.uncarried.map((u) => [u.from, u.reason])).toEqual(expect.arrayContaining([[y, UNCARRIED_REASON.TAKEN], [z, UNCARRIED_REASON.OTHER_MOMENT]]));
+  });
+
+  it('work made on another recording isn\'t put on the first file when it comes back', () => {
+    const livesOfA = [[[5000, 50, 'K98'], [5400, 54, 'BAR']], [[9000, 90, 'Colt'], [9700, 97, 'K98']], [[15000, 150, 'Garand']]];
+    const asideOfA = livesOfA.map((kills) => hl(kills, { notes: 'on A', source_key: '100-a' }));
+    const onB = hl([[15060, 150.6, 'Garand']], { notes: 'on B', source_key: '200-b' });
+    const back = { ...demo(livesOfA.map((kills) => hl(kills))), file_key: '100-a' };
+    const result = matchRescanHighlights({ ...demo([onB]), file_key: '200-b', setAside: asideOfA }, back);
+    expect(result.carried.map((c) => c.from)).toEqual(asideOfA);
+    expect(result.setAside).toEqual([onB]);
+  });
+
+  it('a highlight a batch was sent with isn\'t followed into another recording', () => {
+    const KEY = '100-old';
+    const from = hl([[5000, 50, 'Garand']], { source_key: KEY });
+    noteSent([from]);
+    const at = (tick, file_key) => ({ ...demo([hl([[tick, tick / 100, 'Garand']])]), file_key });
+    const pick = (fresh) => matchRescanHighlights({ ...demo([from]), file_key: KEY }, fresh).pick.length;
+    expect(pick(at(5001, '150-same'))).toBe(1);
+    expect(pick(at(120000, '200-new'))).toBe(0);
+  });
+
+  it('another recording put at the demo\'s path takes no work, and the first one put back gets it again', () => {
+    const KEY = '100-old';
+    const from = hl([[5000, 50, 'Garand']], { curation: 'Keep', notes: 'wallbang', status: 'Captured', source_key: KEY });
+    const previous = { ...demo([from]), file_key: KEY };
+    const stranger = { ...demo([hl([[120000, 1200, 'Garand']]), hl([[90000, 900, 'BAR']])]), file_key: '200-new' };
+    const result = matchRescanHighlights(previous, stranger);
+    expect(result).toMatchObject({ carried: [], uncarried: [{ from, reason: UNCARRIED_REASON.OTHER_MOMENT }], setAside: [from] });
+    applyRescanWork(previous, result);
+    expect(stranger.streaks[0].curation).toBeUndefined();
+    expect(rescanReport([{ previous, result }]).log.join('\n')).toContain('only at another moment, or in another recording');
+
+    keepSetAside(stranger, result.setAside);
+    const back = { ...demo([hl([[5000, 50, 'Garand']])]), file_key: KEY };
+    applyRescanWork(stranger, matchRescanHighlights(stranger, back));
+    expect(back.streaks[0]).toMatchObject({ curation: 'Keep', notes: 'wallbang', status: 'Captured' });
+  });
+
+  it('a highlight a damaged file had cut short comes back with every kill, unless its Kill Range says otherwise', () => {
+    const kills = [[100, 10, 'K98'], [400, 13, 'K98'], [600, 15, 'K98'], [800, 17.5, 'BAR']];
+    const rangeAfter = (work) => {
+      const [previous, fresh] = [demo([hl(kills.slice(0, 2), { start_index: 0, end_index: 1, ...work })]), demo([hl(kills)])];
+      applyRescanWork(previous, matchRescanHighlights(previous, fresh));
+      const [to] = fresh.streaks;
+      return [to.start_index, to.end_index];
+    };
+    expect(rangeAfter({ curation: 'Keep' })).toEqual([0, 3]);
+    expect(rangeAfter({ curation: 'Keep', start_index: 1 })).toEqual([1, 1]);
+    expect(rangeAfter({ status: 'Captured' })).toEqual([0, 1]);
+  });
+
+  it('two highlights now one: a Keep takes in none of the kills the other had, which was skipped', () => {
+    const kills = [[100, 10, 'K98'], [400, 13, 'K98'], [600, 15, 'Garand'], [800, 17.5, 'BAR']];
+    // The new scan's times are 2 s later.
+    const later = kills.map(([tick, time, weapon]) => [tick + 120, time + 2, weapon]);
+    const previous = demo([
+      hl(kills.slice(0, 2), { curation: 'Keep', start_index: 0, end_index: 1 }),
+      hl(kills.slice(2), { curation: 'Skip', start_index: 0, end_index: 1 }),
+    ]);
+    const fresh = demo([hl(later)]);
+    applyRescanWork(previous, matchRescanHighlights(previous, fresh));
+    const [to] = fresh.streaks;
+    expect([to.curation, to.start_index, to.end_index]).toEqual(['Keep', 0, 1]);
+  });
+
+  it.each([
+    ['in a demo whose kill clock does not run', [0, 0, 0, 0], ['K98', 'K98', 'Garand', 'BAR'], 2, 0],
+    ['also cut in two between evenly spaced kills', [10, 13, 16, 18.5, 21], ['K98', 'K98', 'K98', 'BAR', 'BAR'], 3, 1],
+  ])('two highlights now one, %s: the Keep takes in none of the skipped kills', (_, times, weapons, kept, cut) => {
+    const kills = times.map((time, i) => [100 * (i + 1), time, weapons[i]]);
+    const previous = demo([
+      hl(kills.slice(0, kept), { curation: 'Keep', start_index: 0, end_index: kept - 1 }),
+      hl(kills.slice(kept), { curation: 'Skip', start_index: 0, end_index: kills.length - kept - 1 }),
+    ]);
+    const fresh = demo([...(cut ? [hl(kills.slice(0, cut))] : []), hl(kills.slice(cut))]);
+    applyRescanWork(previous, matchRescanHighlights(previous, fresh));
+    const to = fresh.streaks.at(-1);
+    expect([to.curation, to.start_index, to.end_index]).toEqual(['Keep', 0, 1]);
+  });
+
+  it('a highlight cut short and now split in two gets every kill of the part it lands on', () => {
+    const kills = [[100, 10, 'Grenade'], [400, 13, 'K98'], [600, 15, 'K98'], [800, 17.5, 'BAR'], [900, 19, 'BAR']];
+    const previous = demo([hl(kills.slice(0, 3), { curation: 'Keep', start_index: 0, end_index: 2 })]);
+    const fresh = demo([hl(kills.slice(0, 1)), hl(kills.slice(1))]);
+    applyRescanWork(previous, matchRescanHighlights(previous, fresh));
+    const [, to] = fresh.streaks;
+    expect([to.curation, to.start_index, to.end_index]).toEqual(['Keep', 0, 3]);
   });
 
   it('a whole-life range over the split lands on the bigger part and is logged as narrowed', () => {
@@ -153,6 +390,14 @@ describe('carrying work across a rescan', () => {
       expect(back.streaks[0].curation).toBe('Keep');
       expect(back.streaks[0].notes).toMatch(/^new[^]*old/);
       expect(back.setAside).toBeUndefined();
+    });
+
+    it('the log says so when its clip has other kills than the Kill Range of the clip made since', () => {
+      const since = hl(last.slice(0, 2), { status: 'Captured', start_index: 1, end_index: 1 });
+      const next = scanOver({ ...threeKills({ status: 'Captured' }), streaks: [since] }, demo([hl(last)]));
+      const [back] = next.fresh.streaks;
+      expect([back.start_index, back.end_index]).toEqual([1, 1]);
+      expect(next.report.log.join('\n')).toMatch(/the clip of the work set aside earlier has kills 1-3, not the Kill Range kept here/);
     });
 
     it('a status from a capture replaces one set by hand since, and the log says so', () => {

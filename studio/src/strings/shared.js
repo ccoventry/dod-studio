@@ -62,7 +62,7 @@ export const SHARED_STRINGS = {
     // The Master Queue scan's start and end in the activity log, with its
     // times, so how long a rescan takes can be measured (#926).
     startLog: (paths) => `[scan] started: ${counted(paths, 'path', 'paths')} to read`,
-    endLog: (outcome, elapsed, read, unchanged) => `[scan] ${outcome} after ${elapsed}: ${counted(read, 'demo', 'demos')} read, ${unchanged} unchanged`,
+    endLog: (outcome, elapsed, read, unchanged, removed) => `[scan] ${outcome} after ${elapsed}: ${counted(read, 'demo', 'demos')} read, ${unchanged} unchanged${removed > 0 ? `, ${removed} left out as removed from the queue meanwhile` : ''}`,
     endLogSplit: (cached, notCached, elapsed) => ` (${cached} from the analyzer cache, ${notCached} not${notCached > 0 ? `: those took ${elapsed}` : ''})`,
     failedLog: (elapsed, err) => `[scan] failed after ${elapsed}: ${err}`,
     // Rows from an older project that got the hash of how their file ends

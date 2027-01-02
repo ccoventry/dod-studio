@@ -1,7 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-vi.mock('./themed_confirm.js', () => ({ isDialogOpenBesides: vi.fn(() => false) }));
-
 const { askMovedDemos } = await import('./moved_demos_dialog.js');
 
 // A page just big enough for the list: elements that hold children and
@@ -15,6 +13,8 @@ function fakeElement(tag) {
     setAttribute() {},
     addEventListener() {},
     focus() {},
+    isConnected: true,
+    getClientRects: () => [{}],
   };
   return el;
 }
@@ -22,7 +22,7 @@ function fakeElement(tag) {
 let keys;
 beforeEach(() => {
   keys = [];
-  vi.stubGlobal('document', { createElement: fakeElement, body: fakeElement('body') });
+  vi.stubGlobal('document', { createElement: fakeElement, body: fakeElement('body'), querySelectorAll: () => [] });
   vi.stubGlobal('window', {
     addEventListener: (t, fn) => keys.push(fn),
     removeEventListener: (t, fn) => { keys = keys.filter((f) => f !== fn); },
@@ -43,7 +43,7 @@ describe('askMovedDemos and Esc', () => {
     await Promise.resolve();
     expect(answered).toBe(false);
     expect(document.body.children[0].removed).toBe(false);
-    keys[0]({ key: 'Escape' });
+    keys[0]({ key: 'Escape', stopImmediatePropagation: () => {} });
     expect(await q).toEqual([]);
     expect(keys).toHaveLength(0);
   });

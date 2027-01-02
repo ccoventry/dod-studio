@@ -7,9 +7,10 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 const {
   AFTER_FINISH, normalizeChoice, whenNeededAvailable, makesRoomBeforeCapture, settingHint, needsConfirm,
   progressText, doneToasts, cleanupReportedAnything, createTakeCleanupSetting, createTakeCleanupReports,
-  onTakesFreedSpace, setTakeCleanupSetting, getTakeCleanupSetting,
+  onTakesFreedSpace, setTakeCleanupSetting, getTakeCleanupSetting, initTakeCleanup,
 } = await import('./take_cleanup.js');
 const { STRINGS } = await import('./strings.js');
+const { themedConfirm } = await import('./themed_confirm.js');
 
 const gb = (bytes) => `${(bytes / 1073741824).toFixed(1)} GB`;
 
@@ -152,6 +153,14 @@ describe('the reports', () => {
     expect(failed.message).toContain('in use');
   });
 
+  it('names one take that stayed as one, and two as two', () => {
+    const failedToast = (n) => doneToasts({
+      reason: 'finished', method: 'delete', deleted: [], failed: Array(n).fill({ take_folder: 'x', error: 'in use' }),
+    }, gb)[0].message;
+    expect(failedToast(1)).toBe("Couldn't delete a finished take: in use. Scan for Takes to list it again.");
+    expect(failedToast(2)).toBe("Couldn't delete 2 finished takes: in use. Scan for Takes to list them again.");
+  });
+
   it('a pass that deleted a take and failed on another says both', () => {
     const toasts = doneToasts({
       reason: 'capture', method: 'delete', deleted: [take(2 * 1073741824)], failed: [{ take_folder: 'x', error: 'in use' }], short: null,
@@ -235,5 +244,22 @@ describe('a newer build\'s choice (#1580)', () => {
     expect(getTakeCleanupSetting().take_after_finish).toBe(AFTER_FINISH.DELETE);
     setTakeCleanupSetting(undefined, false);
     expect(getTakeCleanupSetting().take_after_finish).toBe(AFTER_FINISH.KEEP);
+  });
+
+  it('stays when deleting is picked and then cancelled, and goes with the next pick (part of #2273)', async () => {
+    let pick;
+    const select = { addEventListener: (type, fn) => { pick = (value) => fn({ target: { value } }); } };
+    vi.stubGlobal('document', { querySelector: (sel) => (sel === '#config-take-after-finish' ? select : null) });
+    setTakeCleanupSetting('archive_somewhere', false);
+    const saved = [];
+    initTakeCleanup({ onSettingsChange: () => saved.push(getTakeCleanupSetting().take_after_finish) });
+    themedConfirm.mockResolvedValueOnce(false);
+    pick(AFTER_FINISH.DELETE);
+    await vi.waitFor(() => expect(select.value).toBe(AFTER_FINISH.KEEP));
+    expect(getTakeCleanupSetting().take_after_finish).toBe('archive_somewhere');
+    expect(saved).toEqual([]);
+    pick(AFTER_FINISH.RECYCLE);
+    expect(saved).toEqual([AFTER_FINISH.RECYCLE]);
+    vi.unstubAllGlobals();
   });
 });

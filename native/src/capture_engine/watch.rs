@@ -17,11 +17,10 @@ use super::markers::{
     marker_event,
 };
 use super::processes::Processes;
-use super::stall::{MarkerClock, stall_texts, stalled};
+use super::stall::{ClipWaits, MarkerClock, StallCheck, stall_texts, stalled};
 use crate::game_handoff::{BatchStart, GameHandoff, StartState, is_early_lines_echo};
 use crate::log_markdown;
 use crate::messages;
-use crate::patch::runtime_batch::ClipLengths;
 use crate::utils::duration_text::duration_text;
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -136,21 +135,22 @@ impl CompleteMarkers {
     }
 }
 
-/// The reason a batch ended by an error box fails with. Every box the game
-/// shows is modal: its frame loop stops until someone answers it, and the
-/// known ones (Sys_Error's "Fatal Error", a CRT assert) end the process once
-/// answered. So even a game the player had open (#725) is closed, unlike on
-/// Cancel, and the message says so: they didn't close it (#1231).
 /// The activity log's line for a batch the cancel flag ended: the user's
 /// Cancel, or the app's own stop (#1685).
 fn cancel_line(stop: Option<&super::StopReason>, after: impl std::fmt::Display) -> String {
     match stop {
         Some(super::StopReason::Room { clip, .. }) => messages::stopped_for_room(after, *clip),
         Some(super::StopReason::AfterClip) => messages::stopped_after_clip(after),
+        Some(super::StopReason::WrongSize(why)) => messages::batch_problems::stopped(after, why),
         None => messages::cancelled_by_user(after),
     }
 }
 
+/// The reason a batch ended by an error box fails with. Every box the game
+/// shows is modal: its frame loop stops until someone answers it, and the
+/// known ones (Sys_Error's "Fatal Error", a CRT assert) end the process once
+/// answered. So even a game the player had open (#725) is closed, unlike on
+/// Cancel, and the message says so: they didn't close it (#1231).
 fn dialog_failure_reason(summary: &str, borrowed_game: bool) -> String {
     if borrowed_game {
         messages::error_box_closed_borrowed_game(summary)
@@ -249,10 +249,10 @@ pub(super) struct WatchInputs<'a> {
     pub(super) obs_mode: bool,
     /// The hook runs the batch (#434): the only kind that can hold (#861).
     pub(super) hook_runs_batch: bool,
-    /// How long each clip records, for a batch the hook runs: it echoes
-    /// nothing while a clip plays. A patched demo's breadcrumbs do.
-    pub(super) clip_lengths: Option<&'a ClipLengths>,
+    pub(super) clip_waits: ClipWaits<'a>,
     pub(super) reuse_game: Option<u32>,
+    /// `PatcherConfig::keep_game_behind`.
+    pub(super) keep_game_behind: bool,
     pub(super) marker_rx: &'a Receiver<crate::obs::Marker>,
     pub(super) log_path: &'a Path,
     /// Baseline for the console-log write check. `-condebug` being on the
@@ -291,6 +291,8 @@ pub(super) struct BatchWatch<'a> {
     hl_alive: bool,
     hl_alive_cached: bool,
     clock: MarkerClock,
+    /// When the pass before began.
+    last_pass: Instant,
     complete: CompleteMarkers,
     /// One-shot, so a batch cannot spam the log with it.
     condebug_write_checked: bool,
@@ -344,6 +346,7 @@ impl<'a> BatchWatch<'a> {
             hl_alive: false,
             hl_alive_cached: false,
             clock: MarkerClock::default(),
+            last_pass: Instant::now(),
             complete: CompleteMarkers::default(),
             condebug_write_checked: false,
             procs: Box::new(super::processes::Live::new()),
@@ -386,6 +389,9 @@ impl<'a> BatchWatch<'a> {
 
     /// One pass, in the order the batch has always been checked.
     fn pass(&mut self) -> ControlFlow<()> {
+        let now = Instant::now();
+        self.clock.on_pass(now, now - self.last_pass);
+        self.last_pass = now;
         self.drain_markers();
         self.send_recording_go_ahead();
         self.send_hold();
@@ -451,6 +457,9 @@ impl<'a> BatchWatch<'a> {
             // stall deadline again. Only its warning goes on; the OBS session
             // and the end checks have nothing to do with it.
             if is_side_news(&marker.label) {
+                if !self.io.hook_runs_batch {
+                    self.clock.on_demo_end(&marker.label);
+                }
                 if let Some(event) = marker_event(&marker) {
                     let _ = self.io.tx.send(event);
                 }
@@ -468,7 +477,7 @@ impl<'a> BatchWatch<'a> {
                 continue;
             }
             self.clock.on_marker(Instant::now(), self.hold_sent);
-            self.clock.on_clip(&marker, self.io.clip_lengths);
+            self.clock.on_clip(&marker, self.io.clip_waits);
             if let Some(session) = self.obs_session.as_mut() {
                 // Before the marker's own event below, so Render While
                 // Capturing knows of a salvage when the take settles.
@@ -826,8 +835,17 @@ impl<'a> BatchWatch<'a> {
             child.kill();
             log_markdown(messages::LAUNCHER_CLOSED_TOO);
         }
-        end_game(self.io.reuse_game, &mut *self.procs, &mut self.game);
+        self.end_game();
         ControlFlow::Break(())
+    }
+
+    fn end_game(&mut self) {
+        end_game(
+            self.io.reuse_game,
+            self.io.keep_game_behind,
+            &mut *self.procs,
+            &mut self.game,
+        );
     }
 
     /// The hook could not use the batch's file: it started nothing and sends
@@ -839,7 +857,7 @@ impl<'a> BatchWatch<'a> {
         log_markdown(&messages::batch_problems::refused_log(self.elapsed_text()));
         self.failure_reason = Some(messages::batch_problems::refused_reason(&why));
         // A borrowed game (#725) is left open at its menu, as on Cancel.
-        end_game(self.io.reuse_game, &mut *self.procs, &mut self.game);
+        self.end_game();
         ControlFlow::Break(())
     }
 
@@ -859,7 +877,7 @@ impl<'a> BatchWatch<'a> {
 
     fn end_on_stall(&mut self) -> ControlFlow<()> {
         let Some(stall) = stalled(
-            self.io.obs_mode,
+            StallCheck::of(self.io.obs_mode, self.io.hook_runs_batch),
             self.hold_sent,
             &self.clock,
             self.start_in_game(),
@@ -869,16 +887,20 @@ impl<'a> BatchWatch<'a> {
         };
         // A game that isn't writing its console log sends no markers even
         // while it plays, so outside OBS mode, where markers only report
-        // progress, their absence proves nothing; `check_console_log_written`
-        // has said so in the log already.
-        if !self.io.obs_mode && console_log_len(self.io.log_path) == self.io.log_len_before_launch {
+        // progress, a batch that never sent one proves nothing;
+        // `check_console_log_written` has said so in the log already. One
+        // that did has a way for them to come, the log or the hook's pipe.
+        if stall.never_started
+            && !self.io.obs_mode
+            && console_log_len(self.io.log_path) == self.io.log_len_before_launch
+        {
             return ControlFlow::Continue(());
         }
-        let (line, reason) = stall_texts(stall.since.elapsed(), stall.never_started);
+        let (line, reason) = stall_texts(stall, &self.clock);
         log_markdown(&line);
-        self.failure_reason = Some(reason.into());
+        self.failure_reason = Some(reason);
         // A borrowed game (#725) is left open at its menu, as on Cancel.
-        end_game(self.io.reuse_game, &mut *self.procs, &mut self.game);
+        self.end_game();
         ControlFlow::Break(())
     }
 
@@ -895,11 +917,11 @@ impl<'a> BatchWatch<'a> {
             self.failure_reason = Some(why.to_string());
         } else {
             log_markdown(messages::OBS_UNREACHABLE_LOG);
-            self.failure_reason = Some(messages::OBS_LOST_REASON.into());
+            self.failure_reason = Some(session.lost_reason().into());
         }
         // The game itself is fine: a borrowed one (#725) is left open at its
         // menu, as on Cancel (#1231).
-        end_game(self.io.reuse_game, &mut *self.procs, &mut self.game);
+        self.end_game();
         ControlFlow::Break(())
     }
 
@@ -914,7 +936,7 @@ impl<'a> BatchWatch<'a> {
             via,
             self.io.reuse_game.is_some(),
         ));
-        end_game(self.io.reuse_game, &mut *self.procs, &mut self.game);
+        self.end_game();
         ControlFlow::Break(())
     }
 

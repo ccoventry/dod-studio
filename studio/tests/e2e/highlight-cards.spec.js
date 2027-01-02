@@ -47,6 +47,92 @@ test('narrowing the Kill Range updates the tags, the badge and the weapons, and 
   await expect(cards(page)).toHaveCount(6);
 });
 
+test('Tab goes on, and a box keeps the keyboard, though a change draws the cards again (part of #2273)', async ({ page }) => {
+  const card = cards(page).nth(3);
+  const [first, last, clipName, status, review] = ['.kr-start-input', '.kr-end-input', '.streak-clip-name-input', '.streak-status-select', '.streak-curation-select']
+    .map((box) => card.locator(box));
+  await first.fill('4');
+  await first.press('Tab');
+  await expect(card.locator('.streak-kills')).toHaveText('4K');
+  await expect(last).toBeFocused();
+  // As a Tab leaves it, the number is selected: what is typed takes its place.
+  await page.keyboard.type('5');
+  await expect(last).toHaveValue('5');
+  await last.press('Shift+Tab');
+  await expect(card.locator('.streak-kills')).toHaveText('2K');
+  await expect(first).toBeFocused();
+  // Reset goes with the narrowed range: the next box has the keyboard.
+  await card.locator('.kr-reset-btn').focus();
+  await page.keyboard.press('Enter');
+  await expect(card.locator('.streak-kills')).toHaveText('7K');
+  await expect(clipName).toBeFocused();
+  for (const [box, answer] of [[status, 'Pending'], [review, 'Skip']]) {
+    await box.focus();
+    await box.selectOption(answer);
+    await expect(box).toBeFocused();
+  }
+  await expect(card.locator('.streak-select-cb')).toBeDisabled();
+});
+
+test('a press on another box or a button right after typing a Kill Range still counts (part of #2273)', async ({ page }) => {
+  const card = cards(page).nth(3);
+  await card.locator('.kr-start-input').fill('4');
+  await card.locator('.streak-notes-input').click();
+  await page.keyboard.type('Over the bridge');
+  await expect(card.locator('.streak-kills')).toHaveText('4K');
+  await expect(card.locator('.streak-notes-input')).toHaveValue('Over the bridge');
+  await expect(card.locator('.streak-notes-input')).toBeFocused();
+  await card.locator('.kr-start-input').fill('5');
+  await card.locator('.kr-reset-btn').click();
+  await expect(card.locator('.streak-kills')).toHaveText('7K');
+});
+
+test('Enter in a Kill Range box takes the number, and typing goes on behind it (part of #2273)', async ({ page }) => {
+  const last = cards(page).nth(3).locator('.kr-end-input');
+  await last.fill('5');
+  await last.press('Enter');
+  await expect(cards(page).nth(3).locator('.streak-kills')).toHaveText('5K');
+  await expect(last).toBeFocused();
+  await page.keyboard.type('0');
+  await expect(last).toHaveValue('50');
+});
+
+test('takes that land leave the typing in a Kill Range box where it is (#2646)', async ({ page }) => {
+  const last = cards(page).nth(3).locator('.kr-end-input');
+  const takeLands = () => page.evaluate(() => window.__show(0));
+  await last.fill('5');
+  await last.press('Enter');
+  await expect(cards(page).nth(3).locator('.streak-kills')).toHaveText('5K');
+  await takeLands();
+  await takeLands();
+  await expect(last).toBeFocused();
+  await page.keyboard.type('0');
+  await expect(last).toHaveValue('50');
+  // A number selected since it was typed is replaced.
+  await last.press('Enter');
+  await expect(last).toHaveValue('7');
+  await last.press('ControlOrMeta+a');
+  await takeLands();
+  await page.keyboard.type('3');
+  await expect(last).toHaveValue('3');
+});
+
+test('Select All and the Player filter keep the keyboard as they draw the cards again (part of #2273)', async ({ page }) => {
+  await page.evaluate(() => window.__show(1));
+  const all = page.getByRole('checkbox', { name: 'Select All' });
+  await all.focus();
+  for (const ticked of [true, false]) {
+    await page.keyboard.press('Space');
+    await expect(all).toBeChecked({ checked: ticked });
+    await expect(all).toBeFocused();
+  }
+  const player = page.locator('#detail-player-filter');
+  await player.focus();
+  await player.selectOption('stealth');
+  await expect(cards(page)).toHaveCount(1);
+  await expect(player).toBeFocused();
+});
+
 test('a card has every control the table row had, each with a name', async ({ page }) => {
   const card = cards(page).nth(1);
   await expect(card.getByRole('checkbox', { name: 'Select highlight 2' })).toBeChecked();

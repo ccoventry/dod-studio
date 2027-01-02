@@ -13,6 +13,7 @@
 // main.js/updater_pane.js, needed no changes at all.
 
 import { altMenuFor, isTextEntry, menuItemAfter, menuLetterFor, rowForLetter } from './app_menu_logic.js';
+import { createPlainWindow } from './plain_window.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
 
 // The keys an open menu keeps from the rest of the page (#2060).
@@ -200,17 +201,24 @@ function openMenuKey({ e, rows, doc, menu }) {
   }
 }
 
-/** After an item is picked, or Esc closes a menu the keys opened, the focus
+/** As an item is picked, or once Esc closes a menu the keys opened, the focus
  *  goes back to where it was before the keys first worked the menu, as Windows
  *  menus do, rather than staying on the hidden item. Where that place can't
  *  take the focus (the page itself, the usual case), the item lets go of it.
  *  With a menu the mouse opened and the keys never worked (`back` null) the
- *  item just lets go. An item that moved the focus itself (one that opened a
- *  dialog) keeps it. */
+ *  item just lets go. */
 export function focusAfterPick({ doc, panel, back }) {
   if (!panel.contains(doc.activeElement)) return;
   back?.focus?.();
   if (panel.contains(doc.activeElement)) doc.activeElement.blur?.();
+}
+
+/** Where the focus goes back to once the keys are done with a menu, `active` having had
+ *  it as they first worked it: a menu's own button reached with Tab (File or Help) keeps
+ *  it, one the mouse pressed and an item of a menu count as the page (#2301). */
+export function placeBeforeKeys({ active, openedByMouse, page }) {
+  if (!active) return page;
+  return isInMenu(active) && (openedByMouse || !isMenuButton(active)) ? page : active;
 }
 
 /** After Esc closes a menu the mouse opened (`openedByMouse`), a menu's own
@@ -254,13 +262,10 @@ export function initAppMenu() {
   }
 
   /** The first time the keys work a menu (the mouse opened it, or Alt + F),
-   *  remembers where the focus was. A menu's own button counts as the page:
-   *  the focus goes back to no control, not to File. */
+   *  remembers where the focus was (placeBeforeKeys). */
   function keysUsed() {
     openPanel()?.parentElement.classList.add(MENU_KEYS_CLASS);
-    if (focusBeforeKeys) return;
-    const active = document.activeElement;
-    focusBeforeKeys = !active || active.closest?.('.menu-dropdown') ? document.body : active;
+    focusBeforeKeys ??= placeBeforeKeys({ active: document.activeElement, openedByMouse, page: document.body });
   }
 
   function openSubmenu(row) {
@@ -345,6 +350,9 @@ export function initAppMenu() {
       // Enter or Space on a button reached with Tab clicks it too, with no
       // pointer press: `detail` counts only those.
       openedByMouse = e.detail > 0;
+      // Tab, Space and Esc don't count as working the menu (keysUsed), so an item
+      // reached with Tab knows the button only from here.
+      if (!openedByMouse) focusBeforeKeys = btn;
     });
     // Standard menu-bar behaviour: once any menu is open via a click,
     // moving the mouse onto a sibling menu's button switches which one is
@@ -365,17 +373,15 @@ export function initAppMenu() {
         openedByMouse = byMouse;
       }
     });
-    // Any click inside the panel — including on an item — closes the menu
-    // after the item's own listener (registered elsewhere) has run.
     const panel = menu.querySelector('.menu-dropdown-panel');
     panel?.querySelectorAll(':scope > .menu-dropdown-item:not(.menu-submenu)').forEach((item) => {
       item.addEventListener('mouseenter', () => leaveSubmenuForMouse(item));
     });
-    panel?.addEventListener('click', () => {
-      const back = focusBeforeKeys;
-      closeAll();
-      focusAfterPick({ doc: document, panel, back });
-    });
+    // The focus leaves the item before its own listener (registered elsewhere)
+    // runs: a window it opens gives the focus back to where it was then.
+    panel?.addEventListener('click', () => focusAfterPick({ doc: document, panel, back: focusBeforeKeys }), true);
+    // Any click inside the panel, on an item or not, closes the menu.
+    panel?.addEventListener('click', closeAll);
   });
 
   /** Closes the open menu; a focus on one of its items goes to `back`. */
@@ -407,10 +413,7 @@ export function initAppMenu() {
   startAltMenuKeys({ win: window, doc: document, openMenu: openByKey });
 
   const aboutModal = document.querySelector('#about-modal');
-  document.querySelector('#about-menu-btn')?.addEventListener('click', () => {
-    if (aboutModal) aboutModal.style.display = 'flex';
-  });
-  document.querySelector('#about-modal-close-btn')?.addEventListener('click', () => {
-    if (aboutModal) aboutModal.style.display = 'none';
-  });
+  if (!aboutModal) return;
+  const about = createPlainWindow(aboutModal, document.querySelector('#about-modal-close-btn'));
+  document.querySelector('#about-menu-btn')?.addEventListener('click', () => about.open());
 }

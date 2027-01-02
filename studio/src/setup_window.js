@@ -8,6 +8,8 @@
 // button opens movie_copy_ui.js's dialog (#939).
 import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
+import { closeOnEscape, ignoreHeldPress, returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
+import { redrawKeepingFocus } from './redraw_focus.js';
 import { doneSummary } from './setup_card.js';
 import { languageFileNote, languageFileButton, isListedFolder, gameFolderOptions } from './game_folder.js';
 import { newerHlaeHtml } from './hlae_update.js';
@@ -74,6 +76,8 @@ export function createSetupWindow(deps) {
   const backBtn = document.querySelector('#setup-back-btn');
   const nextBtn = document.querySelector('#setup-next-btn');
   const skipBtn = document.querySelector('#setup-skip-btn');
+  // On the new look's page it is out of the window (setup_page.js).
+  const box = modal?.querySelector('.modal-content');
   const S = STRINGS.SETUP;
 
   let index = 0;
@@ -84,6 +88,12 @@ export function createSetupWindow(deps) {
   // Whether that one was picked rather than suggested: a picked one waits for Finish,
   // through a visit to another page of the new look too (setup_page.js).
   let folderPicked = false;
+
+  /** Puts the keyboard on the box, where no key presses anything. */
+  function focusBox() {
+    box.tabIndex = -1;
+    box.focus({ preventScroll: true });
+  }
 
   function isOpen() {
     return !!modal && modal.style.display !== 'none';
@@ -96,12 +106,17 @@ export function createSetupWindow(deps) {
     drawnIndex = null;
     modal.style.display = 'flex';
     render();
+    // Nothing in the new look, where its box is on a page. The checklist's buttons are
+    // drawn again behind it, so the one that opened it can be gone as it closes.
+    takeDialogFocus(modal, null, { returnTo: () => document.querySelector('.nav-tab-btn.active') });
   }
 
   function close() {
     demoFolder = null;
     folderPicked = false;
-    if (modal) modal.style.display = 'none';
+    if (!modal) return;
+    modal.style.display = 'none';
+    returnDialogFocus(modal);
   }
 
   modal?.addEventListener(SETUP_LEFT, () => {
@@ -309,6 +324,22 @@ export function createSetupWindow(deps) {
     });
 
     titleEl.textContent = `${index + 1}. ${STEP_TITLES[key]}`;
+    const hadFocus = contentEl.contains(document.activeElement);
+    redrawKeepingFocus(contentEl, '.setup-path-row', () => drawStep(key, snap, checklist));
+    if (hadFocus && !contentEl.contains(document.activeElement)) focusBox();
+
+    const last = index === checklist.steps.length - 1;
+    const onBack = document.activeElement === backBtn;
+    backBtn.disabled = index === 0;
+    if (backBtn.disabled && onBack) focusBox();
+    // The question always has an answer ticked, so there is nothing to skip.
+    nextBtn.textContent = last ? S.FINISH : (key === 'use' || checklist.steps[index].done ? S.NEXT : S.SKIP_STEP);
+  }
+
+  /** Draws the content of the step `key`. */
+  function drawStep(key, snap, checklist) {
+    const warnings = () => [...contentEl.querySelectorAll('.setup-note.warn')];
+    const warned = warnings().map((note) => note.textContent);
     if (key === 'use') drawQuestion(snap.use);
     else if (key === 'hl') contentEl.innerHTML = hlStep(snap);
     else if (key === 'hlae') contentEl.innerHTML = hlaeStep(snap);
@@ -316,6 +347,9 @@ export function createSetupWindow(deps) {
     else if (key === 'captures' || key === 'renders') contentEl.innerHTML = folderStep(key, snap);
     else contentEl.innerHTML = demosStep(snap, checklist.steps[index].done);
     if (drawnIndex !== index) contentEl.scrollTop = 0;
+    // A redraw can bring warnings that land below the step's visible part. The first of
+    // them last: it is the one to see where they don't all fit.
+    else warnings().filter((note) => !warned.includes(note.textContent)).reverse().forEach((note) => note.scrollIntoView({ block: 'nearest' }));
     drawnIndex = index;
 
     const on = (id, fn) => contentEl.querySelector(`#${id}`)?.addEventListener('click', fn);
@@ -336,21 +370,21 @@ export function createSetupWindow(deps) {
     on('setup-ffmpeg-use-hlae', () => deps.useHlaeFfmpeg());
     on('setup-ffmpeg-link', async (e) => {
       e.currentTarget.disabled = true;
+      focusBox();
       await deps.linkFfmpeg();
     });
     on('setup-folder-add', () => deps.addFolder(key));
     contentEl.querySelectorAll('.setup-folder-remove').forEach((btn) => {
-      btn.addEventListener('click', () => deps.removeFolder(key, btn.dataset.path));
+      btn.addEventListener('click', () => {
+        // Held down, Enter would go on to the folder that takes this one's place.
+        ignoreHeldPress();
+        deps.removeFolder(key, btn.dataset.path);
+      });
     });
     on('setup-demos-browse', async () => {
       const picked = await deps.pickDemoFolder();
       if (picked) { demoFolder = picked; folderPicked = true; render(); }
     });
-
-    const last = index === checklist.steps.length - 1;
-    backBtn.disabled = index === 0;
-    // The question always has an answer ticked, so there is nothing to skip.
-    nextBtn.textContent = last ? S.FINISH : (key === 'use' || checklist.steps[index].done ? S.NEXT : S.SKIP_STEP);
   }
 
   backBtn?.addEventListener('click', () => {
@@ -364,10 +398,12 @@ export function createSetupWindow(deps) {
     close();
     deps.onFinish(folder);
   });
-  skipBtn?.addEventListener('click', () => {
+  const skip = () => {
     close();
     deps.onSkip();
-  });
+  };
+  skipBtn?.addEventListener('click', skip);
+  if (modal) closeOnEscape(modal, skip);
 
   return { open, close, isOpen, render };
 }

@@ -119,7 +119,7 @@ The full rules, with their reasons and examples, are in [`docs/pr_rules.md`](doc
 - **When the owner corrects a mistake,** the lesson goes to its home in the same session (CLAUDE.md, a `docs/` file or `docs/housekeeping.md` section 12), and the reply names where it went.
 
 ### Changing CI (`.github/workflows/`, rulesets)
-Read [`docs/ci_rules.md`](docs/ci_rules.md) before changing a workflow or ruleset. In short: a new check is its own parallel job, every cargo command takes `--locked`, the Rust cache is saved only from dev, no `paths-ignore` on a workflow with required checks, areas are skipped per job through `.github/scripts/ci_changes.py`, and a new required check joins both rulesets only after its workflow is on dev.
+Read [`docs/ci_rules.md`](docs/ci_rules.md) before changing a workflow or ruleset. In short: a new check is its own parallel job, every cargo command takes `--locked`, the Rust cache is saved only from dev, no `paths-ignore` on a workflow with required checks, areas are skipped per job through `.github/scripts/ci_changes.py`, and a new required check joins `dev`'s ruleset only after its workflow is on dev, and the release and main ones once the release being tested has it too.
 
 ---
 
