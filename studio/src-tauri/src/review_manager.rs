@@ -17,13 +17,15 @@ use std::time::{Duration, Instant};
 
 use native::patch::launch_settings::{RunningGameCheck, check_running_game};
 use native::patch::settled_demo::CheckedDemos;
-use native::review_queue::{ReviewHighlight, format_queue, parse_event};
+use native::review_queue::{
+    ReviewEvent, ReviewHighlight, format_queue, parse_event, read_review, with_id,
+};
 use native::sys::game_remote::{self, Sent};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use crate::copy_progress::{CopiesFor, emit_waiting};
-use crate::hand_over::{NotSent, send_checked};
+use crate::hand_over::{NotSent, send_checked_after};
 
 const QUEUE_FILE: &str = "review_queue.tsv";
 /// The event each review line becomes.
@@ -34,6 +36,8 @@ const RETRY: Duration = Duration::from_millis(500);
 
 /// The game whose events pipe a thread is reading, if any.
 static LISTENING: Mutex<Option<u32>> = Mutex::new(None);
+/// The newest review a game was sent, by the id its lines say (`with_id`).
+static REVIEW_ID: Mutex<Option<u64>> = Mutex::new(None);
 
 #[derive(Debug, Serialize)]
 pub struct ReviewStarted {
@@ -60,11 +64,17 @@ fn review_lines(queue: &std::path::Path, player_overrides: bool) -> Vec<String> 
     ]
 }
 
-/// Sends `lines` to game `pid`. `Ok(None)` when it doesn't take commands.
+/// Sends `lines` to game `pid`, with `before` run as they go (`send_checked_after`).
+/// `Ok(None)` when it doesn't take commands.
 /// `Err` when it can't be sent to, or (logged) when one of `originals` isn't
 /// the file that was checked any more.
-fn try_send(pid: u32, lines: &[String], originals: &CheckedDemos) -> Result<Option<u32>, String> {
-    match send_checked(pid, lines, originals) {
+fn try_send(
+    pid: u32,
+    lines: &[String],
+    originals: &CheckedDemos,
+    before: impl FnOnce(),
+) -> Result<Option<u32>, String> {
+    match send_checked_after(pid, lines, originals, before) {
         Ok(Sent::Delivered) => Ok(Some(pid)),
         Ok(Sent::NotListening) => Ok(None),
         Err(NotSent::Refused(line)) => {
@@ -76,15 +86,18 @@ fn try_send(pid: u32, lines: &[String], originals: &CheckedDemos) -> Result<Opti
 }
 
 /// Sends `lines` to the running game `pid`, which must take commands: one
-/// that doesn't wasn't started by DoD Studio.
+/// that doesn't wasn't started by DoD Studio. Watch in Game's follow lets go of
+/// its events pipe first, which takes one reader (#2113): the review reads it.
 fn send_to_game(
     pid: u32,
     lines: &[String],
     originals: &CheckedDemos,
 ) -> Result<Option<u32>, String> {
-    try_send(pid, lines, originals)?
-        .map(Some)
-        .ok_or_else(|| crate::messages::REVIEW_GAME_NOT_FROM_STUDIO.to_string())
+    try_send(pid, lines, originals, || {
+        crate::watch_in_game::let_go_and_wait();
+    })?
+    .map(Some)
+    .ok_or_else(|| crate::messages::REVIEW_GAME_NOT_FROM_STUDIO.to_string())
 }
 
 /// Sends `lines` to the first of the running games `pids` that takes commands,
@@ -96,7 +109,7 @@ fn send_to_any_game(
     originals: &CheckedDemos,
 ) -> Result<Option<u32>, String> {
     for pid in pids {
-        if let Some(pid) = try_send(pid, lines, originals)? {
+        if let Some(pid) = try_send(pid, lines, originals, || {})? {
             return Ok(Some(pid));
         }
     }
@@ -173,9 +186,10 @@ fn listen(app: &AppHandle, pid: u32) {
             crate::review_copies::ended();
             let _ = app.emit(
                 EVENT,
-                native::review_queue::ReviewEvent::Ended {
+                ReviewEvent::Ended {
                     reason: "closed".to_string(),
                     demo: None,
+                    id: None,
                 },
             );
             return;
@@ -195,32 +209,49 @@ fn listen(app: &AppHandle, pid: u32) {
         if !std::mem::replace(&mut said_reading, true) {
             native::log_markdown(&crate::messages::review::reading_answers(pid));
         }
-        for bytes in BufReader::new(pipe).split(b'\n').map_while(Result::ok) {
-            let line = String::from_utf8_lossy(&bytes);
-            if let Some(event) = parse_event(&line) {
-                native::log_markdown(&crate::messages::review::answer_line(line.trim()));
-                // A copy's answer goes to its original's row (#1549, #207).
-                let event = crate::review_copies::answered(event);
-                log_load_timeout(&event);
-                let ended = matches!(event, native::review_queue::ReviewEvent::Ended { .. });
-                if ended {
-                    crate::review_copies::ended();
+        let lines = BufReader::new(pipe)
+            .split(b'\n')
+            .map_while(Result::ok)
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .inspect(|line| {
+                if parse_event(line).is_some() {
+                    native::log_markdown(&crate::messages::review::answer_line(line.trim()));
                 }
-                let _ = app.emit(EVENT, event);
-                if ended {
-                    return;
-                }
-            }
+            });
+        let current = || *lock_or_recover(&REVIEW_ID);
+        if read_review(lines, current, |event| tell_page(app, event)) {
+            return;
         }
     }
 }
 
+/// Passes `event` of the review on to the page. A copy's answer goes to its
+/// original's row (#1549, #207).
+fn tell_page(app: &AppHandle, event: ReviewEvent) {
+    let event = crate::review_copies::answered(event);
+    log_load_timeout(&event);
+    if matches!(event, ReviewEvent::Ended { .. }) {
+        crate::review_copies::ended();
+    }
+    let _ = app.emit(EVENT, event);
+}
+
+/// Takes the review lines that a capture batch or Watch in Game meets on the
+/// events pipe: answers given while DoD Studio was closed.
+pub fn serve_waiting_answers(app: AppHandle) {
+    native::review_queue::set_listener(move |line, event| {
+        native::log_markdown(&crate::messages::review::answer_line(line.trim()));
+        tell_page(&app, event);
+    });
+}
+
 /// Says in the activity log, in plain words, why the game ended a review
 /// whose demo took too long to load (#1994); the raw line is logged too.
-fn log_load_timeout(event: &native::review_queue::ReviewEvent) {
-    if let native::review_queue::ReviewEvent::Ended {
+fn log_load_timeout(event: &ReviewEvent) {
+    if let ReviewEvent::Ended {
         reason,
         demo: Some(demo),
+        ..
     } = event
         && reason == native::review_queue::LOAD_TIMEOUT_REASON
     {
@@ -251,13 +282,15 @@ pub fn review_hook_dll_missing(
 
 /// Starts reviewing `highlights` in the running game, or in one DoD Studio
 /// starts for it. `fast_forward_gap` (#665) and `start_from` (#1142): see
-/// [`format_queue`].
+/// [`format_queue`]. `review_id`: the page's own number for this review, which
+/// its `started` event says back.
 #[tauri::command]
 pub async fn start_highlight_review(
     app: AppHandle,
     highlights: Vec<ReviewHighlight>,
     fast_forward_gap: Option<f64>,
     start_from: Option<f64>,
+    review_id: u64,
 ) -> Result<ReviewStarted, String> {
     let count = highlights.len();
     let settings = crate::game_process_manager::saved_settings(&app);
@@ -283,6 +316,7 @@ pub async fn start_highlight_review(
     let queue = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let queue = native::shared::paths::get_appdata_dir().join(QUEUE_FILE);
         let text = format_queue(&highlights, fast_forward_gap, start_from);
+        let text = with_id(&text, review_id);
         // With each demo's file as it is now: a long review opens the last
         // ones hours from here (#1978).
         let text = native::patch::handed_demos::review_with_checks(&text);
@@ -337,12 +371,12 @@ pub async fn start_highlight_review(
         }
     };
     crate::review_copies::sent(copies);
-    // The review reads the game's events pipe, which takes one reader: Watch
-    // in Game's follow lets go of it (#2113).
+    // A watch that came in meanwhile lets go of the events pipe too.
     crate::watch_in_game::let_go_of_the_game();
     native::log_markdown(&crate::messages::review::highlights_sent(
         count, pid, launched,
     ));
+    *lock_or_recover(&REVIEW_ID) = Some(review_id);
     ensure_listener(app, pid);
     Ok(ReviewStarted {
         pid,

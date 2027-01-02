@@ -18,7 +18,8 @@ vi.mock('./batch_in_game.js', () => ({ refuseWhileBatchInGame: () => null }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const { listen } = await import('@tauri-apps/api/event');
-const { stopHighlightReview, logFrontendEvent } = await import('./ipc_bridge.js');
+const { startHighlightReview, stopHighlightReview, logFrontendEvent } = await import('./ipc_bridge.js');
+const { closeGameWithOtherSettings } = await import('./running_game_guard.js');
 const { showToast } = await import('./toast.js');
 const { STRINGS } = await import('./strings.js');
 const { initReviewMode } = await import('./review_mode.js');
@@ -26,7 +27,7 @@ const { streakUid } = await import('./take_index.js');
 
 /** Wires review mode against a page with only its button, and returns the
  *  `review_event` handler it registered, with its startReview. */
-function wire({ demos = [], onChanged = vi.fn(), answersLook = null } = {}) {
+function wire({ demos = [], onChanged = vi.fn(), answersLook = null, hltvPick = null } = {}) {
   const button = { addEventListener: vi.fn(), disabled: false };
   globalThis.document = {
     querySelector: (selector) => (selector === '#review-highlights-btn' ? button : null),
@@ -36,6 +37,7 @@ function wire({ demos = [], onChanged = vi.fn(), answersLook = null } = {}) {
     getCheckedPaths: () => [],
     getShownPaths: () => [],
     onChanged,
+    hltvPick,
     getGamePath: () => '',
   });
   setAnswersLook(answersLook);
@@ -138,6 +140,259 @@ describe('review_event for a highlight no longer in the queue (#2252)', () => {
     const edit = { kind: 'edit', demo: 'gone.dem', key: 'gone.dem#2#10#30', from: 2, to: 3, note: 'flick' };
     onEvent({ payload: edit });
     expect(logFrontendEvent.mock.calls).toEqual([[STRINGS.REVIEW.editNotInQueueLog(edit)]]);
+  });
+
+  describe('with a review sent', () => {
+    const KILLS = [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']];
+    const answer = (streak, sent) => ({ payload: { kind: 'answer', demo: 'a.dem', key: streakUid('a.dem', streak), verdict: 'yes', from: 1, to: 3, note: '', ...sent } });
+    async function reviewing(streaks) {
+      const demos = [{ path: 'a.dem', is_pov: true, streaks }];
+      const onEvent = wire({ demos });
+      startHighlightReview.mockResolvedValue({ count: streaks.length, launched: false });
+      closeGameWithOtherSettings.mockResolvedValue(true);
+      expect(await onEvent.startReview(['a.dem'], { covers: 'all' })).toBe(null);
+      showToast.mockClear();
+      return { demos, onEvent };
+    }
+    const streakAt = (at) => ({ player_index: 2, kills: KILLS.map(([t, ...rest]) => [t + at, ...rest]), viewdemo_times: [1, 2, 3].map((t) => t + at) });
+
+    it('a note and Kill Range changed here meanwhile stay as an answer comes', async () => {
+      const streak = streakAt(0);
+      const { onEvent } = await reviewing([streak]);
+      onEvent({ payload: { kind: 'started', count: 1 } });
+      Object.assign(streak, { notes: 'typed here', start_index: 1, end_index: 1 });
+      onEvent(answer(streak));
+      expect(streak).toMatchObject({ curation: 'Keep', notes: 'typed here', start_index: 1, end_index: 1 });
+    });
+
+    it('a long note goes to the game as far as it can send it back, so letters taken out there are out once', async () => {
+      const letters = Array.from({ length: 600 }, (_, i) => String.fromCharCode(0x4e00 + i)).join('');
+      const streak = { ...streakAt(0), notes: letters };
+      const { onEvent } = await reviewing([streak]);
+      const box = startHighlightReview.mock.calls.at(-1)[0][0].note;
+      expect(box).toBe(letters.slice(0, 500));
+      onEvent({ payload: { kind: 'started', count: 1 } });
+      onEvent(answer(streak, { note: box.slice(5) }));
+      expect(streak.notes).toBe(letters.slice(5));
+    });
+
+    it('a Kill Range and note put back here to what the review was sent stay', async () => {
+      const streak = { ...streakAt(0), notes: 'old' };
+      const { onEvent } = await reviewing([streak]);
+      onEvent({ payload: { kind: 'started', count: 1 } });
+      onEvent(answer(streak, { from: 2, note: 'new' }));
+      const asSent = { notes: 'old', start_index: 0, end_index: 2 };
+      Object.assign(streak, asSent);
+      onEvent(answer(streak, { from: 2, note: 'new' }));
+      expect(streak).toMatchObject(asSent);
+    });
+
+    it('a note cleared and a Kill Range widened in the game are written', async () => {
+      const streak = { ...streakAt(0), notes: 'old', start_index: 1, end_index: 1 };
+      const { onEvent } = await reviewing([streak]);
+      onEvent({ payload: { kind: 'started', count: 1 } });
+      onEvent(answer(streak));
+      expect(streak).toMatchObject({ notes: '', start_index: 0, end_index: 2 });
+    });
+
+    it('a review started while another was on its way is told from it', async () => {
+      const streaks = [{ ...streakAt(0), notes: 'old' }, streakAt(100)];
+      const { onEvent } = await reviewing(streaks);
+      startHighlightReview.mockResolvedValue({ count: 1, launched: false });
+      streaks[1].curation = 'Keep';
+      await onEvent.startReview(['a.dem'], { covers: 'keep' });
+      expect(startHighlightReview.mock.calls.at(-1)[0]).toHaveLength(1);
+      onEvent({ payload: { kind: 'started', count: 2 } });
+      onEvent(answer(streaks[0], { note: 'new' }));
+      expect(streaks[0].notes).toBe('new');
+    });
+
+    it('a second review of as many highlights keeps what it was sent, not what the first changed', async () => {
+      const streak = { ...streakAt(0), notes: 'old' };
+      const { onEvent } = await reviewing([streak]);
+      await onEvent.startReview(['a.dem'], { covers: 'all' });
+      onEvent({ payload: { kind: 'started', count: 1 } });
+      onEvent(answer(streak, { note: 'new' }));
+      onEvent({ payload: { kind: 'started', count: 1 } });
+      onEvent(answer(streak, { note: 'old' }));
+      expect(streak.notes).toBe('new');
+    });
+
+    it("an earlier review's answer, which comes before this one's start, leaves a newer note", async () => {
+      const streak = { ...streakAt(0), notes: 'typed after Studio came back' };
+      const { onEvent } = await reviewing([streak]);
+      onEvent(answer(streak));
+      expect(streak).toMatchObject({ curation: 'Keep', notes: 'typed after Studio came back' });
+    });
+
+    it('From here plays on in time, not one player at a time (#1142)', async () => {
+      const at = (player, t) => ({ player_index: 1, target_player: player, spectated: true, kills: [[t * 100, t, 'K98']], viewdemo_times: [t] });
+      const onEvent = wire({
+        demos: [{ path: 'a.dem', is_pov: false, streaks: [at('alice', 100), at('alice', 1500), at('bob', 1010)] }],
+        hltvPick: { choice: () => 'all', players: () => [], refresh: () => {} },
+      });
+      const { querySelector } = document;
+      document.querySelector = (selector) => (selector === '#review-order-select' ? { value: 'player' } : querySelector(selector));
+      const played = async (options) => {
+        startHighlightReview.mockClear();
+        await onEvent.startReview(['a.dem'], { covers: 'all', fromGame: true, ...options });
+        return startHighlightReview.mock.calls[0][0].map((h) => h.kill_times[0]);
+      };
+      expect(await played({ startFrom: 1000 })).toEqual([100, 1010, 1500]);
+      expect(await played({})).toEqual([100, 1500, 1010]);
+    });
+
+    it('its end counts what was lost once for each highlight, an earlier review\'s too, and not what landed after all', async () => {
+      const [streak, other] = [streakAt(0), streakAt(100)];
+      const demos = [{ path: 'a.dem', is_pov: true, streaks: [streak, other] }];
+      const onEvent = wire({ demos });
+      closeGameWithOtherSettings.mockResolvedValue(true);
+      const end = async () => {
+        showToast.mockClear();
+        onEvent({ payload: { kind: 'ended', reason: 'done' } });
+        return showToast.mock.calls[0]?.[0];
+      };
+      // Read before the send resolves: what the game kept while Studio was closed.
+      startHighlightReview.mockImplementation(async () => {
+        onEvent(answer(streak, { key: 'gone' }));
+        onEvent({ payload: { ...answer(streak, { key: 'only edited' }).payload, kind: 'edit' } });
+        return { count: 2, launched: false };
+      });
+      await onEvent.startReview(['a.dem'], { covers: 'all' });
+      expect(await end()).toContain('2 highlights you answered or edited in the game are no longer');
+      startHighlightReview.mockResolvedValue({ count: 2, launched: false });
+      await onEvent.startReview(['a.dem'], { covers: 'all' });
+      const [demo] = demos.splice(0, 1);
+      onEvent(answer(streak));
+      onEvent({ payload: { ...answer(other).payload, kind: 'edit' } });
+      demos.push(demo);
+      onEvent(answer(streak));
+      onEvent({ payload: { ...answer(other).payload, kind: 'edit' } });
+      expect(await end()).not.toContain('no longer');
+    });
+
+    it('the first lost answer is said at once, the rest with it at the end', async () => {
+      const streaks = [streakAt(0), streakAt(100)];
+      const { demos, onEvent } = await reviewing(streaks);
+      demos.length = 0; // another project
+      onEvent(answer(streaks[0]));
+      onEvent(answer(streaks[0], { verdict: 'no' }));
+      onEvent(answer(streaks[1]));
+      expect(showToast.mock.calls.map(([text, type]) => [text, type])).toEqual([
+        ['1 highlight you answered or edited in the game is no longer in the project, so that could not be saved.', 'warning'],
+      ]);
+      onEvent({ payload: { kind: 'ended', reason: 'done' } });
+      expect(showToast.mock.calls[1][0]).toBe('Review finished: 0 answers saved. 2 highlights you answered or edited in the game are no longer in the project, so those could not be saved.');
+      expect(showToast.mock.calls[1][1]).toBe('warning');
+    });
+
+    describe('left by an earlier Studio', () => {
+      const kept = new Map();
+      beforeEach(() => {
+        kept.clear();
+        let now = 1000;
+        vi.spyOn(Date, 'now').mockImplementation(() => { now += 1000; return now; });
+        vi.stubGlobal('localStorage', { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) });
+      });
+      afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+      const sentId = () => startHighlightReview.mock.calls.at(-1)[3];
+      const reopened = (demos) => { listen.mockClear(); return wire({ demos }); };
+
+      it('an answer that waited in the game is held against what that review was sent', async () => {
+        const [widened, changedHere] = [{ ...streakAt(0), notes: 'old', start_index: 1, end_index: 2 }, { ...streakAt(100), start_index: 1, end_index: 2 }];
+        const { demos } = await reviewing([widened, changedHere]);
+        const first = sentId();
+        Object.assign(changedHere, { curation: 'Keep', selected: true, start_index: 0, end_index: 2 });
+        const onEvent = reopened(demos);
+        startHighlightReview.mockImplementation(async () => {
+          onEvent({ payload: { kind: 'started', count: 2, id: first } });
+          onEvent(answer(widened, { from: 1, to: 3, note: '' }));
+          onEvent(answer(changedHere, { from: 2, to: 3, verdict: 'no' }));
+          return { count: 2, launched: false };
+        });
+        await onEvent.startReview(['a.dem'], { covers: 'all' });
+        expect(widened).toMatchObject({ curation: 'Keep', start_index: 0, end_index: 2, notes: '' });
+        expect(changedHere).toMatchObject({ curation: 'Keep', selected: true, start_index: 0, end_index: 2 });
+        // This review's own answer is the last word again.
+        onEvent({ payload: { kind: 'started', count: 2, id: sentId() } });
+        onEvent(answer(widened, { verdict: 'no' }));
+        expect(widened.curation).toBe('Skip');
+        showToast.mockClear();
+        onEvent({ payload: { kind: 'ended', reason: 'done' } });
+        expect(showToast.mock.calls[0][0]).toContain('1 highlight changed both here and, while DoD Studio was closed, in the game keeps what you set here.');
+      });
+
+      it('a review that could not be sent leaves what the last one holds', async () => {
+        const streak = { ...streakAt(0), notes: 'old' };
+        const { demos } = await reviewing([streak]);
+        const before = [...kept.values()];
+        const onEvent = reopened(demos);
+        streak.notes = 'newer';
+        startHighlightReview.mockRejectedValue(new Error('refused'));
+        await onEvent.startReview(['a.dem'], { covers: 'all' }).catch(() => { /* the send failed, as this test has it */ });
+        const held = (values) => JSON.parse(values[0])[0][1];
+        expect(held([...kept.values()])).toMatchObject(held(before));
+      });
+
+      /** A review of one highlight takes the lines of `sent`, of which Studio's crash leaves
+       *  saved what the first `saved` did; then `last` comes in the next Studio. */
+      async function crashed(sent, saved, last) {
+        const streak = { ...streakAt(0), notes: 'old' };
+        const { demos, onEvent } = await reviewing([streak]);
+        onEvent({ payload: { kind: 'started', count: 1, id: sentId() } });
+        const saves = [{ ...streak }, ...sent.map((line) => { onEvent(answer(streak, line)); return { ...streak }; })];
+        demos[0].streaks = [saves[saved]];
+        reopened(demos)(answer(saves[saved], last));
+        return saves[saved];
+      }
+
+      it('what was done in the game and not saved before a crash comes back with the next answer', async () => {
+        const edit = (from, note) => ({ kind: 'edit', verdict: undefined, from, to: 3, note });
+        const now = { curation: 'Keep', start_index: 1, end_index: 2, notes: 'the flick' };
+        const last = { from: 2, to: 3, note: 'the flick' };
+        expect(await crashed([edit(2, 'the flick')], 0, last)).toMatchObject(now);
+        for (const saved of [0, 1, 2]) expect(await crashed([edit(3, 'a try'), edit(2, 'the flick')], saved, last)).toMatchObject(now);
+      });
+
+      it('an answer changed in the game after a crash that lost the first is written', async () => {
+        const yes = { note: 'old' };
+        for (const saved of [0, 1]) expect((await crashed([yes], saved, { ...yes, verdict: 'no' })).curation).toBe('Skip');
+      });
+
+      it("once a review has started, what is kept is that one's, whatever an earlier one still sent", async () => {
+        const streak = { ...streakAt(0), notes: 'old' };
+        const { onEvent } = await reviewing([streak]);
+        const first = [...kept.values()][0];
+        onEvent(answer(streak, { note: 'new' }));
+        expect([...kept.values()][0]).not.toBe(first);
+        onEvent({ payload: { kind: 'started', count: 1, id: sentId() } });
+        expect([...kept.values()][0]).toBe(first);
+      });
+
+      it('a highlight that kept what was set here is told of at one end only', async () => {
+        const streak = streakAt(0);
+        const { demos } = await reviewing([streak]);
+        streak.curation = 'Keep';
+        const onEvent = reopened(demos);
+        const end = async () => {
+          await onEvent.startReview(['a.dem'], { covers: 'all' });
+          showToast.mockClear();
+          onEvent({ payload: { kind: 'ended', reason: 'done' } });
+          return showToast.mock.calls[0][0];
+        };
+        onEvent(answer(streak, { verdict: 'no' }));
+        expect(await end()).toContain('keeps what you set here');
+        expect(await end()).not.toContain('keeps what you set here');
+      });
+
+      it("what can't be kept leaves no older review's in its place", async () => {
+        const { onEvent } = await reviewing([streakAt(0)]);
+        expect(kept.size).toBe(1);
+        localStorage.setItem = () => { throw new Error('full'); };
+        await onEvent.startReview(['a.dem'], { covers: 'all' });
+        expect(kept.size).toBe(0);
+      });
+    });
   });
 
   it('an answer that lands on its row writes nothing to the activity log', () => {
