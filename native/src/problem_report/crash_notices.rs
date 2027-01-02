@@ -13,6 +13,7 @@
 //! The game's crash dumps are written only for a fault nothing handled
 //! (`goldsrc-hooks`' `crash_dump.rs`), so each one is a game that closed.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
@@ -153,9 +154,33 @@ pub fn load_state(path: &Path) -> Result<CrashNoticeState, CrashNoticeError> {
     })
 }
 
+/// What can still be read of a state file that doesn't parse whole (one notice
+/// with a value a newer Studio wrote, say): the user's choice, the last look
+/// and the notices this version knows. A choice it doesn't know reads as the
+/// default. `None` when it isn't JSON.
+fn salvage(path: &Path) -> Option<CrashNoticeState> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let saved: serde_json::Value = serde_json::from_str(&text).ok()?;
+    Some(CrashNoticeState {
+        prompt: saved
+            .get("prompt")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default(),
+        last_scan_unix_secs: saved.get("last_scan_unix_secs").and_then(|v| v.as_i64()),
+        pending: saved
+            .get("pending")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|n| serde_json::from_value(n.clone()).ok())
+            .collect(),
+    })
+}
+
 /// The saved state for a command about to change and save it. A file this
-/// version can't make sense of (`Parse`) starts afresh, and the error comes
-/// back beside the fresh state to be logged. A file that couldn't be read at
+/// version can't make sense of (`Parse`) starts afresh, but for what
+/// [`salvage`] can still read of it, and the error comes
+/// back beside that state to be logged. A file that couldn't be read at
 /// all stays an error: it may be whole and only held for a moment by another
 /// program (a virus scan, a cloud sync), and starting afresh would save over
 /// the user's choice and the crashes waiting.
@@ -164,14 +189,15 @@ pub fn load_or_start_afresh(
 ) -> Result<(CrashNoticeState, Option<CrashNoticeError>), CrashNoticeError> {
     match load_state(path) {
         Ok(state) => Ok((state, None)),
-        Err(e @ CrashNoticeError::Parse { .. }) => Ok((CrashNoticeState::default(), Some(e))),
+        Err(e @ CrashNoticeError::Parse { .. }) => Ok((salvage(path).unwrap_or_default(), Some(e))),
         Err(e) => Err(e),
     }
 }
 
 /// Writes `state` to `path`, creating its folder: to a `.part` file first,
-/// renamed over the old one, so a write cut off part way leaves the old
-/// state whole.
+/// renamed over the old one once it is on the disk, so a write cut off part
+/// way, by a power cut too, leaves the old state whole: it holds the user's
+/// "Don't ask again".
 pub fn save_state(path: &Path, state: &CrashNoticeState) -> Result<(), CrashNoticeError> {
     let write = |source| CrashNoticeError::Write {
         path: path.to_path_buf(),
@@ -183,14 +209,21 @@ pub fn save_state(path: &Path, state: &CrashNoticeState) -> Result<(), CrashNoti
     let text = serde_json::to_string_pretty(state)
         .map_err(|e| write(std::io::Error::other(e.to_string())))?;
     let part = path.with_extension("json.part");
-    std::fs::write(&part, text).map_err(write)?;
+    std::fs::File::create(&part)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .map_err(write)?;
     std::fs::rename(&part, path).map_err(write)
 }
 
 /// Takes the crashes `found` since the last look into `state` at `now`:
 /// new ones join the pending list, old ones drop off, and the look's time
 /// is kept. The first look ever, and any look with the prompt off, keeps
-/// none.
+/// none. A last look later than `now` was made before the clock was put back:
+/// what came since then can't be told from what came before, so this look only
+/// notes the right time.
 pub fn take_found(state: &mut CrashNoticeState, found: Vec<CrashNotice>, now_unix_secs: i64) {
     let Some(since) = state.last_scan_unix_secs else {
         state.last_scan_unix_secs = Some(now_unix_secs);

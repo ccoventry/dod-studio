@@ -13,8 +13,9 @@ use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// How long a lock file is left alone by [`sweep`]: [`claim`] makes it first
-/// and locks it after, so one nobody holds may be about to be locked.
+/// How long a file is left alone by [`sweep`]: [`claim`] makes a lock first and
+/// locks it after, so one nobody holds may be about to be locked, and a temp
+/// file may be about to get its name.
 const JUST_MADE: Duration = Duration::from_secs(60);
 
 /// A batch this Studio has in hand, until dropped.
@@ -54,20 +55,23 @@ pub(crate) fn claim(dir: &Path, session_id: &str) -> Option<BatchOwner> {
 
 /// Removes the lock files in `dir` nobody holds: a Studio that crashed leaves
 /// its own, and a batch that is never caught up on (a Test Capture, a
-/// manifest since deleted) would keep it for good.
+/// manifest since deleted) would keep it for good. So does a power cut in the
+/// middle of a write with its temp file (`native::utils::file_replace`).
 pub(crate) fn sweep(dir: &Path) {
     let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
-    let locks = entries
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "lock") && !just_made(p));
-    for path in locks {
-        // Dropped at once, which removes the file.
-        let _ = path.file_stem().and_then(|id| claim(dir, id.to_str()?));
+    for path in entries.map(|e| e.path()).filter(|p| !just_made(p)) {
+        match path.extension().and_then(|x| x.to_str()) {
+            // Dropped at once, which removes the file.
+            Some("lock") => drop(path.file_stem().and_then(|id| claim(dir, id.to_str()?))),
+            // One that stays is tried again at the next start.
+            Some("tmp") => drop(std::fs::remove_file(&path)),
+            _ => {}
+        }
     }
 }
 
-fn just_made(lock: &Path) -> bool {
-    let modified = lock.metadata().and_then(|m| m.modified());
+fn just_made(file: &Path) -> bool {
+    let modified = file.metadata().and_then(|m| m.modified());
     modified.is_ok_and(|at| at.elapsed().is_ok_and(|age| age < JUST_MADE))
 }
 
@@ -97,15 +101,17 @@ mod tests {
     }
 
     #[test]
-    fn a_sweep_removes_only_the_locks_nobody_holds() {
+    fn a_sweep_removes_only_the_locks_and_temp_files_nobody_uses() {
         let dir = Scratch::new("batch_owner_sweep");
         let _held = claim(&dir, "session_a").expect("nobody has it");
         std::fs::write(dir.path().join("session_b.json"), b"{}").unwrap();
-        // One a crash left, and one another window has made and not locked yet.
-        let left_behind = File::create(dir.path().join("session_b.lock")).unwrap();
+        // What a crash left, and what another window has just made.
         let old = std::time::SystemTime::now() - 2 * JUST_MADE;
-        left_behind.set_modified(old).unwrap();
-        drop(left_behind);
+        for name in ["session_b.lock", "session_b.json.42-0.tmp"] {
+            let left_behind = File::create(dir.path().join(name)).unwrap();
+            left_behind.set_modified(old).unwrap();
+        }
+        std::fs::write(dir.path().join("session_c.json.43-0.tmp"), b"{").unwrap();
         std::fs::write(dir.path().join("session_c.lock"), b"").unwrap();
         sweep(&dir);
         let mut left: Vec<String> = std::fs::read_dir(dir.path())
@@ -114,7 +120,15 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         left.sort();
-        assert_eq!(left, ["session_a.lock", "session_b.json", "session_c.lock"]);
+        assert_eq!(
+            left,
+            [
+                "session_a.lock",
+                "session_b.json",
+                "session_c.json.43-0.tmp",
+                "session_c.lock"
+            ]
+        );
         assert!(claim(&dir, "session_a").is_none(), "still held");
     }
 

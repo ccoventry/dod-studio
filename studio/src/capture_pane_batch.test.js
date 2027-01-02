@@ -245,6 +245,30 @@ describe('a demo whose row was swapped while its batch ran', () => {
   });
 });
 
+it('a batch that ended has its marks settled once the project is saved, not before', async () => {
+  const { projectLeft, projectSavedWith, watchProjectState } = await import('./batch_marks.js');
+  projectLeft(); // the batches of the tests above
+  ipc.calls = [];
+  watchProjectState(() => ({ changes: 1, saved: false }));
+  await startBatch();
+  await endBatch();
+  const settled = () => ipc.calls.filter(([name]) => name === 'batch_marks_saved').map(([, args]) => args.sessionIds);
+  expect(demos[0].streaks[0].status).toBe('Captured');
+  expect(settled()).toEqual([]);
+  projectSavedWith(1);
+  expect(settled()).toEqual([[sessionOf()]]);
+});
+
+it("a batch this page didn't send keeps its marks for the next start", async () => {
+  const { watchProjectState } = await import('./batch_marks.js');
+  watchProjectState(() => ({ changes: 0, saved: true })); // the blank queue of a page drawn again
+  await send('capture_takes_verified', {
+    session_id: 'session_of_another_page', captured_count: 1, renderable_count: 1, total_count: 1, capture_fps: 120,
+    blocks: [{ take_key: 'session_of_another_page/chain_01_b0', source_streak_indices: [0], captured: true, renderable: true }],
+  });
+  expect(ipc.calls.filter(([name]) => name === 'batch_marks_saved')).toEqual([]);
+});
+
 describe('a Start refused because a batch runs', () => {
   it('leaves that batch its Cancel button and its close question', async () => {
     demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true })] }];

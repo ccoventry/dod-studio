@@ -33,7 +33,7 @@ pub const SHORT_SHARE: f64 = 0.1;
 pub const SHORT_MIN_SECONDS: f64 = 0.5;
 
 /// A take whose video stops well before it should, in seconds.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ShortTake {
     pub video_secs: f64,
     /// How long the video should run: its audio's length, or the plan's for
@@ -46,7 +46,7 @@ pub struct ShortTake {
 }
 
 /// What a take's video length is measured against.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MeasuredAgainst {
     /// The take's own `sound.wav`.

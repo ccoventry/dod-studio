@@ -198,9 +198,30 @@ export const CAPTURE_STRINGS = {
     projectNotNotedLog: (err) => `Could not tell the running batch where its project is saved: ${err}`,
     projectNotUpdated: (name, err) => `Could not mark them in the project ${name}: ${err}`,
     checkFailed: (err) => `Could not check the clips of a batch that ran while DoD Studio was closed: ${err}`,
+    // A batch Studio watched to its end, whose marks were never saved
+    // (batch_marks.rs): the same counts, and why they are made only now.
+    marksMade: (marked, rendered = 0) => (marked === 0
+      ? 'DoD Studio closed before the project was saved after the last capture batch, so it noted the clips that the batch captured again.'
+      : `DoD Studio closed before the project was saved after the last capture batch, so it marked what the batch captured again: ${counted(marked, 'highlight', 'highlights')}${rendered > 0 ? `, ${rendered} of them Rendered` : ''}.`),
+    marksNotMade: 'DoD Studio closed before the project was saved after the last capture batch, and marking what the batch captured failed.',
+    MARKS_ALREADY_THERE_LOG: 'Batch marks: the project already had them.',
+    TRIES_AGAIN: 'DoD Studio tries again when you open the project, and at its next start.',
+    marksNotNotedLog: (err) => `Could not note that a batch's marks are saved: ${err}`,
+    unsavedNotReadLog: (err) => `Could not look for batch marks that were never saved: ${err}`,
     // The game is open, so the batch may still be capturing in it (#20).
     WAITING_FOR_GAME: 'The game may still be capturing a batch from before DoD Studio closed, or from another DoD Studio window. Studio checks its clips and marks them Captured once the game closes.',
     STILL_RUNNING_NOT_STARTED: 'Not started: the game may still be capturing a batch from before DoD Studio closed, or from another DoD Studio window. Wait for the game to close, or close it, and start again.',
+  },
+  // ── Launch Preview and Review while a batch uses the game (batch_in_game.js) ──
+  BATCH_IN_GAME: {
+    preview: {
+      CAPTURE_RUNNING: 'Not previewed: a capture batch is running, and the preview would take its demo away. Wait for the batch to end.',
+      STILL_RUNNING_IN_GAME: 'Not previewed: the game may still be capturing a batch from before DoD Studio closed, or from another DoD Studio window. Wait for the game to close, or close it, and try again.',
+    },
+    review: {
+      CAPTURE_RUNNING: 'Review not started: a capture batch is running, and the review would take its demo away. Wait for the batch to end.',
+      STILL_RUNNING_IN_GAME: 'Review not started: the game may still be capturing a batch from before DoD Studio closed, or from another DoD Studio window. Wait for the game to close, or close it, and try again.',
+    },
   },
   // ── Clips a batch never got to, offered after catching up (batch_resume.js, #20) ──
   BATCH_RESUME: {

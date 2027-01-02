@@ -13,6 +13,8 @@ vi.mock('./ipc_bridge.js', () => ({
 }));
 vi.mock('./running_game_guard.js', () => ({ closeGameWithOtherSettings: vi.fn() }));
 vi.mock('./steam_guard.js', () => ({ ensureSteamReady: vi.fn(() => Promise.resolve(true)) }));
+// Its own tests: batch_in_game.test.js.
+vi.mock('./batch_in_game.js', () => ({ refuseWhileBatchInGame: () => null }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const { listen } = await import('@tauri-apps/api/event');
