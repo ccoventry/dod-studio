@@ -164,6 +164,8 @@ export const REPORT_STRINGS = {
     CRASH_REVIEW: 'Review',
     CRASH_NOT_NOW: 'Not now',
     CRASH_NEVER: "Don't ask again",
+    // Review, while the dialog holds a report the user wrote themselves.
+    CRASH_NOT_TAKEN: 'The report you had started is still open, so this crash is not in it. DoD Studio asks about the crash again at its next start.',
     // The description a crash's report starts with; the user adds what they
     // were doing.
     crashDescription: (what, time, detail) => `${ended(`${what} closed unexpectedly at ${time}${detail ? ` (${detail})` : ''}`)}\n\nWhat I was doing: `,
@@ -181,6 +183,7 @@ export const REPORT_STRINGS = {
     dontSendLog: (id) => `Report a problem: report ${id} was not sent, the user chose Don't send`,
     showedReadyLog: 'Report a problem: showed the report that is ready',
     crashReviewLog: (id) => `Report a problem: opened for crash ${id}`,
+    crashNotTakenLog: (id) => `Report a problem: crash ${id} still waits, the dialog held another report`,
     crashNotNowLog: (id) => `Report a problem: crash ${id} set aside for now`,
   },
 };

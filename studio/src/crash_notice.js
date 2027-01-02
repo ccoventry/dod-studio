@@ -22,7 +22,8 @@ const PROMPT_INPUTS = 'input[name="report-crash-prompt"]';
 /**
  * The prompt's state and toast. `deps`: `look()` resolves `{ prompt,
  * pending }` or null, `dismiss(id)`, `setPrompt(prompt)`, `openReport({
- * where, description })`, `toast(text, kind, ms, options)` (returns the
+ * where, description })` (resolves false when the dialog keeps another
+ * report, which this crash is then not in), `toast(text, kind, ms, options)` (returns the
  * toast's element), `log(line)`, `now()` (a Date), `promptInputs()` (the
  * dialog's "After a crash" radios).
  *
@@ -67,10 +68,17 @@ export function createCrashNotice(deps) {
     });
   }
 
-  function review(notice) {
+  async function review(notice) {
     setAside.add(notice.id);
     deps.log(R.crashReviewLog(notice.id));
-    deps.openReport(crashReportForm(notice, deps.now()));
+    const taken = await deps.openReport(crashReportForm(notice, deps.now()));
+    // The dialog holds something else the user wrote: this crash isn't in it,
+    // so it stays waiting.
+    if (taken === false) {
+      deps.log(R.crashNotTakenLog(notice.id));
+      deps.toast(R.CRASH_NOT_TAKEN, 'info', 12000);
+      return;
+    }
     deps.dismiss(notice.id).catch(() => {}); // the backend logs a failed save, and the notice is only asked about again
   }
 
@@ -89,7 +97,8 @@ export function createCrashNotice(deps) {
    *  about the newest when the prompt is on. */
   async function look({ force = false } = {}) {
     const nowMs = deps.now().getTime();
-    if (!force && nowMs - lastLookMs < LOOK_EVERY_MS) return null;
+    // A last look in the future was before the clock was put back.
+    if (!force && nowMs >= lastLookMs && nowMs - lastLookMs < LOOK_EVERY_MS) return null;
     lastLookMs = nowMs;
     const seen = choices;
     const found = await deps.look();

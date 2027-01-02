@@ -100,7 +100,7 @@ function createProblemReport(deps) {
   let readingFiles = false; // the open's read of the files is still running
   let saved = null; // { path, text, url, form } of the last saved zip
   let sentForm = null; // the form of the last report that arrived
-  let crash = null; // { id, text } the crash prompt opened the dialog with
+  let crash = null; // { id, text, shown } the crash prompt opened the dialog with; `shown`: its text with an earlier crash's above it
   let loading = Promise.resolve(); // the open's read of the files and versions
 
   const kind = () => document.querySelector('input[name="report-kind"]:checked')?.value || 'problem';
@@ -201,8 +201,13 @@ function createProblemReport(deps) {
   function drawNewButton() {
     const btn = $('#report-new-btn');
     if (!btn) return;
-    btn.hidden = ![saved?.form, sentForm].some((held) => sameReportForm(held, form()));
+    btn.hidden = !isSettled();
     btn.disabled = busy;
+  }
+
+  /** Whether the form is what the last zip or the last sent report holds. */
+  function isSettled() {
+    return [saved?.form, sentForm].some((held) => sameReportForm(held, form()));
   }
 
   /** After any change to the form. */
@@ -355,22 +360,34 @@ function createProblemReport(deps) {
     await Promise.all([readFilesAndVersions(), sending.readWaiting()]);
   }
 
+  /** Whether the form holds nothing that would be lost: no text, a text
+   *  Studio itself put there for an earlier crash, or a report that was saved
+   *  or sent as it stands. */
+  function formIsFree() {
+    const text = description();
+    return !text.trim() || text === crash?.shown || isSettled();
+  }
+
   /** Opens the dialog as a problem report from `where`, starting with
-   *  `description` when nothing is written yet (a crash's report,
-   *  crash_notice.js, whose `crashId` it is about). A text the user already
-   *  wrote is kept as it is. */
+   *  `description` (a crash's report, crash_notice.js, whose `crashId` it is
+   *  about). An earlier crash's text, looked at and not saved or sent, stays
+   *  above it. A text the user wrote and hasn't saved or sent is kept as it is:
+   *  then, and while a report is being saved or sent, this resolves false. */
   async function openFor({ where: place, description: text, crashId = null }) {
     const box = $('#report-description');
-    if (!busy && box && !box.value.trim()) {
+    const taken = !busy && !!box && formIsFree();
+    if (taken) {
+      if (isSettled()) clearForm();
       for (const [name, value] of [['report-kind', 'problem'], ['report-where', place]]) {
         const input = document.querySelector(`input[name="${name}"][value="${value}"]`);
         if (input) input.checked = true;
       }
-      box.value = text;
-      crash = { id: crashId, text };
+      box.value = [description().trim(), text].filter(Boolean).join('\n\n');
+      crash = { id: crashId, text, shown: box.value };
       applyPreticks();
     }
     await open();
+    return taken;
   }
 
   /** Reads the files and versions again (a log or a dump may have appeared
@@ -404,10 +421,17 @@ function createProblemReport(deps) {
    *  was saved. */
   async function startNew() {
     if (busy || !(saved || sentForm)) return;
+    clearForm();
+    deps.log(R.newReportLog);
+    $('#report-description')?.focus();
+    await readFilesAndVersions();
+  }
+
+  /** The form as a first open leaves it, without the last report. */
+  function clearForm() {
     saved = null;
     sentForm = null;
-    const text = $('#report-description');
-    for (const box of [text, $('#report-discord')]) if (box) box.value = '';
+    for (const box of [$('#report-description'), $('#report-discord')]) if (box) box.value = '';
     for (const [name, value] of [['report-kind', 'problem'], ['report-where', 'studio']]) {
       const input = document.querySelector(`input[name="${name}"][value="${value}"]`);
       if (input) input.checked = true;
@@ -420,9 +444,6 @@ function createProblemReport(deps) {
     // listing keeps the ticks of files it already had.
     applyPreticks();
     sending.reset();
-    deps.log(R.newReportLog);
-    text?.focus();
-    await readFilesAndVersions();
   }
 
   function wire() {
