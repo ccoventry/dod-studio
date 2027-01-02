@@ -82,7 +82,7 @@ test('a project opened behind the open-game window is not the one the batch name
   await page.evaluate(() => window.__demosDone(true));
   // The window is up: Start is back, and a project opens from Explorer.
   await expect(page.locator('#start-capture-btn')).toBeEnabled();
-  await page.evaluate(() => { window.__state = { ...window.__state, projectPath: 'C:\\p\\other.dodstudio', currentScannedDemos: [] }; });
+  await page.evaluate(() => { window.__state = { ...window.__state, projectPath: 'C:\\p\\other.dodstudio', projectCount: 1, currentScannedDemos: [] }; });
   await page.click('#process-modal-force-relaunch-btn');
   await page.waitForFunction(() => window.__mockInvocations.some((c) => c.cmd === 'start_capture_batch'));
   const { payload } = await page.evaluate(() => window.__mockInvocations.find((c) => c.cmd === 'start_capture_batch').args);

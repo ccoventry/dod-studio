@@ -29,6 +29,7 @@ import { captureRateOf } from './take_record.js';
 import { effectiveAgrFps } from './agr_rate.js';
 import { STRINGS } from './strings.js';
 import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText, checkChangedProject, dispatches, pointAtQueue } from './capture_pane_logic.js';
+import { askedAbout, isSameProject, leaveOutTakenBack, noteAsked } from './capture_taken_back.js';
 import { notify, isNotificationEnabled } from './os_notifications.js';
 import { numberField } from './number_field.js';
 import { requestFinishClips, finishSummary, keepRenderSettings } from './finish_clips.js';
@@ -1246,6 +1247,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     dispatch.captureMode = settings.capture_mode;
     // A clip captured alone was not taken for its tick, so its tick stays.
     dispatch.oneAlone = isOneAlone();
+    dispatch.byTick = !isNarrowed();
     // The rate the mode really records at, for the take's capture history (#439).
     dispatch.captureFps = captureRateOf(settings.capture_mode, settings);
     return {
@@ -1278,6 +1280,12 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     // toast gives; one that passes everything hands over to the batch.
     const runChecksAndStart = async () => {
       let state = getState ? getState() : { scanPaths: [], targetDrives: [], currentScannedDemos: [] };
+      // A Split or Repair that ended since the click put other rows in the queue (#1735).
+      // Another project opened meanwhile is not what Start was pressed for.
+      const readQueueAgain = () => {
+        const now = getState?.();
+        if (now && isSameProject(state, now)) state = now;
+      };
       // Shows `text` as a toast and on the line, and brings Start back.
       const stopWith = (text) => {
         showToast(text, 'error');
@@ -1366,12 +1374,15 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       }
       // Copying demos from Google Drive takes minutes and fills a drive (#1993).
       if (files() !== filesBefore && !(await obsAndDiskReady())) return;
+      readQueueAgain();
 
       precheck.step('maps');
       // A demo damaged before its map starts never loads, and the batch would
       // wait minutes on it: it is left out and named (#2228).
       const tickedOf = (s) => (s.currentScannedDemos || []).filter((d) => (d.streaks || []).some(isPicked));
       const ticked = tickedOf(state);
+      if (!ticked.length) return stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
+      const asked = noteAsked(ticked);
       let picked = leaveOutDemosWithNoMap(ticked);
       if (!picked.length) return stopWith(STRINGS.NO_MAP_DEMOS.NOT_STARTED);
       let pickedPaths = picked.map((d) => d.path);
@@ -1383,8 +1394,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // data captures a frozen view (#920).
       if (!(await confirmNoCameraData(picked))) return;
       // Cut off before its end: plays up to the cut; Repair first swaps the
-      // repaired copies into the queue, which is read again, and a batch
-      // that would leave picked highlights out is not started (#1983).
+      // repaired copies into the queue, and a batch that would leave picked
+      // highlights out is not started (#1983).
       // Cancel Batch stops it while it repairs (cancelCutOffRepairs); a row's Repair & Split it waited on stops it too.
       const onRepair = (done, total) => { precheck.step('repair', done, total); if (cancelBtn) cancelBtn.disabled = false; };
       const cut = await confirmCutOffDemos(pickedPaths, { demos: picked, onRepair });
@@ -1392,17 +1403,18 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       const cutStop = cutOffStopLine(cut, false);
       if (cutStop) return precheck.stop(cutStop);
       if (!cut.go) return;
-      if (cut.tried && getState) {
-        state = getState();
-        const lost = picksLostByRepair(picked, state.currentScannedDemos, cut.repaired);
+      readQueueAgain();
+      if (cut.tried || picked.some((demo) => !state.currentScannedDemos?.includes(demo))) {
+        const lost = cut.tried ? picksLostByRepair(picked, state.currentScannedDemos, cut.repaired) : [];
         if (lost.length > 0) {
           const line = STRINGS.REPAIR.cutOffPicksLost(lost);
           logFrontendEvent(STRINGS.REPAIR.cutOffPicksLostLog(false, line));
           stopWith(line);
           return;
         }
-        const tickedNow = tickedOf(state);
-        if (!tickedNow.length) return stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
+        const { tickedNow, since } = askedAbout(tickedOf(state), asked, state.currentScannedDemos);
+        if (!tickedNow.length) return stopWith(since ?? STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
+        if (since) showToast(since, 'warning');
         picked = leaveOutDemosWithNoMap(tickedNow, { named: ticked });
         if (!picked.length) return stopWith(STRINGS.NO_MAP_DEMOS.NOT_STARTED);
         pickedPaths = picked.map((d) => d.path);
@@ -1411,6 +1423,10 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       precheck.step('paths');
       const activePayload = buildCapturePayload(state, picked);
       if (!activePayload) return; // buildCapturePayload already toasted the reason
+      // Why nothing is left to capture, or null: looked at again after each wait.
+      const nothingLeft = () => leaveOutTakenBack(activePayload, state, getState?.());
+      const noneLeft = nothingLeft();
+      if (noneLeft) return stopWith(noneLeft);
 
       try {
         await validatePaths(activePayload.hlae_path, activePayload.game_path);
@@ -1451,6 +1467,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       }
 
       const runBatch = () => {
+        const why = nothingLeft();
+        if (why) return stopWith(why);
         precheck.handOver();
         showToast(STRINGS.CAPTURE.INITIALIZING_CAPTURE_BATCH, "info");
         startBtn.disabled = true;
@@ -1459,14 +1477,21 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       };
       // A game plays one version of each map (#1547): map_build_confirm.js.
       const mapVersionsStop = () => precheck.stop(STRINGS.CAPTURE_PRECHECK.MAP_VERSIONS);
-      const runInFreshGame = async () => ((await confirmMixedMapBuilds(pickedPaths, activePayload.game_path)) ? runBatch() : mapVersionsStop());
+      const pathsLeft = () => [...new Set(activePayload.streaks.map((streak) => streak.source_demo))];
+      const runInFreshGame = async () => {
+        const why = nothingLeft();
+        if (why) return stopWith(why);
+        return (await confirmMixedMapBuilds(pathsLeft(), activePayload.game_path)) ? runBatch() : mapVersionsStop();
+      };
 
       if (engineAlreadyRunning) {
         // A batch that seeks runs in an open game Studio started with the
         // same hook DLL, instead of asking to relaunch it (#725).
         const reusePid = await runningGameForBatch(launchRequest, activePayload.capture_mode);
         if (reusePid) {
-          if (!(await confirmOpenGameMapBuilds(pickedPaths, activePayload.game_path))) return mapVersionsStop();
+          const why = nothingLeft();
+          if (why) return stopWith(why);
+          if (!(await confirmOpenGameMapBuilds(pathsLeft(), activePayload.game_path))) return mapVersionsStop();
           showToast(STRINGS.CAPTURE.BATCH_IN_OPEN_GAME_TOAST, "info");
           activePayload.reuse_game_pid = reusePid;
           runBatch();
@@ -1494,7 +1519,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   function startBatchWithPayload(activePayload, state) {
     keepRenderSettings(activePayload.session_id);
     // A new project's first save can come while the checks run; another project's queue is not this batch's.
-    if (getState?.().currentScannedDemos === state.currentScannedDemos) activePayload.project_path = getState().projectPath || activePayload.project_path;
+    if (getState && isSameProject(state, getState())) activePayload.project_path = getState().projectPath || activePayload.project_path;
     return startCaptureBatch(dispatches.sent(activePayload))
         // No "queued" toast: this resolves before the backend has built the
         // queue, which can still refuse the batch a moment later (#1097). The

@@ -23,6 +23,10 @@ const sentKills = new WeakMap();
 /** One that took a place -> `{ start_index, end_index }`, the last match's range in it. */
 const matched = new WeakMap();
 
+/** One that work was put on -> its Kill Range then, `rangeOf`'s, or null for one the user set
+ *  while its batch runs, before the work came here. */
+const given = new WeakMap();
+
 /** `streaks`, in the queue now, go to a batch. */
 export function noteSent(streaks) {
   streaks.forEach((streak) => {
@@ -31,6 +35,7 @@ export function noteSent(streaks) {
     inPlaceOf.delete(streak);
     sentKills.delete(streak);
     arrivals.delete(streak);
+    given.delete(streak); // Its range now is the batch's own.
   });
 }
 
@@ -40,6 +45,19 @@ export const wasSent = (streak) => sent.has(streak);
 /** `streak`'s Kill Range, set or not. */
 export function rangeOf({ start_index, end_index, kills = [] }) {
   return { start_index: start_index ?? 0, end_index: end_index ?? Math.max(kills.length - 1, 0) };
+}
+
+/** A split, a repair or a rescan put the work of `from` on `to`. */
+export function noteRangeGiven(from, to) {
+  given.set(to, isRangeSetSince(from) ? null : rangeOf(to));
+}
+
+/** Whether `streak` has another Kill Range than it was given then. Every kill is one too,
+ *  where it was given fewer. */
+export function isRangeSetSince(streak) {
+  if (!given.has(streak)) return false;
+  const [then, now] = [given.get(streak), rangeOf(streak)];
+  return then === null || then.start_index !== now.start_index || then.end_index !== now.end_index;
 }
 
 /** Takes a match of the kill matcher (split_carry.js): `to`, of the demo

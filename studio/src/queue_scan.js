@@ -16,7 +16,7 @@ import { scanIsCurrent } from './scan_version.js';
 import { fillFileTails, keepWhatItHeld, noteWhatTheyHold, queuedDemos } from './demo_identity.js';
 import { applyRescanWork, matchRescanHighlights, rescanReport } from './rescan_carry.js';
 import { keepSetAside } from './set_aside.js';
-import { updateStreakVisuals } from './detail_pane.js';
+import { shownDemos, updateStreakVisuals } from './detail_pane.js';
 import { splitIdenticalCopies, splitKeptOriginals, withoutRemoved, rowsByPath, keepRowsPath } from './demo_copies.js';
 import { fileNameOf, namesApart, samePath } from './path_display.js';
 import { SCAN_HOLDS_PROJECT_LINE } from './project_log.js';
@@ -404,6 +404,9 @@ export function createQueueScan({
       // After markProjectDirty, which has the review library look up the new
       // demos' saved marks: those move with the rest of a demo's work.
       const openBefore = getDemos()[getSelectedDemoIdx()];
+      // Its highlights, or its demo group's, are new ones now: what is typed or picked while
+      // the copies are settled, which reads files, would go onto the old ones and be lost.
+      if (rescans.some(({ previous }) => shownDemos().includes(previous))) selectDemoAndRenderDetail(openBefore, getSelectedDemoIdx());
       const settler = settle ?? (leaveOutCopies ? settleCopies : null);
       const { leftOut, replaced } = settle || (settler && addedDemos.length > 0)
         ? await leaveCopiesOut((added, options) => settler(added, { ...options, cancelled, copies }), addedDemos, place, (marks) => takeBack(marks + 1))

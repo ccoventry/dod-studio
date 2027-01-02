@@ -224,6 +224,23 @@ describe('createBatchResume', () => {
     expect(app.io.confirm).not.toHaveBeenCalled();
   });
 
+  it('keeps the ticks when it can capture none of them', async () => {
+    const d = demos();
+    const { app, resume } = setup({ queue: d, sessionPath: 'p.dodstudio' });
+    await resume.offer(batch(d, { project_path: 'p.dodstudio', streak_uids: ['gone.dem#1#1#2', 'gone.dem#1#3#4', 'gone.dem#1#5#6'] }), result);
+    expect(app.startCapture).not.toHaveBeenCalled();
+    expect(d[0].streaks.map((s) => s.selected)).toEqual([true, undefined, true]);
+  });
+
+  it('says how many it leaves out when only some can be captured', async () => {
+    const d = demos();
+    const { app, resume } = setup({ queue: d, sessionPath: 'p.dodstudio' });
+    d[1].streaks[0].curation = 'Skip';
+    await resume.offer(batch(d, { project_path: 'p.dodstudio' }), result);
+    expect(app.startCapture).toHaveBeenCalledTimes(1);
+    expect(app.io.toast).toHaveBeenCalledWith(expect.stringContaining('1 of the 2 highlights is left out'), 'warning', 12000);
+  });
+
   it('says so when the opened project no longer has those highlights', async () => {
     const d = demos();
     const { app, resume } = setup({ queue: [] });

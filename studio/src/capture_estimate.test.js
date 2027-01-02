@@ -40,6 +40,14 @@ describe('computeRequiredCaptureBytes', () => {
     expect(computeRequiredCaptureBytes(demos, opts)).toBe(18); // 10..16
   });
 
+  it('bills two players of an HLTV demo for a take each, though they fight at the same time', () => {
+    const of = (name, slot, more) => ({ ...streak(10, 14), target_player: name, player_index: slot, spectated: true, ...more });
+    expect(computeRequiredCaptureBytes([{ streaks: [of('a', 1), of('b', 2)] }], opts)).toBe(24);
+    // Two slots with one name are two passes, and in a POV demo the slot says nothing.
+    expect(computeRequiredCaptureBytes([{ streaks: [of('a', 1), of('a', 2)] }], opts)).toBe(24);
+    expect(computeRequiredCaptureBytes([{ streaks: [of('a', 1, { spectated: false }), of('a', 2, { spectated: false })] }], opts)).toBe(12);
+  });
+
   it('ignores unselected highlights', () => {
     const demos = [{ streaks: [{ ...streak(10, 14), selected: false }] }];
     expect(computeRequiredCaptureBytes(demos, opts)).toBe(0);

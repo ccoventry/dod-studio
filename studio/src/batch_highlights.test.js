@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createDispatches } from './capture_pane_logic.js';
-import { killsSentFor, noteSent, takesPlace } from './batch_highlights.js';
+import { killsSentFor, noteRangeGiven, noteSent, takesPlace } from './batch_highlights.js';
 import { matchSplitHighlights } from './split_carry.js';
 import { matchRescanHighlights, applyRescanWork } from './rescan_carry.js';
 import { applyMatchedWork } from './set_aside_work.js';
@@ -182,6 +182,39 @@ describe('a batch whose demo is replaced while it runs (#1735)', () => {
       const marked = markBlockCaptured({ take_key: 's/b0', source_streak_indices: [0, 1] }, dispatches.of('s'), {});
       expect(marked.advanced).toBe(1);
       expect([one.start_index, one.end_index]).toEqual([0, 3]);
+    });
+  });
+
+  describe('replaced twice, and set to every kill in between', () => {
+    const life = (extra = {}) => ({ path: 'C:/two.dem', map_name: 'dod_anzio', tickrate: 100, splitIndex: 0, streaks: [{
+      ...hl(1000, 'K98'), end_tick: 1200, kills: [0, 50, 100, 150, 200].map((t) => [1000 + t, 10 + t / 100, 'K98']), victims: ['a', 'b', 'c', 'd', 'e'], ...extra,
+    }] });
+    const swap = (from, path) => {
+      const to = { ...life(), path };
+      applyMatchedWork(from, matchSplitHighlights(from, [to]));
+      return to;
+    };
+    const send = (dispatches, sessionId, demo) => dispatches.add({ sessionId, streaks: [...demo.streaks], demoPaths: [demo.path] });
+
+    it('keeps every kill once its clip is marked, and a batch sent after that starts anew', () => {
+      const dispatches = createDispatches();
+      const first = life({ start_index: 1, end_index: 2, selected: true });
+      send(dispatches, 's', first);
+      const split = swap(first, 'C:/two_split1.dem');
+      expect(split.streaks[0]).toMatchObject({ start_index: 1, end_index: 2 });
+      Object.assign(split.streaks[0], { start_index: 0, end_index: 4 });
+      const again = swap(split, 'C:/two_split1_repaired.dem');
+      markBlockCaptured(block(0), dispatches.of('s'), {});
+      expect(again.streaks[0]).toMatchObject({ status: 'Captured', start_index: 0, end_index: 4 });
+      // Sent as it is now: in a longer life a repair finds, the clip has those five kills.
+      delete again.streaks[0].status;
+      send(dispatches, 't', again);
+      const longer = { ...life({ end_tick: 1250 }), path: 'C:/two_longer.dem' };
+      longer.streaks[0].kills.push([1250, 12.5, 'K98']);
+      takesPlace({ from: again.streaks[0], to: longer.streaks[0], piece: longer, start_index: 0, end_index: 4 });
+      noteRangeGiven(again.streaks[0], longer.streaks[0]);
+      markBlockCaptured(block(0), dispatches.of('t'), {});
+      expect(longer.streaks[0]).toMatchObject({ status: 'Captured', start_index: 0, end_index: 4 });
     });
   });
 
