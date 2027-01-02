@@ -317,6 +317,7 @@ mod tests {
             crate::spectator_follow::LOCK_NAME,
             crate::spectator_follow::TARGET_NAME,
             crate::spectator_deathcam::NAME,
+            crate::spectator_grenade::NAME,
             crate::overview_players::NAME,
             crate::overview_marker::NAME,
             crate::overview_speaker::NAME,

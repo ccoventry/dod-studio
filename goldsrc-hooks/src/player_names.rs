@@ -525,6 +525,24 @@ fn publish(slot: usize, desired: Option<(u32, *const c_char)>) {
     }
 }
 
+/// The name the scoreboard shows for `index`: a `ds_player_change_name`
+/// rename, else the engine's.
+pub(crate) fn shown_name(e: &engine::ClEngineFuncsPartial, index: i32) -> Option<&'static CStr> {
+    let mut info = HudPlayerInfo::empty();
+    // Safety: the engine's own function, on its thread, into a struct of
+    // the layout it writes.
+    unsafe { (e.pfn_get_player_info)(index, &mut info) };
+    if info.name.is_null() {
+        return None;
+    }
+    // Safety: a pointer into the engine's static player array.
+    let real = unsafe { CStr::from_ptr(info.name) };
+    if real.is_empty() {
+        return None;
+    }
+    Some(new_name_for(index, real.to_bytes()).unwrap_or(real))
+}
+
 /// The new name for `slot` whose real name is `real`, if it's renamed.
 pub(crate) fn new_name_for(slot: i32, real: &[u8]) -> Option<&'static CStr> {
     let index = usize::try_from(slot)

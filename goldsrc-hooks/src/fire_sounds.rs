@@ -80,6 +80,9 @@ unsafe extern "C" fn hook_ev_play_sound(
             crate::anim_fix::on_weapon_fired(ent);
             crate::missing_shots::on_shot_sound(ent);
             crate::pov_recorder_shots::on_shot_sound(ent);
+        } else {
+            // Safety: `origin` is the engine's, null or three floats.
+            unsafe { crate::spectator_grenade::on_event_sound(ent, name.to_bytes(), origin) };
         }
         // Safety: `origin` is the engine's, null or three floats.
         let (headshot, louder) =

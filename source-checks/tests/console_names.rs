@@ -58,6 +58,7 @@ const NEW_SINCE_555: &[&str] = &[
     "sound_restore_gunshots",
     "spec_fix_chase_culling",
     "spec_fix_stuck_pitch",
+    "spec_grenade_cam",
     "spec_hide_text",
     "spec_hud_below_bar",
     "spec_show_player_info",

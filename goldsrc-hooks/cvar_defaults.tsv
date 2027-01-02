@@ -66,6 +66,7 @@ ds_sound_restore_gunshots	=0
 ds_spec_deathcam	=0
 ds_spec_fix_chase_culling	=1
 ds_spec_fix_stuck_pitch	=1
+ds_spec_grenade_cam	=0
 ds_spec_hide_bars	=0
 ds_spec_hide_hltv_messages	=0
 ds_spec_hide_text	=0

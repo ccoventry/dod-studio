@@ -167,6 +167,22 @@ pub(crate) fn is_prone(usehull: i32, body: &str, gait: &str) -> bool {
             || gait.starts_with("prone_"))
 }
 
+/// How far above a player's origin their eyes are, with no crouch ease: for
+/// the one the game's own camera isn't on.
+pub(crate) fn eye_above_origin(player: &ClEntityS) -> f32 {
+    let state = &player.curstate;
+    stance_eye(state.usehull, || snapshot_labels(player.model, state).prone)
+}
+
+/// The eye for a hull; only a small one can be a prone player's.
+fn stance_eye(usehull: i32, prone: impl FnOnce() -> bool) -> f32 {
+    match usehull {
+        1 if prone() => PRONE_EYE,
+        1 => CROUCH_EYE,
+        _ => STAND_EYE,
+    }
+}
+
 /// Says whether the spectated player is prone. Called every frame by
 /// `anim_fix::apply()`, with `false` whenever there is no such player.
 pub fn set_prone(prone: bool) {
@@ -761,6 +777,15 @@ mod tests {
         ] {
             assert!(is_prone(1, body, gait), "{body} / {gait}");
         }
+    }
+
+    #[test]
+    fn each_stance_has_its_own_eye() {
+        assert_eq!(stance_eye(0, || false), 22.0);
+        assert_eq!(stance_eye(1, || false), 18.0);
+        assert_eq!(stance_eye(1, || true), -6.0);
+        // Standing, whatever a stale sequence says.
+        assert_eq!(stance_eye(0, || true), 22.0);
     }
 
     #[test]

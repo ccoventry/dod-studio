@@ -91,11 +91,18 @@ fn read_i32(base: usize, rva: usize) -> Option<i32> {
 /// `g_iUser1`'s values for the two chase cameras and the in-eye one.
 const OBS_CHASE_LOCKED: i32 = 1;
 const OBS_CHASE_FREE: i32 = 2;
+/// `g_iUser1` in Free Look, where the camera flies by itself.
+const OBS_ROAMING: i32 = 3;
 pub(crate) const OBS_IN_EYE: i32 = 4;
 
 /// Whether `mode` ([`mode`]) is one of the two chase cameras.
 pub fn is_chase(mode: Option<i32>) -> bool {
     matches!(mode, Some(OBS_CHASE_LOCKED | OBS_CHASE_FREE))
+}
+
+/// Whether the camera flies by itself (Free Look).
+pub fn is_roaming() -> bool {
+    mode() == Some(OBS_ROAMING)
 }
 
 /// The player the in-eye camera is on, or `None` when the spectator camera is
@@ -106,6 +113,15 @@ pub fn in_eye_target() -> Option<i32> {
         return None;
     }
     read_i32(base, TARGET_RVA).filter(|target| *target > 0)
+}
+
+/// The player being watched, in first person or from a chase camera.
+pub fn watched() -> Option<i32> {
+    let mode = mode();
+    if !is_chase(mode) && mode != Some(OBS_IN_EYE) {
+        return None;
+    }
+    read_i32(engine::client_module_base()?, TARGET_RVA).filter(|target| *target > 0)
 }
 
 /// The spectator interface mode (`g_iUser1`): 0 while not spectating, 1..4

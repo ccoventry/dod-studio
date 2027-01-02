@@ -47,8 +47,8 @@
 //! `docs/goldsrc_spectator_camera.md` what it gets right and wrong over real
 //! demos.
 
-/// The standing eye, above the origin.
-const STAND_EYE: f32 = 22.0;
+use super::STAND_EYE;
+
 /// How much the camera drops into a crouch: the hull's 18-unit origin step
 /// plus the 4 between the two eyes.
 const FULL_DEPTH: f32 = 22.0;

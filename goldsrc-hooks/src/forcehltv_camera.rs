@@ -158,7 +158,7 @@ pub fn after(kept: Option<(i32, i32)>, number: i32) {
 }
 
 /// Whether a player with this entity health is dead.
-fn dead_by_health(health: i32) -> bool {
+pub(crate) fn dead_by_health(health: i32) -> bool {
     !ALIVE_HEALTH.contains(&health)
 }
 

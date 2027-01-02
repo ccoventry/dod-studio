@@ -26,11 +26,11 @@
 //! list order: so a player who shows through is drawn after the solid
 //! entities instead (`defer`, #1603).
 //!
-//! During our pass the engine's `StudioDrawPoints` (wrapped through the
-//! `engine_studio_api_t` the client copies, [`install`]) draws each part of
-//! the model once per step of the look (the silhouette; the outline first
-//! with `2`), each step setting the pass's whole GL state before it draws;
-//! what the GL state was before the
+//! During our pass the engine's `StudioDrawPoints` (wrapped by
+//! `studio_draw`, which calls [`draw_points`]) draws each part of the model
+//! once per step of the look (the silhouette; the outline first with `2`),
+//! each step setting the pass's whole GL state before it draws; what the GL
+//! state was before the
 //! renderer's draw is saved once and put back after it. For each of those
 //! draws the model's masked and additive texture flags are off
 //! (`textures.rs`: they would turn depth writes back on), and `r_shadows` is
@@ -42,13 +42,14 @@
 //! server sent (his own PVS), so those are all it can show.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 
 use crate::engine::{self, ClEntityS, CvarSPartial, EngineStudioApiPartial};
 use crate::names::console_name;
 use crate::player_info;
 use crate::plural::plural;
 use crate::setting::Setting;
+use crate::studio_draw;
 
 pub mod colour;
 mod defer;
@@ -95,25 +96,10 @@ const STUDIO_RENDER: i32 = 1;
 /// a glow shell would push it out).
 const RENDER_NORMAL: i32 = 0;
 const RENDER_FX_NONE: i32 = 0;
-/// `StudioDrawPoints`' and `StudioSetHeader`'s slots in
-/// `engine_studio_api_t` (`r_studioint.h`).
-const SLOT_STUDIO_DRAW_POINTS: usize = 25;
-const SLOT_STUDIO_SET_HEADER: usize = 35;
 
 /// `int StudioDrawPlayer(int flags, entity_state_t *pplayer)`.
 pub type DrawPlayerFn = unsafe extern "C" fn(i32, *mut c_void) -> i32;
-/// `void StudioDrawPoints(void)`.
-type DrawPointsFn = unsafe extern "C" fn();
-/// `void StudioSetHeader(void *header)`.
-type SetHeaderFn = unsafe extern "C" fn(*mut c_void);
-/// `cl_entity_t *GetCurrentEntity(void)`.
-type CurrentEntityFn = unsafe extern "C" fn() -> *mut ClEntityS;
 
-static REAL_DRAW_POINTS: AtomicUsize = AtomicUsize::new(0);
-static REAL_SET_HEADER: AtomicUsize = AtomicUsize::new(0);
-/// The model header the client last handed the engine ([`set_header`]): the
-/// one the next `StudioDrawPoints` draws.
-static HEADER: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
 /// `r_shadows`, looked up on the first pass.
 static SHADOWS: AtomicPtr<CvarSPartial> = AtomicPtr::new(std::ptr::null_mut());
 /// `dev_overview`, looked up on the first player let through.
@@ -152,59 +138,6 @@ fn gets_silhouette(index: i32, team: Option<i32>, dead: Option<bool>, in_eye: Op
         && in_eye != Some(index)
 }
 
-/// Puts [`draw_points`] in `StudioDrawPoints`' slot of the engine's studio
-/// API, and [`set_header`] in `StudioSetHeader`'s, before
-/// `HUD_GetStudioModelInterface` hands it to the client (which copies it).
-///
-/// Safety: `pstudio` must be the engine's `engine_studio_api_t`.
-pub unsafe fn install(pstudio: *mut EngineStudioApiPartial) {
-    if pstudio.is_null() || REAL_DRAW_POINTS.load(Ordering::Acquire) != 0 {
-        return;
-    }
-    let ours = draw_points as *const () as usize;
-    if unsafe { swap_slot(pstudio, SLOT_STUDIO_DRAW_POINTS, ours, &REAL_DRAW_POINTS) } {
-        let ours = set_header as *const () as usize;
-        unsafe { swap_slot(pstudio, SLOT_STUDIO_SET_HEADER, ours, &REAL_SET_HEADER) };
-    }
-}
-
-/// Puts `ours` in slot `index` of the studio API, the slot's function saved
-/// in `real`. `false` (and `real` 0) when it could not.
-///
-/// Safety: as [`install`]; `ours` has the slot's signature.
-unsafe fn swap_slot(
-    pstudio: *mut EngineStudioApiPartial,
-    index: usize,
-    ours: usize,
-    real: &AtomicUsize,
-) -> bool {
-    // Safety: the struct is a table of function pointers; both slots are
-    // inside it.
-    let slot = unsafe { (pstudio as *mut *mut c_void).add(index) };
-    if unsafe { *slot }.is_null() {
-        return false;
-    }
-    match unsafe { crate::patch::swap_vftable_slot(slot as usize, ours, real) } {
-        Ok(()) => true,
-        Err(why) => {
-            real.store(0, Ordering::Release);
-            unsafe { crate::debug::report(&format!("x-ray: slot {index} not installed: {why}")) };
-            false
-        }
-    }
-}
-
-/// The entity the renderer is drawing, or null.
-fn current_entity(studio: &EngineStudioApiPartial) -> *mut ClEntityS {
-    let slot = studio.get_current_entity();
-    if slot.is_null() {
-        return std::ptr::null_mut();
-    }
-    // Safety: the engine's own accessor, called on its render thread.
-    let current: CurrentEntityFn = unsafe { std::mem::transmute(slot) };
-    unsafe { current() }
-}
-
 /// The player the renderer is about to draw, when he gets a silhouette.
 struct Silhouette {
     ent: *mut ClEntityS,
@@ -218,11 +151,7 @@ struct Silhouette {
 ///
 /// Safety: on the engine's thread, inside the renderer's `StudioDrawPlayer`.
 unsafe fn silhouette_for(flags: i32) -> Option<Silhouette> {
-    if flags & STUDIO_RENDER == 0
-        || !enabled()
-        || REAL_DRAW_POINTS.load(Ordering::Acquire) == 0
-        || gl::in_pass()
-    {
+    if flags & STUDIO_RENDER == 0 || !enabled() || !studio_draw::installed() || gl::in_pass() {
         return None;
     }
     let (studio, base) = (engine::engine_studio()?, engine::client_module_base()?);
@@ -230,19 +159,14 @@ unsafe fn silhouette_for(flags: i32) -> Option<Silhouette> {
     if !engine::playing_demo() {
         return None;
     }
-    let ent = current_entity(studio);
+    let ent = studio_draw::current_entity(studio);
     if ent.is_null() {
         return None;
     }
     // Safety: the entity being drawn, valid for this call.
     let index = unsafe { (*ent).index };
     let team = player_info::team(base, index);
-    if !gets_silhouette(
-        index,
-        team,
-        player_info::is_dead(base, index),
-        crate::spectator_target::in_eye_target(),
-    ) {
+    if !gets_silhouette(index, team, player_info::is_dead(base, index), in_eye()) {
         return None;
     }
     let colour = team.and_then(team_colour)?;
@@ -413,6 +337,19 @@ pub unsafe fn after_add_entity(drawn: bool, ent: *const ClEntityS) {
     }
 }
 
+/// The player the in-eye camera looks out of, whose own body isn't drawn:
+/// nobody while a grenade has the view (`spectator_grenade`).
+fn in_eye() -> Option<i32> {
+    looked_out_of(
+        crate::spectator_target::in_eye_target(),
+        crate::spectator_grenade::away(),
+    )
+}
+
+fn looked_out_of(in_eye: Option<i32>, view_away: bool) -> Option<i32> {
+    in_eye.filter(|_| !view_away)
+}
+
 /// Puts `dev_overview` back before the view is set up and drawn, in case the
 /// last entity added was a player [`after_add_entity`] let through.
 pub fn before_calc_refdef() {
@@ -424,22 +361,17 @@ pub fn before_calc_refdef() {
     }
 }
 
-/// The engine's `StudioDrawPoints`, as the client calls it. During our pass
-/// each part of the model is drawn once per step of the silhouette's look,
+/// Draws one part of a model with `real`, the engine's `StudioDrawPoints`:
+/// once as it is, or during our pass once per step of the silhouette's look,
 /// with the model's masked and additive texture flags off (`textures.rs`).
-unsafe extern "C" fn draw_points() {
-    let real = REAL_DRAW_POINTS.load(Ordering::Acquire);
-    if real == 0 {
-        return;
-    }
-    // Safety: the engine's own function, which takes no arguments.
-    let real: DrawPointsFn = unsafe { std::mem::transmute(real) };
+///
+/// Safety: on the engine's thread, inside the client's own call of it;
+/// `header` is the one the client just handed the engine for this draw.
+pub unsafe fn draw_points(header: *mut u8, real: impl Fn()) {
     if !gl::in_pass() {
-        return unsafe { real() };
+        return real();
     }
-    // Safety: on the engine's thread, inside the pass's draw; the header is
-    // the one the client just handed the engine for this draw.
-    unsafe { draw_part(HEADER.load(Ordering::Relaxed), || gl::draw_steps(|| real())) }
+    unsafe { draw_part(header, || gl::draw_steps(real)) }
 }
 
 /// Runs `draw` (one part's steps) with `header`'s masked and additive
@@ -455,21 +387,9 @@ unsafe fn draw_part(header: *mut u8, draw: impl FnOnce()) {
     }
 }
 
-/// The engine's `StudioSetHeader`, as the client calls it: notes the header
-/// for [`draw_points`].
-unsafe extern "C" fn set_header(header: *mut c_void) {
-    HEADER.store(header.cast(), Ordering::Relaxed);
-    let real = REAL_SET_HEADER.load(Ordering::Acquire);
-    if real != 0 {
-        // Safety: the engine's own function, with the client's argument.
-        let real: SetHeaderFn = unsafe { std::mem::transmute(real) };
-        unsafe { real(header) };
-    }
-}
-
 /// For `ds_debug_status`.
 pub fn status() -> String {
-    if REAL_DRAW_POINTS.load(Ordering::Acquire) == 0 {
+    if !studio_draw::installed() {
         return "not installed (the studio API was never handed over)".to_string();
     }
     format!(
@@ -513,6 +433,15 @@ mod tests {
             "not a player slot"
         );
         assert!(!gets_silhouette(33, allies, Some(false), None));
+    }
+
+    /// On a grenade, the player watched in first person is drawn like any
+    /// other, so they get a silhouette like any other.
+    #[test]
+    fn nobody_is_looked_out_of_while_the_view_is_on_a_grenade() {
+        assert_eq!(looked_out_of(Some(5), false), Some(5));
+        assert_eq!(looked_out_of(Some(5), true), None);
+        assert_eq!(looked_out_of(None, true), None);
     }
 
     #[test]

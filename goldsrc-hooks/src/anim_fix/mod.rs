@@ -89,6 +89,7 @@ use classify::{
     is_grenade_viewmodel, model_stem, third_person_stem,
 };
 pub(crate) use crosshair_rule::Hidden as CrosshairHidden;
+pub(crate) use grenade::is_world_grenade;
 pub(crate) use sequences::sequence_label;
 use sequences::{animation_lookup_any, animation_lookup_sequence};
 pub use trace::{LOG_HELD_MODELS, status};
@@ -772,11 +773,7 @@ pub fn apply() {
     let now = engine::client_time();
     // A seek or another demo ends any throw being followed (#1817's review).
     grenade::follow_playback(grenade::Playback {
-        client: now,
-        world: crate::demo_seek::clock()
-            .filter(|clock| clock.active && !clock.loading)
-            .map(|clock| (clock.now, f64::from(clock.time_scale))),
-        play: crate::demo_locate::plays(),
+        clock: crate::playback_jump::PlaybackClock::now(),
         sounds_heard: crate::map_sounds::server_sounds_heard(),
     });
     let viewmodel_changed = viewmodel_changed_to_a_new_weapon(viewmodel_model, now);

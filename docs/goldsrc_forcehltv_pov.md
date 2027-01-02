@@ -113,6 +113,10 @@ matches what was seen in the game, the code paths were not re-derived from
   (recorder slot 12, maxclients 13: khoi1/2, m00cat1/2, rolly, teamo), counted
   by `forcehltv_pov_probe`'s `slot`/`max` columns. `ds_demo_forcehltv_now`
   leaves the camera as it is there and says why (`solifotw-rolly`, PRE).
+  In `dodstudio_benchmark_anzio` (slot 12 of 13, PRE) they are there, drawn
+  where the last frame's view was (measured; most likely the engine gives the
+  local player's entity `cl.simorg`). In-eye, the client writes their eyes back
+  to that, so the view climbs 22 units a frame into the sky.
 - Every demo-only frame is dropped (`Server::ProcessMessage` keeps demo data
   only when not forcing HLTV), and so is the per-frame `demo_info_t` (the
   recorded view and view model). The client gets an empty `svc_clientdata`.

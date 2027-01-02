@@ -52,8 +52,17 @@
 //! from his `SetFOV 90` to his next spawn, and the watched player's gun was
 //! drawn exactly in the 90 stretches, whatever `ds_spec_match_pov` said.
 //! [`settle_hud_fov`] does `Think`'s job before the view is drawn.
+//!
+//! ## A view that is nobody's
+//!
+//! The grenade camera (`spectator_grenade`) takes the view away from the
+//! player watched in first person, but `Think` still gives the picture, and
+//! the scope with it, that player's zoom. While the view is away
+//! [`hold_zooms`] keeps every zoom out of the table and a 0 in its place,
+//! which `Think` reads as no zoom, and puts them back after. A message never
+//! stores a 0, so a zoom that changed meanwhile is told from a held one.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine;
 use crate::plural::counted;
@@ -174,6 +183,9 @@ fn located_table(fov_store: bool) -> Result<usize, String> {
 /// Sets every player's HLTV zoom back to "none known", as when the game
 /// starts. Called on the engine's thread (a console command, or `poll`).
 pub fn clear() -> Result<(), String> {
+    for kept in &KEPT_ZOOMS {
+        kept.store(0, Ordering::Relaxed);
+    }
     let table = located_table(false)?;
     // Safety: `located_table` checked the address lies inside client.dll's
     // image, where the table is plain `.data`.
@@ -186,6 +198,56 @@ pub fn clear_logged(why: &str) {
     if let Err(e) = clear() {
         unsafe { crate::debug::report(&format!("hltv_fov: could not clear ({why}): {e}")) };
     }
+}
+
+/// The zooms [`hold_zooms`] took out of the table, 0 for none.
+static KEPT_ZOOMS: [AtomicI32; SLOTS] = [const { AtomicI32::new(0) }; SLOTS];
+/// Whether any may be in [`KEPT_ZOOMS`].
+static HOLDING: AtomicBool = AtomicBool::new(false);
+
+/// Keeps every player's zoom out of the picture while `held`, and puts them
+/// back once it isn't. Call it every frame, before the next `Think`. Returns
+/// whether it put a real zoom back: this frame is still without it. Engine
+/// thread.
+pub fn hold_zooms(held: bool) -> bool {
+    if !held && !HOLDING.swap(false, Ordering::Relaxed) {
+        return false;
+    }
+    let Some(fov_at) = hud_fov_address() else {
+        return false;
+    };
+    HOLDING.store(held, Ordering::Relaxed);
+    let table = (fov_at - HUD_FOV_OFFSET + TABLE_OFFSET) as *mut i32;
+    // Safety: `SLOTS` ints inside client.dll's image (`table_address`'s
+    // bounds), plain `.data` only the engine's thread touches.
+    let table = unsafe { std::slice::from_raw_parts_mut(table, SLOTS) };
+    if held {
+        take_zooms(table, &KEPT_ZOOMS);
+        false
+    } else {
+        put_zooms_back(table, &KEPT_ZOOMS)
+    }
+}
+
+/// Moves every zoom known from `table` to `kept`.
+fn take_zooms(table: &mut [i32], kept: &[AtomicI32]) {
+    for (zoom, kept) in table.iter_mut().zip(kept).filter(|(zoom, _)| **zoom != 0) {
+        kept.store(std::mem::take(zoom), Ordering::Relaxed);
+    }
+}
+
+/// Puts back every zoom no message has written over meanwhile. Whether one of
+/// them was a real zoom, not the 90 of someone who has unscoped.
+fn put_zooms_back(table: &mut [i32], kept: &[AtomicI32]) -> bool {
+    let mut zoomed = false;
+    for (zoom, kept) in table.iter_mut().zip(kept) {
+        let kept = kept.swap(0, Ordering::Relaxed);
+        if *zoom == 0 {
+            *zoom = kept;
+            zoomed |= !matches!(kept, 0 | NO_ZOOM);
+        }
+    }
+    zoomed
 }
 
 /// The FOV `Think` gives a spectator: the watched player's zoom from the
@@ -346,6 +408,28 @@ mod tests {
         );
         // The bytes the analysis read: `e8 07 16 00 00`.
         assert_eq!(&thunk()[CALL_REL_AT..CALL_END], &[0x07, 0x16, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn no_zoom_while_the_view_is_away_and_each_ones_own_after() {
+        let kept: [AtomicI32; 4] = [const { AtomicI32::new(0) }; 4];
+        // Scoped, unscoped, none known, scoped.
+        let mut table = [20, 90, 0, 20];
+        take_zooms(&mut table, &kept);
+        assert_eq!(table, [0; 4], "no zoom for Think to read");
+        // Meanwhile the first unscopes and the third scopes in.
+        table[0] = 90;
+        table[2] = 20;
+        take_zooms(&mut table, &kept);
+        // And the last unscopes on the way back.
+        table[3] = 90;
+        assert!(put_zooms_back(&mut table, &kept), "the third's");
+        assert_eq!(table, [90, 90, 20, 90]);
+        assert!(!put_zooms_back(&mut table, &kept));
+        assert_eq!(table, [90, 90, 20, 90], "once");
+        let mut table = [90, 0, 0, 90];
+        take_zooms(&mut table, &kept);
+        assert!(!put_zooms_back(&mut table, &kept), "nobody is zoomed");
     }
 
     /// `Think`'s spectator rule: the watched player's zoom in his eyes, 90

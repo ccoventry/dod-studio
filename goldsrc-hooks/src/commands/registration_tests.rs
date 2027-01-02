@@ -230,6 +230,7 @@ fn listed_names() -> Vec<(&'static str, bool)> {
                 hint,
                 "0/1"
                     | "0/1/<ms>"
+                    | "0/1/2/<name>/#<player>"
                     | "<ms>"
                     | "<n>"
                     | "<px>"

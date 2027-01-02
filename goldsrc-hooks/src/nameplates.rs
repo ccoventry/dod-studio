@@ -98,6 +98,18 @@ pub(crate) unsafe fn note_added(entity: *const crate::engine::ClEntityS) {
     }
 }
 
+/// `added` less the players whose bodies are not in the picture: `undrawn`
+/// while the view is `away` on a grenade, else the in-eye one, whom
+/// `spectator_grenade` can have let through for a frame that turned out to be
+/// seen through their eyes.
+fn in_the_picture(added: u32, away: bool, in_eye: Option<i32>, undrawn: [Option<i32>; 2]) -> u32 {
+    let out = if away { undrawn } else { [in_eye, None] };
+    out.into_iter()
+        .flatten()
+        .filter_map(player_bit)
+        .fold(added, |added, bit| added & !bit)
+}
+
 /// The [`ADDED`] bit of entity `index`, for the 32 player slots.
 fn player_bit(index: i32) -> Option<u32> {
     (1..=32).contains(&index).then(|| 1u32 << (index - 1))
@@ -216,7 +228,15 @@ fn layout(anchor: (i32, i32), name: Option<(i32, i32)>, bar: Option<(i32, i32)>)
 pub(crate) unsafe fn draw(intermission: i32) {
     let show = Show::from_value(CVAR.value().unwrap_or(0.0));
     ENABLED.store(show.names || show.health, Ordering::Relaxed);
-    let added = ADDED.swap(0, Ordering::Relaxed);
+    let mut added = ADDED.swap(0, Ordering::Relaxed);
+    if added != 0 {
+        added = in_the_picture(
+            added,
+            crate::spectator_grenade::away(),
+            crate::spectator_target::in_eye_target(),
+            crate::spectator_grenade::undrawn_while_away(),
+        );
+    }
     let wanted = (show.names || show.health) && added != 0 && intermission == 0;
     #[cfg(target_arch = "x86")]
     if wanted {
@@ -253,26 +273,8 @@ mod live {
     use std::ffi::CStr;
 
     use super::*;
-    use crate::engine::{self, ClEntityS, HudPlayerInfo, ScreenInfo};
+    use crate::engine::{self, ClEntityS, ScreenInfo};
     use crate::player_info;
-
-    /// The name the scoreboard shows for `index`: a `ds_player_change_name`
-    /// rename, else the engine's.
-    fn shown_name(e: &engine::ClEngineFuncsPartial, index: i32) -> Option<&'static CStr> {
-        let mut info = HudPlayerInfo::empty();
-        // Safety: the engine's own function, on its thread, into a struct of
-        // the layout it writes.
-        unsafe { (e.pfn_get_player_info)(index, &mut info) };
-        if info.name.is_null() {
-            return None;
-        }
-        // Safety: a pointer into the engine's static player array.
-        let real = unsafe { CStr::from_ptr(info.name) };
-        if real.is_empty() {
-            return None;
-        }
-        Some(crate::player_names::new_name_for(index, real.to_bytes()).unwrap_or(real))
-    }
 
     /// # Safety
     ///
@@ -340,7 +342,7 @@ mod live {
                 continue;
             };
             let name = if show.names {
-                shown_name(e, index)
+                crate::player_names::shown_name(e, index)
             } else {
                 None
             };
@@ -411,6 +413,21 @@ mod tests {
         assert_eq!(Show::from_value(4.0), show(false, false));
         assert_eq!(Show::from_value(-1.0), show(false, false));
         assert_eq!(Show::from_value(f32::NAN), show(false, false));
+    }
+
+    #[test]
+    fn a_player_who_is_not_drawn_has_no_plate() {
+        let bit = |index| player_bit(index).expect("a player");
+        let added = bit(3) | bit(7) | bit(13);
+        // On a grenade: its holder's and the viewer's slot's go, and who was
+        // watched in first person is back in the picture.
+        let away = |undrawn| in_the_picture(added, true, Some(7), undrawn);
+        assert_eq!(away([Some(3), Some(13)]), bit(7));
+        assert_eq!(away([None; 2]), added);
+        assert_eq!(away([Some(0), Some(40)]), added);
+        let in_eye = |who| in_the_picture(added, false, who, [Some(3), Some(13)]);
+        assert_eq!(in_eye(Some(7)), bit(3) | bit(13));
+        assert_eq!(in_eye(None), added);
     }
 
     #[test]

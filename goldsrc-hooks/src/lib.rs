@@ -42,8 +42,12 @@
 //!   when the watched player dies, as his recording shows it, instead of the
 //!   rolled view from his dead eyes. Its own switch: a movie wants it, a
 //!   shoutcast does not.
+//! - `spectator_grenade`: `ds_spec_grenade_cam`, the view rides a thrown
+//!   grenade from its first throw to its blast, through every hand that
+//!   picks it up.
 //! - `fire_sounds`: the `EV_PlaySound` hook `anim_fix` and the gunshot
-//!   modules hear gunshots through. It changes no sound but the headshot's.
+//!   modules hear gunshots through, and `spectator_grenade` a blast. It
+//!   changes no sound but the headshot's.
 //! - `headshot_sound`: `ds_sound_headshot_farther`, the headshot sound
 //!   (`player/helmet_hit.wav`) carries twice as far, through that hook.
 //! - `deathmsg`: the `ds_hud_deathmsg` command -- raise the four-line cap on
@@ -482,6 +486,7 @@ mod pipe_security;
 mod pipe_server;
 #[cfg(test)]
 mod pipe_squatter;
+mod playback_jump;
 mod player_crosshair;
 mod player_info;
 mod player_names;
@@ -527,6 +532,7 @@ mod spectator_crosshair_gap;
 mod spectator_deathcam;
 mod spectator_eye;
 mod spectator_follow;
+mod spectator_grenade;
 mod spectator_gun;
 mod spectator_hud;
 mod spectator_input_gate;
@@ -541,12 +547,14 @@ mod stair_smoothing;
 mod steam_id;
 mod strafe_twitch;
 mod streaks;
+mod studio_draw;
 mod studio_panel;
 mod studio_pipe;
 mod teammate_info;
 mod tempent_fix;
 mod texture_hires;
 mod threads;
+mod view_override;
 mod voice;
 mod voice_menus;
 mod weapon_list;
