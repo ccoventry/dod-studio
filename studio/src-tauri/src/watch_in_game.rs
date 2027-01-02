@@ -32,7 +32,7 @@
 use lock_recover::lock_or_recover;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -124,6 +124,46 @@ fn emit(app: &tauri::AppHandle, step: Step) {
 /// game's events pipe, which takes one reader at a time.
 pub fn let_go_of_the_game() {
     CURRENT.fetch_add(1, Ordering::SeqCst);
+}
+
+/// How long a watch's reader gets to let the events pipe go: its follow looks
+/// every [`POLL`].
+const LET_GO_LIMIT: Duration = Duration::from_secs(1);
+/// How often it is looked for.
+const LET_GO_POLL: Duration = Duration::from_millis(5);
+
+/// The readers of the game's events pipe that watches opened and that run.
+static READERS: AtomicUsize = AtomicUsize::new(0);
+
+/// One of [`READERS`], until dropped.
+struct Reading;
+
+impl Reading {
+    fn start() -> Self {
+        READERS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        READERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// [`let_go_of_the_game`], and waits until no watch reads the pipe: whoever
+/// sends next finds the game's answer still on it. `false` when one still
+/// reads after [`LET_GO_LIMIT`].
+pub fn let_go_and_wait() -> bool {
+    let_go_of_the_game();
+    let since = Instant::now();
+    while READERS.load(Ordering::SeqCst) > 0 {
+        if since.elapsed() >= LET_GO_LIMIT {
+            return false;
+        }
+        std::thread::sleep(LET_GO_POLL);
+    }
+    true
 }
 
 /// Holds the capture manager's running flag while a watch plans and sends,
@@ -293,14 +333,20 @@ struct Tail {
 }
 
 impl Tail {
-    fn open() -> Self {
+    /// Reads for watch `id`, unless a newer user of the game came first.
+    fn open(id: u64) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let connected = Arc::new(AtomicBool::new(false));
         let (tx, rx) = std::sync::mpsc::channel();
         {
             let cancel = Arc::clone(&cancel);
             let connected = Arc::clone(&connected);
+            let reading = Reading::start();
             std::thread::spawn(move || {
+                let _reading = reading;
+                if !is_newest(id) {
+                    return;
+                }
                 native::obs::PipeTailer::new(move |_, _| connected.store(true, Ordering::SeqCst))
                     .run(tx, cancel, Arc::new(native::obs::MarkerGate::default()))
             });
@@ -502,7 +548,7 @@ async fn send_to_open_game(
         crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
             // Read the pipe first, so an earlier batch's lines are gone
             // before this watch's own can come (#2113's review).
-            let tail = Tail::open();
+            let tail = Tail::open(send_to.id);
             let dropped = tail.drop_backlog();
             if dropped > 0 {
                 log_markdown(&text::backlog_dropped(dropped));
@@ -537,6 +583,7 @@ async fn launch_and_send(
     send_to: SendTo,
     clicked: Instant,
 ) -> Result<(WatchStarted, Tail), String> {
+    let id = send_to.id;
     emit(app, Step::StartingGame);
     let watch = crate::game_process_manager::launch_game_watched(app.clone()).await?;
     let pid = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
@@ -556,7 +603,7 @@ async fn launch_and_send(
             pid,
             launched: true,
         },
-        Tail::open(),
+        Tail::open(id),
     ))
 }
 
@@ -759,6 +806,26 @@ mod tests {
         assert!(is_newest(id));
         let_go_of_the_game();
         assert!(!is_newest(id), "its send and its follow both stop");
+    }
+
+    /// A review's first line came back to the watch still reading the pipe.
+    #[test]
+    fn a_review_waits_until_the_watch_has_let_the_pipe_go() {
+        let _one = lock_or_recover(&CURRENT_TESTS);
+        let id = CURRENT.fetch_add(1, Ordering::SeqCst) + 1;
+        let reading = Reading::start();
+        let follow = std::thread::spawn(move || {
+            while is_newest(id) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            drop(reading);
+        });
+        assert!(let_go_and_wait());
+        assert_eq!(READERS.load(Ordering::SeqCst), 0);
+        follow.join().unwrap();
+        let _stuck = Reading::start();
+        assert!(!let_go_and_wait(), "gives up, and says so");
     }
 
     #[test]

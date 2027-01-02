@@ -258,6 +258,13 @@ export const HIGHLIGHTS_STRINGS = {
       if (reason === 'closed') return `The game closed: ${answered}.`;
       return `Review ended (${reason}): ${answered}.`;
     },
+    // Said at the first one, and after either toast of a review's end, for answers given after another project
+    // was opened or the demo left the queue.
+    answersNowhere: (highlights) => (highlights === 0 ? ''
+      : ` ${counted(highlights, 'highlight', 'highlights')} you answered or edited in the game ${plural(highlights, 'is', 'are')} no longer in the project, so ${plural(highlights, 'that', 'those')} could not be saved.`),
+    // Said there too, for answers given in the game while Studio was closed.
+    changesHereStayed: (highlights) => (highlights === 0 ? ''
+      : ` ${counted(highlights, 'highlight', 'highlights')} changed both here and, while DoD Studio was closed, in the game ${plural(highlights, 'keeps', 'keep')} what you set here.`),
     // #1994: the game stopped a demo's load after three minutes and ended the
     // review; #1993 is why a cloud drive is the usual cause.
     loadTimeoutToast: (name, answers) =>
@@ -276,6 +283,8 @@ export const HIGHLIGHTS_STRINGS = {
     // highlight the queue no longer has; `key` is the highlight's uid.
     answerNotInQueueLog: ({ verdict, key }) =>
       `[review] answer ${verdict} for ${key} not saved: that highlight is no longer in the queue`,
+    changeHereStayedLog: ({ verdict, key }) =>
+      `[review] answer ${verdict} for ${key}, from before this review, not all saved: its mark or Kill Range was changed here too`,
     editNotInQueueLog: ({ key }) =>
       `[review] kill range and note for ${key} not saved: that highlight is no longer in the queue`,
   },

@@ -7,7 +7,7 @@
 import { applyCarriedWork, samePlayer, sameKillGap } from './split_carry.js';
 import { allHighlights } from './set_aside.js';
 import { carryPick } from './capture_pick.js';
-import { takesPlace } from './batch_highlights.js';
+import { noteRangeGiven, takesPlace } from './batch_highlights.js';
 import { WORK, isVerified, moveWork, moveWorkOverSaved, moveWorkWinning } from './covered_demo_work.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { isRangeModified, streakUid } from './take_index.js';
@@ -68,6 +68,7 @@ export function applyMatchedWork(original, result, { isSaved = () => false, orig
     Object.assign(entry, { behind, overruled, clip, clipDiffers, gaveWay, originalWins: wins, own });
     renames.set(streakUid(original.path, entry.from), streakUid(entry.piece.path, entry.to));
   });
+  [...result.carried, ...result.joined].forEach(({ from, to }) => noteRangeGiven(from, to));
   return renames;
 }
 

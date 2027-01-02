@@ -3404,7 +3404,7 @@ pub fn poll() {
 
 /// The Review tab's From, To and Note boxes (#623), when they belong to the
 /// highlight the review is on.
-pub(crate) fn review_inputs() -> Option<(String, String, String)> {
+pub(crate) fn review_inputs() -> Option<(String, String, Option<String>)> {
     #[cfg(target_arch = "x86")]
     return hook::review_tab::inputs();
     #[cfg(not(target_arch = "x86"))]

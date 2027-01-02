@@ -66,7 +66,7 @@ impl PipeTailer {
                 Some(hello) => (self.on_connect)(pid, &hello),
                 None => continue,
             }
-            if !forward(lines, skip, &tx) {
+            if !forward(lines, skip, &tx, crate::review_queue::hand_on) {
                 return;
             }
         }
@@ -142,14 +142,19 @@ fn bytes_waiting(_pipe: &std::fs::File) -> Option<u32> {
 }
 
 /// Sends every marker in `lines` but the ones the log already delivered
-/// (an open game's early-lines echo goes anyway), marked as from the pipe.
+/// (an open game's early-lines echo goes anyway), marked as from the pipe. A
+/// line `of_review` takes goes no further: an answer a review left waiting.
 /// False when the receiver has hung up.
 fn forward(
     lines: impl Iterator<Item = String>,
     mut skip: AlreadyDelivered,
     tx: &Sender<Marker>,
+    of_review: impl Fn(&str) -> bool,
 ) -> bool {
     for line in lines {
+        if of_review(&line) {
+            continue;
+        }
         let Some(mut marker) = parse_marker(&line) else {
             continue;
         };
@@ -202,7 +207,8 @@ mod tests {
         assert!(forward(
             lines("[dod-studio] DEMO_START 1 2 3\nnoise\n[dod-studio] BATCH_COMPLETE"),
             AlreadyDelivered::default(),
-            &tx
+            &tx,
+            |_| false
         ));
         let got: Vec<Marker> = rx.try_iter().collect();
         assert_eq!(got.len(), 2);
@@ -210,6 +216,28 @@ mod tests {
         assert_eq!(got[0].kind, MarkerKind::DemoStart);
         assert_eq!(got[0].demo_progress, Some((1, 2, 3)));
         assert_eq!(got[1].kind, MarkerKind::BatchComplete);
+    }
+
+    /// Answers given while Studio was closed: a batch or a watch that read the
+    /// pipe next threw them away.
+    #[test]
+    fn a_reviews_lines_go_to_the_review_and_not_to_the_batch() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let answers = std::cell::RefCell::new(Vec::new());
+        forward(
+            lines("[dod-studio] REVIEW\ta.dem\ta#1\tyes\t1\t2\n[dod-studio] DEMO_START 1 1 2"),
+            AlreadyDelivered::default(),
+            &tx,
+            |line| {
+                let of_review = crate::review_queue::parse_event(line).is_some();
+                if of_review {
+                    answers.borrow_mut().push(line.to_string());
+                }
+                of_review
+            },
+        );
+        assert_eq!(answers.borrow().len(), 1);
+        assert_eq!(rx.try_iter().count(), 1);
     }
 
     #[test]
@@ -228,6 +256,7 @@ mod tests {
             ),
             skip,
             &tx,
+            |_| false,
         );
         let got: Vec<Marker> = rx.try_iter().collect();
         assert_eq!(got.len(), 1);
@@ -259,6 +288,7 @@ mod tests {
             )),
             skip,
             &tx,
+            |_| false,
         );
         let got: Vec<String> = rx.try_iter().map(|m| m.label).collect();
         assert_eq!(got, ["KILLFEED_LAYOUT\teven", "STOP_RECORD - Tick 1200"]);
@@ -285,6 +315,7 @@ mod tests {
             )),
             skip,
             &tx,
+            |_| false,
         );
         let got: Vec<String> = rx.try_iter().map(|m| m.label).collect();
         assert_eq!(

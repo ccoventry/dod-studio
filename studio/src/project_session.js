@@ -818,6 +818,8 @@ export function createProjectSession({
     newSession,
     /** The open session's file, or null when none is. */
     currentPath: () => currentSessionPath,
+    /** How many projects were opened or begun here: another number is another project. */
+    openedCount: () => projectCount,
     /** Whether a project is being opened, up to its last question's answer. */
     isOpening: () => opensRunning > 0,
     /** Whether the project being opened is not the queue yet. */

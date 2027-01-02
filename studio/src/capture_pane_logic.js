@@ -1,7 +1,7 @@
 import { killRangeOf } from './captured_range.js';
 import { allHighlights } from './set_aside.js';
 import { STRINGS } from './strings.js';
-import { streakUid } from './take_index.js';
+import { isSkipped, streakUid } from './take_index.js';
 import { followSwaps, noteSent, rangeOf, takesPlace } from './batch_highlights.js';
 
 /** How many not-yet-created folders the launch banner names before "...and N more". */
@@ -26,11 +26,33 @@ export function createDispatches() {
       noteSent(dispatch.streaks || []);
       sent = [dispatch, ...sent].slice(0, DISPATCHES_KEPT);
     },
+    /** Which highlights of batch `sessionId` are still wanted, a true or false each: false for
+     *  one unticked or marked Skip since, or no longer in `demos`, the queue now. */
+    wantedNow(sessionId, demos) {
+      const dispatch = this.of(sessionId);
+      pointAtQueue(dispatch, demos);
+      const queued = new Set((demos || []).flatMap((demo) => demo.streaks || []));
+      return dispatch.streaks.map((streak) => queued.has(streak) && !isSkipped(streak) && (streak.selected === true || !dispatch.byTick));
+    },
+    /** Takes the highlights that aren't `wanted` out of `payload` and its batch's own list,
+     *  in step, as the batch's report names them by number. The ids are the rows' now, which
+     *  a start of Studio after the batch looks for. */
+    keepOnly(payload, wanted) {
+      const dispatch = this.of(payload.session_id);
+      const isKept = (_, i) => wanted[i];
+      ['streaks', 'demoPaths'].forEach((key) => { dispatch[key] = dispatch[key].filter(isKept); });
+      payload.streaks = payload.streaks.filter(isKept);
+      payload.streak_uids = dispatch.streaks.map((streak, i) => streakUid(dispatch.demoPaths[i], streak));
+    },
     /** `payload` as it leaves for the backend, its batch keeping the Kill Range each
-     *  highlight has now: its `streaks` are the rows' own, which can change from here on. */
+     *  highlight goes with: its `streaks` are the rows' own, which can change from here on.
+     *  One split or repaired since goes as it was, whatever range its new row has. */
     sent(payload) {
       const dispatch = this.of(payload.session_id);
-      if (dispatch) dispatch.killRanges = dispatch.streaks.map(killRangeOf);
+      if (dispatch) {
+        const streaks = payload.streaks ?? dispatch.streaks;
+        dispatch.killRanges = followSwaps({ streaks, killRanges: streaks.map(killRangeOf) }).killRanges;
+      }
       return payload;
     },
     /** The batch `sessionId`, or null when this window didn't send it. Its highlights are

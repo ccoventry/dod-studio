@@ -7,7 +7,7 @@
 
 import { setCuration } from './take_index.js';
 
-const NOTE_SEPARATOR = ' / ';
+export const NOTE_SEPARATOR = ' / ';
 
 /** Two notes as one: either alone, one copy of the same note, or both
  *  joined, so pressing the button never loses a note. A note that already

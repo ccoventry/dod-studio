@@ -92,6 +92,8 @@ static OWN_ON_COMMAND: AtomicUsize = AtomicUsize::new(0);
 /// The highlight the form shows, while it shows. Read every frame it shows,
 /// so an `RwLock` (CLAUDE.md: no blocking mutex per frame).
 static SHOWING: std::sync::RwLock<Option<FormView>> = std::sync::RwLock::new(None);
+/// What the Note box gave back right after it was filled ([`review_tab::typed`]).
+static NOTE_AS_FILLED: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
 
 fn trace(line: &str) {
     unsafe { crate::debug::report(&format!("review_form: {line}")) };
@@ -518,6 +520,7 @@ unsafe fn fill(vgui: &Vgui, vp: Vpanel, view: &FormView) {
         for (name, slot_index, text) in texts {
             review_tab::set(vgui, vp, name, slot_index, &text);
         }
+        *write_or_recover(&NOTE_AS_FILLED) = review_tab::long_text(vgui, vp, NOTE);
     }
 }
 
@@ -546,7 +549,11 @@ unsafe fn submit() {
         };
         let from = review_tab::long_text(&vgui, vp, FROM);
         let to = review_tab::long_text(&vgui, vp, TO);
-        let note = review_tab::long_text(&vgui, vp, NOTE);
+        let note = review_tab::typed(
+            review_tab::long_text(&vgui, vp, NOTE),
+            &read_or_recover(&NOTE_AS_FILLED),
+        )
+        .unwrap_or(view.note);
         match crate::review_form::typed_range(&from, &to, (view.from, view.to), view.kills) {
             Ok((from, to)) => {
                 crate::review_form::save(crate::review_form::Saved {

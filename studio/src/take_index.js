@@ -14,7 +14,7 @@ import { recordCapture, carryCaptures } from './take_record.js';
 import { carryRenders } from './take_renders.js';
 import { allHighlights, highlightsSetAside } from './set_aside.js';
 import { noteCapturedRange } from './captured_range.js';
-import { killsSentFor } from './batch_highlights.js';
+import { isRangeSetSince, killsSentFor } from './batch_highlights.js';
 import { updateStreakVisuals } from './streak_visuals.js';
 
 /**
@@ -169,7 +169,7 @@ export function markBlockCaptured(block, dispatch, takeIndex, captureFps) {
     // It took the place of the highlight sent, with more kills than the clip
     // has. A range that is set stands: the swap's, or the user's since.
     const isMarked = streak.status === HIGHLIGHT_STATUS.CAPTURED && !streak.statusByHand;
-    const kills = isMarked || isRangeModified(streak) ? null : killsSentFor(streak);
+    const kills = isMarked || isRangeModified(streak) || isRangeSetSince(streak) ? null : killsSentFor(streak);
     if (kills) {
       Object.assign(streak, kills);
       updateStreakVisuals(streak);

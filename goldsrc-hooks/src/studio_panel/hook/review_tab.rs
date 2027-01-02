@@ -25,6 +25,9 @@ const NOTE: &str = "ReviewNote";
 static SHOWN: std::sync::Mutex<Option<[String; 3]>> = std::sync::Mutex::new(None);
 /// The review generation the boxes were last filled for.
 static FILLED: AtomicU32 = AtomicU32::new(u32::MAX);
+/// What the Note box gave back right after it was filled: the box can cut a
+/// long note, or change a letter it can't hold.
+static NOTE_AS_FILLED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 fn page() -> Vpanel {
     // Safety: the page object this module built, or null before that.
@@ -94,6 +97,7 @@ pub(super) unsafe fn update(vgui: &Vgui) {
             );
             set(vgui, page, TO, TEXT_ENTRY_SLOT_SET_TEXT, &v.to.to_string());
             set(vgui, page, NOTE, TEXT_ENTRY_SLOT_SET_TEXT, &v.note);
+            *lock_or_recover(&NOTE_AS_FILLED) = long_text(vgui, page, NOTE);
         }
     }
 }
@@ -129,7 +133,7 @@ unsafe fn enable(vgui: &Vgui, page: Vpanel, names: &[&str], on: bool) {
     }
 }
 
-/// A text box's text, however long.
+/// A text box's text: room for the longest note, in letters of four bytes.
 pub(super) unsafe fn long_text(vgui: &Vgui, page: Vpanel, name: &str) -> String {
     unsafe {
         let Some(entry) = vgui
@@ -140,7 +144,7 @@ pub(super) unsafe fn long_text(vgui: &Vgui, page: Vpanel, name: &str) -> String 
             return String::new();
         };
         let get_text: GetTextFn = slot(entry, TEXT_ENTRY_SLOT_GET_TEXT);
-        let mut buf = vec![0u8; 1024];
+        let mut buf = vec![0u8; crate::review::NOTE_MAX * 4 + 1];
         get_text(entry, buf.as_mut_ptr() as *mut c_char, buf.len() as i32);
         CStr::from_bytes_until_nul(&buf)
             .map(|c| c.to_string_lossy().into_owned())
@@ -149,8 +153,9 @@ pub(super) unsafe fn long_text(vgui: &Vgui, page: Vpanel, name: &str) -> String 
 }
 
 /// The From, To and Note boxes, when they were filled for the highlight the
-/// review is on -- otherwise they still hold the last one's.
-pub(in crate::studio_panel) fn inputs() -> Option<(String, String, String)> {
+/// review is on -- otherwise they still hold the last one's. No note when
+/// nobody changed the box's.
+pub(in crate::studio_panel) fn inputs() -> Option<(String, String, Option<String>)> {
     if FILLED.load(Ordering::Acquire) != crate::review::generation() {
         return None;
     }
@@ -163,7 +168,26 @@ pub(in crate::studio_panel) fn inputs() -> Option<(String, String, String)> {
         Some((
             long_text(&vgui, page, FROM),
             long_text(&vgui, page, TO),
-            long_text(&vgui, page, NOTE),
+            typed(
+                long_text(&vgui, page, NOTE),
+                &lock_or_recover(&NOTE_AS_FILLED),
+            ),
         ))
+    }
+}
+
+/// A box's `text`, unless it is still what the box held once filled.
+pub(super) fn typed(text: String, as_filled: &str) -> Option<String> {
+    (text != as_filled).then_some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::typed;
+
+    #[test]
+    fn a_note_nobody_typed_in_is_not_an_input() {
+        assert_eq!(typed("cut sho".into(), "cut sho"), None);
+        assert_eq!(typed(String::new(), "cleared"), Some(String::new()));
     }
 }

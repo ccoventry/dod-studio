@@ -9,7 +9,8 @@
 //  - Kill Range: the from/to kills given in game
 //  - Notes: the note typed in game
 // The game's kill range and note form (#1139) sends those two on their own,
-// before any answer; they change only the Kill Range and Notes.
+// before any answer; they change only the Kill Range and Notes. Either is written
+// only when it was changed in game: one changed in Studio meanwhile stays.
 //  - Ticked for capture: only when the user turned on "tick Yes" (people who
 //    only time demos don't want rows ticked), and never for Maybe. Skip always
 //    unticks.
@@ -17,6 +18,7 @@
 
 import { fitsLikely } from './likely_keeps.js';
 import { listedStreaks } from './queue_filters.js';
+import { mergedNotes, NOTE_SEPARATOR } from './same_highlight_answer.js';
 import { streakUid, setCuration, CURATION } from './take_index.js';
 import { updateStreakVisuals } from './streak_visuals.js';
 
@@ -260,7 +262,8 @@ export function buildReviewQueue(demos, checkedPaths, covers = REVIEW_COVERS.ALL
         kill_seconds: seconds.every(Number.isFinite) ? seconds : [],
         from: from + 1,
         to: to + 1,
-        answered: ANSWER_FOR_MARK[streak.curation] ?? null,
+        // As the Review box reads it: a mark shown from another copy answers it too (#1584).
+        answered: ANSWER_FOR_MARK[markOf(streak)] ?? null,
         note: streak.notes || '',
         // The game numbers players from 1; the scan from 0 (as capture does).
         spectate: hltv && Number.isInteger(streak.player_index) ? streak.player_index + 1 : null,
@@ -273,43 +276,155 @@ export function buildReviewQueue(demos, checkedPaths, covers = REVIEW_COVERS.ALL
   return { highlights, skipped, notChosen };
 }
 
+/** The longest note the game keeps (goldsrc-hooks/src/review.rs's NOTE_MAX). */
+const GAME_NOTE_MAX = 500;
+
+/** `note` as the game sends it back untouched: one line, cut to what it keeps
+ *  (native/src/review_queue.rs's `field`, then the game's own `clean_note`). */
+function asGameNote(note) {
+  const line = String(note || '').replace(/\p{Cc}/gu, ' ').trim();
+  return [...line].slice(0, GAME_NOTE_MAX).join('').trim();
+}
+
+/** `highlights` as the game gets them: a note is cut to what the game can send back. Its box
+ *  would show all of it, and what was typed or taken out past that would be lost there. */
+export const forGame = (highlights) => highlights.map((h) => ({ ...h, note: asGameNote(h.note) }));
+
+/** What of `note` the game never had: all from where the game's own ends, a space there too. */
+function pastGameNote(note) {
+  const rest = [...String(note || '').replace(/^[\s\p{Cc}]+/u, '')].slice([...asGameNote(note)].length).join('');
+  return rest.trim() && rest;
+}
+
+/**
+ * What the game holds of the `highlights` a review was sent with
+ * (buildReviewQueue's), by key: `{ from, to, note }`, with what its row had then:
+ * the whole note (`rowNote`, and `rest`, the end the game never had) and, from
+ * `demos`, the `mark`. The game answers from its own copy of them, so
+ * applyReviewEdit tells by this what was changed there from what was changed here
+ * since. It notes in it what the game sent last, and applyReviewAnswer the mark it set.
+ * What was held before that is its `past`, for a row from an older save (heldFor).
+ */
+export function heldByGame(highlights, demos = []) {
+  const marks = new Map(demos.flatMap((demo) => (demo.streaks || []).map((s) => [streakUid(demo.path, s), s.curation])));
+  return new Map(highlights.map(({ key, from, to, note }) => [key, {
+    from, to, note: asGameNote(note), rowNote: note || '', rest: pastGameNote(note), mark: marks.get(key) ?? null,
+  }]));
+}
+
+/**
+ * What `held` has of the highlight `key` for its row `streak`, or undefined. Studio can close
+ * with what the game sent not saved: for one kept from then (review_held_store.js) a row that
+ * is as the game had it at any time wasn't changed here, so that is what counts.
+ */
+function heldFor(held, key, streak) {
+  const { past = [], isKept, ...last } = held.get(key) ?? {};
+  if (!held.has(key)) return undefined;
+  const values = [last, ...past];
+  const as = (isRows) => (isKept && values.find(isRows)) || last;
+  const { from, to } = as((was) => isSameRange(streak, was, rangeHere(streak)));
+  const { note, rowNote, rest } = as((was) => was.rowNote === (streak.notes || ''));
+  const { mark } = as((was) => was.mark === (streak.curation ?? null));
+  return { from, to, note, rowNote, rest, mark, past: values };
+}
+
+/** The note for a row that has `ours` once the game sends `theirs`, which isn't what it had
+ *  before, as `{ text }` with the `rowNote` and `rest` to hold for it (heldByGame's). One
+ *  changed only there is the game's, with the end it never had; with a change on both sides
+ *  neither is lost. `before` is the highlight's in `held`, undefined when it isn't known. */
+function noteAfter(ours, theirs, before) {
+  // Nothing of a joined note is only the game's but its own part.
+  const joined = (text) => ({ text, rowNote: null, rest: '' });
+  const part = `${NOTE_SEPARATOR}${before?.note}`;
+  if (before?.note && ours.endsWith(part)) return joined(mergedNotes(ours.slice(0, -part.length), theirs));
+  if (before && ours === before.rowNote) {
+    const text = theirs && theirs + before.rest;
+    return { text, rowNote: text, rest: text && before.rest };
+  }
+  if (theirs === asGameNote(ours)) return { text: ours, rowNote: ours, rest: pastGameNote(ours) };
+  return joined(mergedNotes(ours, theirs));
+}
+
 /**
  * Puts a kill range and note from the game on its row (`{ demo, key, from,
  * to, note }`, kills from 1, held to the highlight's): what the game's form
- * saves without an answer (#1139), and the first half of every answer. The
- * Review mark and the tick are left alone. Returns the streak changed, or
- * null when the demo or highlight is no longer in the queue.
+ * saves without an answer (#1139), and the first half of every answer. Only
+ * what was changed in the game since `held` (heldByGame's) is written: every
+ * answer carries both, and the row can have another range or note by now. Of a
+ * highlight not in `held`, every kill and no note say nothing, and two notes are
+ * joined. The Review mark and the tick are left alone.
+ *
+ * `stayed` comes with what an earlier review left: lines from while Studio was
+ * closed, with no time on them. A Kill Range changed on both sides then stays as it
+ * is here, and its highlight's key goes in `stayed`. Returns the streak, or null
+ * when the demo or highlight is no longer in the queue.
  */
-export function applyReviewEdit(demos, edit) {
+export function applyReviewEdit(demos, edit, { held = new Map(), stayed = null } = {}) {
   const demo = (demos || []).find((d) => d.path === edit.demo);
   if (!demo) return null;
   const streak = (demo.streaks || []).find((s) => streakUid(demo.path, s) === edit.key);
   if (!streak) return null;
+  const before = heldFor(held, edit.key, streak);
+  const note = asGameNote(edit.note);
+  const ours = streak.notes || '';
+  const { text, rowNote, rest } = before?.note === note ? { ...before, text: ours } : noteAfter(ours, note, before);
+  held.set(edit.key, { mark: before?.mark ?? null, from: edit.from, to: edit.to, note, rowNote, rest, past: before?.past ?? [] });
+  // Not known: taken to have been sent with every kill.
+  const sent = before ?? { from: 1, to: (streak.kills || []).length };
+  if (!isSameRange(streak, sent, edit)) {
+    const here = rangeHere(streak);
+    if (stayed && !isSameRange(streak, sent, here)) {
+      if (!isSameRange(streak, edit, here)) stayed.add(edit.key);
+    } else {
+      putRange(streak, edit);
+    }
+  }
+  // A row that never had a note stays without the field: an `undefined`
+  // turned into '' is a change nobody made (#1590).
+  if (text !== ours) streak.notes = text;
+  return streak;
+}
+
+/** The first and last kill, from 0, of a `from` and `to` of `streak`'s kills. */
+function killsOf(streak, { from, to }) {
   const last = Math.max((streak.kills || []).length - 1, 0);
-  const start = Math.min(Math.max((edit.from || 1) - 1, 0), last);
-  const end = Math.min(Math.max((edit.to || 1) - 1, start), last);
+  const start = Math.min(Math.max((from || 1) - 1, 0), last);
+  return [start, Math.min(Math.max((to || 1) - 1, start), last)];
+}
+
+/** `streak`'s Kill Range as the game counts it. */
+const rangeHere = (streak) => ({ from: (streak.start_index ?? 0) + 1, to: (streak.end_index ?? (streak.kills || []).length - 1) + 1 });
+
+const isSameRange = (streak, a, b) => String(killsOf(streak, a)) === String(killsOf(streak, b));
+
+/** Sets `streak`'s Kill Range to the game's `from` and `to`. */
+function putRange(streak, range) {
+  const [start, end] = killsOf(streak, range);
   const moved = streak.start_index !== start || streak.end_index !== end;
   streak.start_index = start;
   streak.end_index = end;
   // The derived fields (ticks, count, duration, timeline) follow the range,
   // as for every other range edit (#1396).
   if (moved) updateStreakVisuals(streak);
-  // Clearing a note writes '', but a row that never had one stays without the
-  // field: an `undefined` turned into '' is a change nobody made (#1590).
-  const note = edit.note || '';
-  if (note || streak.notes !== undefined) streak.notes = note;
-  return streak;
 }
 
 /**
- * Puts one answer on its row; `tickYes` also ticks a Yes row for capture.
- * Returns the streak changed, or null when the demo or highlight is no longer
- * in the queue.
+ * Puts one answer on its row; `tickYes` also ticks a Yes row for capture, and
+ * `held` and `stayed` are applyReviewEdit's: a mark given here since what an
+ * earlier review left stays, its tick too. Returns the streak, or null when the
+ * demo or highlight is no longer in the queue.
  */
-export function applyReviewAnswer(demos, answer, { tickYes = false } = {}) {
-  const streak = applyReviewEdit(demos, answer);
+export function applyReviewAnswer(demos, answer, { tickYes = false, held = new Map(), stayed = null } = {}) {
+  const streak = applyReviewEdit(demos, answer, { held, stayed });
   if (!streak) return null;
   const mark = MARK_FOR_ANSWER[answer.verdict] ?? CURATION.SKIP;
+  const sent = held.get(answer.key);
+  const here = streak.curation ?? null;
+  if (stayed && here !== sent.mark) {
+    if (here !== mark) stayed.add(answer.key);
+    return streak;
+  }
+  sent.mark = mark;
   setCuration(streak, mark);
   if (mark === CURATION.KEEP && tickYes) streak.selected = true;
   return streak;

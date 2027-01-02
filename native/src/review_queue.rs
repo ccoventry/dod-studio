@@ -173,12 +173,82 @@ pub fn format_queue(
 /// did not load in three minutes (#1994; `goldsrc-hooks/src/review.rs`).
 pub const LOAD_TIMEOUT_REASON: &str = "load_timeout";
 
+/// The header option that says which review a queue file is, and the field the
+/// game says it back in, on the review's start and end. Must match
+/// `review_queue_file::ID_KEY`.
+const ID_KEY: &str = "id";
+
+/// The queue file's `text` as review `id`'s. An older game ignores it.
+pub fn with_id(text: &str, id: u64) -> String {
+    match text.split_once('\n') {
+        Some((header, rows)) => format!("{header}\t{ID_KEY}={id}\n{rows}"),
+        None => format!("{text}\t{ID_KEY}={id}"),
+    }
+}
+
+/// Reads the game's `lines` of review `current` (asked for at each end, as
+/// another can be sent meanwhile) and hands each event to `pass_on`, up to that
+/// review's end: then `true`, else `false` once the lines stop.
+///
+/// The game keeps what it couldn't send: a review that ended while Studio was
+/// closed leaves its end on the pipe, and the next review's reader meets it
+/// first. That one is passed over. An end that says no id, from an older hook
+/// DLL or a review that couldn't start, is this review's.
+pub fn read_review(
+    lines: impl Iterator<Item = String>,
+    current: impl Fn() -> Option<u64>,
+    mut pass_on: impl FnMut(ReviewEvent),
+) -> bool {
+    for event in lines.filter_map(|line| parse_event(&line)) {
+        let id = match &event {
+            ReviewEvent::Ended { id, .. } => *id,
+            _ => {
+                pass_on(event);
+                continue;
+            }
+        };
+        if id.is_none() || id == current() {
+            pass_on(event);
+            return true;
+        }
+    }
+    false
+}
+
+type Listener = Box<dyn Fn(&str, ReviewEvent) + Send + Sync>;
+static LISTENER: std::sync::OnceLock<Listener> = std::sync::OnceLock::new();
+
+/// Sets what takes each review line, and its event, that another reader of the events pipe meets
+/// ([`hand_on`]), once per process (Tauri's setup).
+pub fn set_listener(listener: impl Fn(&str, ReviewEvent) + Send + Sync + 'static) {
+    let _ = LISTENER.set(Box::new(listener));
+}
+
+/// Hands on what `line` says of a review, when a capture batch or a watch reads
+/// it: the pipe takes one reader at a time and the game sends each line once.
+/// An end is left out, as it may be an earlier review's. `false` for a line
+/// that isn't a review's.
+pub fn hand_on(line: &str) -> bool {
+    let Some(event) = parse_event(line) else {
+        return false;
+    };
+    if !matches!(event, ReviewEvent::Ended { .. })
+        && let Some(listener) = LISTENER.get()
+    {
+        listener(line, event);
+    }
+    true
+}
+
 /// One line the game sent about the review.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReviewEvent {
+    /// `id`: which review ([`with_id`]), when the game says it.
     Started {
         count: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<u64>,
     },
     Answer {
         demo: String,
@@ -203,13 +273,13 @@ pub enum ReviewEvent {
         reason: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         demo: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<u64>,
     },
     /// The game refused a line Studio sent while the review runs (#880):
     /// Launch Preview's `viewdemo`, a seek. `command` is the first locked
     /// command in it (`review_lock::refused_label`).
-    Refused {
-        command: String,
-    },
+    Refused { command: String },
 }
 
 /// The review event an events-pipe line carries, if it carries one.
@@ -217,9 +287,18 @@ pub fn parse_event(line: &str) -> Option<ReviewEvent> {
     let (_, rest) = line.trim_end_matches(['\r', '\n']).split_once(TAG)?;
     let rest = rest.trim_start();
     let mut fields = rest.split('\t');
+    let id_of = |field: &str| {
+        field
+            .trim()
+            .strip_prefix(ID_KEY)?
+            .strip_prefix('=')?
+            .parse()
+            .ok()
+    };
     match fields.next()? {
         "REVIEW_START" => Some(ReviewEvent::Started {
             count: fields.next()?.trim().parse().ok()?,
+            id: fields.next().and_then(id_of),
         }),
         "REVIEW" => {
             let demo = fields.next()?.to_string();
@@ -256,14 +335,18 @@ pub fn parse_event(line: &str) -> Option<ReviewEvent> {
                 note,
             })
         }
-        "REVIEW_END" => Some(ReviewEvent::Ended {
-            reason: fields.next().unwrap_or("done").trim().to_string(),
-            demo: fields
-                .next()
-                .map(str::trim)
-                .filter(|d| !d.is_empty())
-                .map(str::to_string),
-        }),
+        "REVIEW_END" => {
+            let reason = fields.next().unwrap_or("done").trim().to_string();
+            let (ids, rest): (Vec<&str>, Vec<&str>) = fields.partition(|f| id_of(f).is_some());
+            Some(ReviewEvent::Ended {
+                reason,
+                demo: rest
+                    .first()
+                    .map(|d| d.trim().to_string())
+                    .filter(|d| !d.is_empty()),
+                id: ids.first().and_then(|f| id_of(f)),
+            })
+        }
         "REVIEW_REFUSED" => Some(ReviewEvent::Refused {
             command: fields.next()?.trim().to_string(),
         }),
@@ -534,6 +617,74 @@ mod tests {
         assert_eq!(parse_event("[dod-studio] REVIEW_EDIT\ta\tb\tx\t1"), None);
     }
 
+    /// What `read_review` passes on of `lines` for review 7, and whether it ended.
+    fn read(lines: &[&str]) -> (Vec<String>, bool) {
+        let mut heard = Vec::new();
+        let ended = read_review(
+            lines.iter().map(|line| format!("{TAG} {line}")),
+            || Some(7),
+            |event| {
+                heard.push(match event {
+                    ReviewEvent::Answer { key, .. } => key,
+                    ReviewEvent::Started { id, .. } => format!("start {id:?}"),
+                    ReviewEvent::Ended { reason, .. } => reason,
+                    other => format!("{other:?}"),
+                })
+            },
+        );
+        (heard, ended)
+    }
+
+    /// Studio closed during a review that then ended in the game: the next
+    /// review's reader met that end first and stopped at it, so this review's
+    /// answers went unread. Also when nothing had read the earlier start.
+    #[test]
+    fn an_earlier_reviews_end_is_passed_over() {
+        let (heard, ended) = read(&[
+            "REVIEW_START\t1\tid=6",
+            "REVIEW\ta.dem\ta#1\tyes\t1\t2",
+            "REVIEW_END\tdone\tid=6",
+            "REVIEW_START\t2\tid=7",
+            "REVIEW\tb.dem\tb#1\tyes\t1\t2",
+            "REVIEW_END\tdone\tid=7",
+            "REVIEW\tnot\tread\tyes\t1\t2",
+        ]);
+        assert_eq!(
+            heard,
+            ["start Some(6)", "a#1", "start Some(7)", "b#1", "done"]
+        );
+        assert!(ended);
+        assert!(!read(&["REVIEW_END\tdone\tid=6"]).1);
+    }
+
+    /// Another reader took the start, the hook DLL is an older one, or the
+    /// review couldn't start: its end still ends it.
+    #[test]
+    fn a_reviews_own_end_ends_it_without_its_start() {
+        for end in ["done\tid=7", "done", "failed: could not read q.tsv"] {
+            assert!(read(&[&format!("REVIEW_END\t{end}")]).1, "{end}");
+        }
+    }
+
+    #[test]
+    fn an_end_names_its_demo_and_its_review() {
+        let ended = |rest: &str| parse_event(&format!("{TAG} REVIEW_END\tload_timeout{rest}"));
+        let event = |demo: Option<&str>, id| {
+            Some(ReviewEvent::Ended {
+                reason: LOAD_TIMEOUT_REASON.to_string(),
+                demo: demo.map(str::to_string),
+                id,
+            })
+        };
+        assert_eq!(
+            ended("\tC:/a b.dem\tid=7"),
+            event(Some("C:/a b.dem"), Some(7))
+        );
+        assert_eq!(ended("\tC:/a b.dem"), event(Some("C:/a b.dem"), None));
+        assert_eq!(ended("\tid=7"), event(None, Some(7)));
+        assert!(with_id("h\tgap=8\nrow\n", 7).starts_with("h\tgap=8\tid=7\nrow"));
+    }
+
     /// The game's `review_lock::refused_label` line, and the JSON the
     /// frontend's review_mode.js reads (`kind`, `command`).
     #[test]
@@ -556,13 +707,17 @@ mod tests {
     fn start_and_end_are_parsed_and_other_markers_ignored() {
         assert_eq!(
             parse_event("[dod-studio] REVIEW_START\t12"),
-            Some(ReviewEvent::Started { count: 12 })
+            Some(ReviewEvent::Started {
+                count: 12,
+                id: None
+            })
         );
         assert_eq!(
             parse_event("[dod-studio] REVIEW_END\tstopped"),
             Some(ReviewEvent::Ended {
                 reason: "stopped".to_string(),
                 demo: None,
+                id: None,
             })
         );
         assert_eq!(
@@ -570,6 +725,7 @@ mod tests {
             Some(ReviewEvent::Ended {
                 reason: LOAD_TIMEOUT_REASON.to_string(),
                 demo: Some("G:/My Drive/a b.dem".to_string()),
+                id: None,
             })
         );
         assert_eq!(parse_event("[dod-studio] DEMO_START 1 2 3"), None);
