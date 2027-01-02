@@ -77,7 +77,7 @@ test('the spectator bars compare off and on, and Off changes the line', async ({
 
 test('the search narrows the list, and a refused command says where it goes', async ({ page }) => {
   const rows = page.locator('#commands-list .cp-row');
-  await expect(rows).toHaveCount(78);
+  await expect(rows).toHaveCount(79);
   await page.locator('#commands-search').fill('spray logos');
   await expect(rows).toHaveCount(1);
   await rows.first().click();
@@ -139,7 +139,7 @@ test('another tab hides the page, and the smallest window has no sideways scroll
 });
 
 test('every command draws', async ({ page }) => {
-  // In one call: 78 rows at four round trips each take a slow machine past the
+  // In one call: 79 rows at four round trips each take a slow machine past the
   // test's 30 seconds.
   const drawn = await page.evaluate(() => [...document.querySelectorAll('#commands-list .cp-row')].map((row) => {
     row.click();
@@ -150,7 +150,7 @@ test('every command draws', async ({ page }) => {
       line: shown.querySelector('.cp-copy code').textContent,
     };
   }));
-  expect(drawn).toHaveLength(78);
+  expect(drawn).toHaveLength(79);
   drawn.forEach(({ row, title, line: text }) => {
     expect(title).toBe(row);
     expect(text, title).toMatch(/^(ds|mirv|hud|r)_/);
