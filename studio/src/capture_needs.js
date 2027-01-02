@@ -6,8 +6,7 @@
 
 import { button, el } from './shell_nodes.js';
 import { RUN } from './clips_page_logic.js';
-import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
-import { isDialogOpenBesides } from './themed_confirm.js';
+import { closeOnEscapeWhileOpen, returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { logFrontendEvent } from './ipc_bridge.js';
 import { sharedSetup } from './setup_shared.js';
 import { STRINGS } from './strings.js';
@@ -117,12 +116,9 @@ export function askForMissing({ mode, label, notReady = () => '', run, onlyCaptu
     only.hidden = !onlyCapture || !state.onlyCapture;
     if (why.textContent !== state.why) why.textContent = state.why;
   }
-  function onKey(e) {
-    if (e.key === 'Escape' && !e.repeat && !isDialogOpenBesides(modal)) close();
-  }
   function close() {
     redraw = null;
-    window.removeEventListener('keydown', onKey, true);
+    stopEscape();
     modal.style.display = 'none';
     returnDialogFocus(modal);
     modal.remove();
@@ -130,7 +126,7 @@ export function askForMissing({ mode, label, notReady = () => '', run, onlyCaptu
   redraw = draw;
   draw();
   document.body.append(modal);
-  window.addEventListener('keydown', onKey, true);
+  const stopEscape = closeOnEscapeWhileOpen(modal, close);
   takeDialogFocus(modal, rows.get(keys[0]).pick);
 }
 

@@ -443,7 +443,7 @@ function exportDirsNow() {
 }
 
 /** Reads the finish settings and the Render tab's shared ones from the page. */
-function readSettings() {
+export function readSettings() {
   const value = (sel, fallback) => document.querySelector(sel)?.value || fallback;
   return {
     enabled: value('#config-finish-clips', 'off') === 'finish',

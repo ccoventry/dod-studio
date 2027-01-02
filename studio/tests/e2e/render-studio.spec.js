@@ -366,7 +366,7 @@ test.describe('Custom codec', () => {
     await expect(page.locator('#render-custom-codec-group')).toBeHidden();
   });
 
-  test('the hint under the picker says what each ProRes choice is for', async ({ page }) => {
+  test('the hint under the picker says what each choice is for', async ({ page }) => {
     await gotoHarness(page);
     const hint = page.locator('#render-codec-hint');
     await expect(hint).toBeVisible();
@@ -387,6 +387,9 @@ test.describe('Custom codec', () => {
     await expect(hint).toContainText('15% smaller');
 
     await page.selectOption('#render-codec-select', 'dnxhr');
+    await expect(hint).toContainText("VEGAS 21 can't open it");
+
+    await page.selectOption('#render-codec-select', 'h264');
     await expect(hint).toBeHidden();
   });
 
@@ -1119,6 +1122,14 @@ test.describe('take pictures (#1069)', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('#take-sheet-modal')).toBeHidden();
     await expect(before).toBeFocused();
+
+    // The picture itself opens it by key, and has the keyboard again after.
+    const picture = page.getByRole('button', { name: 'Take pictures: other' });
+    await picture.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#take-sheet-modal')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(picture).toBeFocused();
   });
 
   test('a take FFmpeg can\'t read shows a dash that says why', async ({ page }) => {

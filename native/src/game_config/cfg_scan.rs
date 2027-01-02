@@ -34,18 +34,18 @@ pub const WATCHED_CVARS: &[&str] = &["r_decals", "mirv_fov", "default_fov"];
 ///
 /// `valve.rc` first: it is the engine's own first `exec` (`Host_Init`), and
 /// the stock one execs `autoexec.cfg` at boot. `autoexec.cfg` is listed too,
-/// for a mod folder with no `valve.rc` of its own (the `valve` fallback
-/// folder is not modelled), and is read as an entry point only when no
-/// `valve.rc` has run it already. `config.cfg` last: it runs once the command
-/// line is done (`ForceReloadProfile`), after `autoexec.cfg`
-/// (`docs/goldsrc_dod_quirks.md`, "Command Precedence"), and runs again there
-/// even when a `valve.rc` exec'd it. `userconfig.cfg` is
-/// not one of them: the game runs it only through an `exec` line, so it is
-/// followed like any other `exec`. The usual one is the `exec userconfig.cfg`
-/// the engine writes as the last line of each `config.cfg` it saves
-/// (`Host_WriteConfiguration` in ReHLDS, a rebuild of the engine). With no
-/// such line the game leaves it unrun: the #2214 test run saw it not run by
-/// itself on both builds (#2273).
+/// for a game none of whose folders has a `valve.rc` the scan can read (the
+/// `valve` fallback folder is not modelled), and is an entry point only
+/// there: a `valve.rc` that doesn't exec it leaves it unrun (#2273).
+/// `config.cfg` last: it runs once the command line is done
+/// (`ForceReloadProfile`), after `autoexec.cfg` (`docs/goldsrc_dod_quirks.md`,
+/// "Command Precedence"), and runs again there even when a `valve.rc` exec'd
+/// it. `userconfig.cfg` is not one of them: the game runs it only through an
+/// `exec` line, so it is followed like any other `exec`. The usual one is the
+/// `exec userconfig.cfg` the engine writes as the last line of each
+/// `config.cfg` it saves (`Host_WriteConfiguration` in ReHLDS, a rebuild of
+/// the engine). With no such line the game leaves it unrun: the #2214 test
+/// run saw it not run by itself on both builds (#2273).
 const ENTRY_POINTS: &[&str] = &["valve.rc", "autoexec.cfg", "config.cfg"];
 
 /// Bounds on following `exec` chains, so a config that execs itself — or a
@@ -90,10 +90,19 @@ impl CvarSetting {
 }
 
 /// A config's file name for a warning, or the whole path when it has none.
-fn display_name(path: &Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.to_string_lossy().to_string())
+/// With its folder in front for one beside the game folder
+/// ([`exec_search_dirs`]), whose own copy can have the same name.
+pub(super) fn display_name(path: &Path) -> String {
+    let name_of = |path: &Path| path.file_name().map(|n| n.to_string_lossy().to_string());
+    let Some(name) = name_of(path) else {
+        return path.to_string_lossy().to_string();
+    };
+    match path.parent().and_then(name_of) {
+        Some(folder) if BESIDE_GAME_FOLDER.iter().any(|end| folder.ends_with(end)) => {
+            format!("{folder}\\{name}")
+        }
+        _ => name,
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -986,7 +995,7 @@ pub const NOOP_IN_INIT_COMMANDS: &[&str] = &[
     "ds_demo_seek_skip_between",
 ];
 
-/// A batch's own seeks ignore it (`goldsrc-hooks` `demo_seek::seek_for_batch`):
+/// A batch's own seeks ignore it (`goldsrc-hooks` `demo_seek::seek_running_between`):
 /// it is for the ones the user types. So in a config it does what it is there
 /// for, and only in Initial Commands is it reported.
 pub const SEEK_SKIP_CVAR: &str = "ds_demo_seek_skip_between";
@@ -1040,9 +1049,11 @@ pub fn assigned_cvar(command: &str) -> Option<(String, String)> {
     assignment(command)
 }
 
-/// Scan a mod folder's configs. Never writes anything.
+/// Scan the configs the game runs as it starts. Never writes anything.
 ///
 /// `game_dir` is the folder holding the configs — for DoD, `<hl.exe dir>/dod`.
+/// Each config is looked for there first, then in the folders beside it that
+/// the game also reads ([`exec_search_dirs`]).
 pub fn scan(game_dir: &Path) -> CfgScan {
     let mut out = CfgScan::default();
     if !game_dir.is_dir() {
@@ -1050,12 +1061,15 @@ pub fn scan(game_dir: &Path) -> CfgScan {
     }
 
     let mut walk = Walk::default();
-    let dirs = [game_dir.to_path_buf()];
+    let dirs = exec_search_dirs(game_dir);
     for entry in ENTRY_POINTS {
-        let path = game_dir.join(entry);
-        // The game runs autoexec.cfg once, inside a valve.rc that execs it.
-        let run_already = *entry == "autoexec.cfg" && walk.visited.contains(&normalise(&path));
-        if path.is_file() && !run_already {
+        // Only a valve.rc runs autoexec.cfg: the game's own, which has been
+        // followed by now if it could be read, else the stock one, which
+        // execs it.
+        if *entry == "autoexec.cfg" && out.files_read > 0 {
+            continue;
+        }
+        if let Some(path) = resolve_exec(&dirs, entry) {
             read_config(&path, &dirs, &mut walk, &mut out, true);
         }
     }
@@ -1119,10 +1133,16 @@ pub fn scan_cached(game_dir: &Path) -> std::sync::Arc<CfgScan> {
 
 // ── Following an Initial Command's `exec` ────────────────────────────────────
 //
+// `exec_search_dirs` and `resolve_exec` serve the start-up scan above too.
+//
 // In a seeking batch the hook DLL runs Initial Commands through
 // `ClientCmd`, which skips the demo filter, so an `exec movie.cfg` there runs
 // the file. Its settings then join the value rules at the place of the `exec`.
 // Read-only, like the rest of this module.
+
+/// What the names of the folders beside the game folder end in that the game
+/// runs configs from too.
+const BESIDE_GAME_FOLDER: [&str; 2] = ["_addon", "_downloads"];
 
 /// The folders the game looks in for a file an `exec` names, in order.
 /// `Cmd_Exec_f` (both builds; `hw+0x1b5bde` on the 25th Anniversary one)
@@ -1139,11 +1159,9 @@ pub fn exec_search_dirs(game_dir: &Path) -> Vec<PathBuf> {
         return vec![game_dir.to_path_buf()];
     };
     let sibling = |suffix: &str| game_dir.with_file_name(format!("{name}{suffix}"));
-    vec![
-        game_dir.to_path_buf(),
-        sibling("_addon"),
-        sibling("_downloads"),
-    ]
+    std::iter::once(game_dir.to_path_buf())
+        .chain(BESIDE_GAME_FOLDER.map(sibling))
+        .collect()
 }
 
 /// The file an `exec` command names, or `None` when `command` is not one.
@@ -1292,10 +1310,14 @@ fn read_config(
     if size > MAX_FILE_BYTES || walk.parsed + size > MAX_PARSED_BYTES {
         return;
     }
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(bytes) = std::fs::read(path) else {
         return;
     };
-    walk.parsed += text.len() as u64;
+    walk.parsed += bytes.len() as u64;
+    // The game reads bytes, whatever their encoding: one that is no UTF-8 (an
+    // accented letter in a player's name) becomes `\u{FFFD}`, and every line
+    // still counts.
+    let text = String::from_utf8_lossy(&bytes);
     if new_file {
         out.files_read += 1;
     }

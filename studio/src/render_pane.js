@@ -39,7 +39,7 @@ import { historySummary, historyLines } from './render_history.js';
 import { sortJobs, nextSort, batchProgress, JOB_STATUS } from './render_jobs.js';
 import { queueSummaryText, batchEndStatus } from './render_batch_status.js';
 import { scanMergeMessage, scanFailureMessage } from './render_scan_summary.js';
-import { getCustomCodecArgs, getSelectedCodec, scanPayload } from './render_scan_payload.js';
+import { getCustomCodecArgs, getSelectedCodec, scanPayload, sourceFps } from './render_scan_payload.js';
 import { createTakeRenders } from './render_takes.js';
 import { isRenderStarting, startRenders } from './render_queue.js';
 import { toastRenderFailure } from './render_clear_refusals.js';
@@ -448,6 +448,7 @@ function renderHistoryCell(row, history, currentAttempt) {
   toggle.type = 'button';
   toggle.className = 'rj-history-toggle';
   toggle.title = STRINGS.RENDER.HISTORY_TOGGLE_TITLE;
+  toggle.setAttribute('aria-label', toggle.title);
   toggle.style.cssText = 'background: transparent; border: none; color: inherit; cursor: pointer; padding: 0 4px 0 0;';
   const list = document.createElement('div');
   list.className = 'rj-history-list';
@@ -460,6 +461,7 @@ function renderHistoryCell(row, history, currentAttempt) {
   const sync = () => {
     const open = row.dataset.historyOpen === '1';
     toggle.textContent = open ? '▾' : '▸';
+    toggle.setAttribute('aria-expanded', String(open));
     list.style.display = open ? '' : 'none';
   };
   toggle.addEventListener('click', () => {
@@ -834,9 +836,8 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     cancel: cancelTakePreviews,
     listen,
     getJobs: () => jobs,
-    // A frame sequence's rate, for the sheet's times: the Source FPS the
-    // take renders at.
-    getFps: () => Number(document.querySelector('#render-fps-input')?.value) || null,
+    // A frame sequence's rate, for the sheet's times.
+    getFps: sourceFps,
     afterChange: () => takeChecks?.run(),
   });
   // Take checks (#1084) read every frame of a take, so they wait for the
@@ -848,7 +849,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     cancel: cancelTakeChecks,
     listen,
     getJobs: () => jobs,
-    getFps: () => Number(document.querySelector('#render-fps-input')?.value) || null,
+    getFps: sourceFps,
     isBlocked: () => !!takePreview?.isRunning() || rendering(),
     mustStop: rendering,
   });
@@ -1177,6 +1178,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
   const maxConcurrentEl = document.querySelector('#render-max-concurrent-input');
   if (onSettingsChange) {
     if (codecEl) codecEl.addEventListener('change', () => onSettingsChange());
+    document.querySelector('#render-custom-codec-input')?.addEventListener('input', () => onSettingsChange());
     const fpsEl = document.querySelector('#render-fps-input');
     if (fpsEl) fpsEl.addEventListener('input', () => onSettingsChange());
     if (maxConcurrentEl) maxConcurrentEl.addEventListener('input', () => onSettingsChange());

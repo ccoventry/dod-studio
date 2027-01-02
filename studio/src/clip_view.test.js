@@ -48,10 +48,10 @@ describe("a clip's row", () => {
   it('says why the last batch did not capture it, and opens what that left', () => {
     const trouble = { text: STRINGS.BATCH_RESULTS.clipFailed('no_frames'), title: '', captured: false, folder: 'D:/take0016', muted: false };
     const failed = view({ status: 'Pending' }, [], { take: false, trouble });
-    expect(failed.problems).toEqual([{ label: 'Failed: the game recorded no frames', title: '', muted: false }]);
+    expect(failed.problems).toEqual([{ label: 'Failed: the game captured no frames', title: '', muted: false }]);
     expect(failed.partial).toBe('D:/take0016');
     // Recorded once before: it is still Captured, and the new try failed.
-    expect(view({}, [], { trouble }).problems[0].label).toBe('Failed: the game recorded no frames (not captured)');
+    expect(view({}, [], { trouble }).problems[0].label).toBe('Failed: the game captured no frames (not captured)');
     // Left out by the user's own stop: no news for a clip that has a take.
     const left = { ...trouble, text: 'Not reached', folder: '', muted: true };
     expect(view({}, [], { trouble: left }).problems).toEqual([]);
@@ -86,6 +86,14 @@ describe("a clip's row", () => {
     expect(staged.renderable).toBe(true);
     expect(staged.line.text).toContain('take0015');
     expect(view({}, [{ status: 'Queued' }]).renderable).toBe(false);
+  });
+
+  it('says a Kill Range its take does not have, as a note, and not while a batch has it', () => {
+    const streak = { kills: [[1, 1, 'K98'], [2, 2, 'K98']], start_index: 0, end_index: 0, capturedRange: { start: 0, end: 1 } };
+    expect(view(streak).problems).toEqual([{ label: 'changed since', title: STRINGS.HIGHLIGHTS.changedSinceTitle(1, 2), muted: true }]);
+    expect(view(streak).status).toBe('Captured');
+    expect(view(streak, [], { spot: { kind: SPOT.NOW } }).problems).toEqual([]);
+    expect(view({ ...streak, end_index: 1 }).problems).toEqual([]);
   });
 
   it('has its button off while its render starts', () => {

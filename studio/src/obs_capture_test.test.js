@@ -17,7 +17,7 @@ const ipc = vi.hoisted(() => ({
 vi.mock('./ipc_bridge.js', () => ipc);
 vi.mock('./capture_pane.js', () => ({
   batchSettingsPayload: vi.fn(() => ({ hlae_path: 'C:/HLAE/HLAE.exe', custom_commands: [] })),
-  isCaptureRunning: () => false,
+  isCaptureBusy: () => false,
 }));
 const obs = vi.hoisted(() => ({
   runObsConnectionTest: vi.fn(() => Promise.resolve()),

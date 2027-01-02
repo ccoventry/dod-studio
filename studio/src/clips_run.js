@@ -7,7 +7,7 @@
 
 import { askForMissing, asksFor, missingFor, refreshMissing } from './capture_needs.js';
 import { button, el, find, icon, panelOf } from './shell_nodes.js';
-import { isCaptureBusy } from './capture_pane.js';
+import { isCaptureBusy, isCaptureStarting } from './capture_pane.js';
 import { capturedBefore, RUN, runState, waitingText } from './clips_page_logic.js';
 import { hasExportDir, isRenderBatchRunning, renderJobs } from './render_pane.js';
 import { JOB_STATUS } from './render_jobs.js';
@@ -109,6 +109,8 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
     const start = find('#start-capture-btn');
     if (!start.disabled) return '';
     if (!find('#cancel-batch-btn').disabled) return S.RUNNING;
+    // As the clip's own menu says it (clip_menu.js).
+    if (isCaptureBusy() && !isCaptureStarting()) return S.ENDING;
     if (!getTicked().length) return S.TICK_FIRST;
     return find('#disk-space-warning-banner').textContent || S.CHECKING;
   }

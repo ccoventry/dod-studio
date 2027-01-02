@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Checks `demo_directory_reset.rs`'s detour against a real `Core.dll`.
+"""Checks `demo_directory_reset.rs`'s two patches against a real `Core.dll`.
 
 `demo_directory_reset.rs` writes a jump over `lea esi, [this+0xb68]` in
 `DemoFile::LoadDemo` and zeroes the directory's entry count after it, so a
 demo cut off before its end (no directory) loads after another demo as it
-does first in a session (#1983). The unit tests prove the stub assembles as
-documented; only the binary can prove what the stub relies on:
+does first in a session (#1983), and raises the section count that the path
+for such a demo writes, so a second section mark in a row doesn't end it
+(#2273). The unit tests prove the stub assembles as documented; only the binary
+can prove what the patches rely on:
 
   0. Exactly one of the builds in `BUILDS` matches this `Core.dll`, exactly
      once.
@@ -20,6 +22,11 @@ documented; only the binary can prove what the stub relies on:
   4. The count is then read from `[esi]` and checked against 1 .. 0x400, and
      the "bogus number of directory entries" warning, the path a count of 0
      takes, follows and stores 2 to `[esi]`.
+  5. That store is `bogus_count` past the stolen bytes, is `BOGUS_COUNT` byte
+     for byte, stores into the count (nothing on the way there writes `esi`),
+     and nothing branches or points into it. Every other place that reads the
+     count is listed, for a look by eye: a demo ends where the section it is in
+     reaches it.
 
 Every build's facts come out of `demo_directory_reset.rs` rather than being
 restated here, for the reason in `verify_deathmsg_offsets.py`.
@@ -62,23 +69,29 @@ BOGUS = b"WARNING! Demo had bogus number of directory entries!"
 
 
 def rust_facts(src: str):
-    """(count offset, [(name, pattern, site, stolen)]) from demo_directory_reset.rs."""
+    """(count offset, the bogus path's store, [(name, pattern, site, stolen,
+    bogus_count)]) from demo_directory_reset.rs."""
     offset = re.search(r"const COUNT_OFFSET: u32 = (0x[0-9a-f]+);", src)
+    store = re.search(r"const BOGUS_COUNT: \[u8; 6\] = \[([^\]]*)\];", src)
     table = re.search(r"const BUILDS: \[Build; \d+\] = \[(.*?)\n\];", src, re.S)
-    if not offset or not table:
-        raise SystemExit("could not find `COUNT_OFFSET` or `BUILDS` in demo_directory_reset.rs")
+    if not offset or not store or not table:
+        raise SystemExit("could not find `COUNT_OFFSET`, `BOGUS_COUNT` or `BUILDS` in demo_directory_reset.rs")
+
+    def as_bytes(text):
+        return bytes(int(b, 16) for b in re.findall(r"0x([0-9a-f]{2})", text))
+
     builds = []
-    for name, pattern, site, stolen in re.findall(
-        r'name: "([^"]+)",.*?pattern: "(.*?)",\s*site: (\d+),\s*stolen: \[([^\]]*)\]',
+    for name, pattern, site, stolen, bogus in re.findall(
+        r'name: "([^"]+)",.*?pattern: "(.*?)",\s*site: (\d+),\s*stolen: \[([^\]]*)\],'
+        r"\s*bogus_count: (0x[0-9a-f]+)",
         table.group(1),
         re.S,
     ):
         pattern = " ".join(pattern.replace(chr(92), " ").split())
-        as_bytes = bytes(int(b, 16) for b in re.findall(r"0x([0-9a-f]{2})", stolen))
-        builds.append((name, pattern, int(site), as_bytes))
+        builds.append((name, pattern, int(site), as_bytes(stolen), int(bogus, 16)))
     if not builds:
         raise SystemExit("`BUILDS` in demo_directory_reset.rs has no entries this script can read")
-    return int(offset.group(1), 16), builds
+    return int(offset.group(1), 16), as_bytes(store.group(1)), builds
 
 
 def main() -> int:
@@ -98,7 +111,7 @@ def verify(dll) -> int:
     if not dll.is_file():
         return print(f"no Core.dll at {dll}") or 2
 
-    count_offset, builds = rust_facts(RUST.read_text(encoding="utf-8"))
+    count_offset, store, builds = rust_facts(RUST.read_text(encoding="utf-8"))
     raw = dll.read_bytes()
     pe = pefile.PE(str(dll), fast_load=True)
     base = pe.OPTIONAL_HEADER.ImageBase
@@ -125,7 +138,7 @@ def verify(dll) -> int:
         print("FAIL exactly one build's signature should match, exactly once")
         print("\nMISMATCH -- do not ship")
         return 1
-    name, pattern, site, stolen = matching[0]
+    name, pattern, site, stolen, bogus_count = matching[0]
     target = hits[name][0] + site
     end = target + len(stolen)
     check(True, f"this is the {name} Core.dll; the signature matches once")
@@ -187,7 +200,37 @@ def verify(dll) -> int:
           + "".join(f" (+{i.address - base:#x})" for i in pushes))
     check("mov dword ptr [esi], 2" in spelled_rest, "and the bogus path stores 2 to [esi]")
 
-    print("\nDETOUR VERIFIED" if ok else "\nMISMATCH -- do not ship")
+    # -- 5. the store the hook changes ----------------------------------------
+    print("\n== the section count ==")
+    at = target + bogus_count
+    check(image[at : at + len(store)] == store, f"+{at:#x}: {store.hex(' ')}")
+    stores = [i for i in rest if text(i) == "mov dword ptr [esi], 2"]
+    check([i.address - base for i in stores] == [at],
+          "it is the bogus path's one store" + "".join(f" (+{i.address - base:#x})" for i in stores))
+    # The way there: from the read to its first branch, and from the bogus
+    # path's start, behind the last jump or return before the warning (what is
+    # between belongs to a count that passed).
+    branch = next((i.address for i in rest if x86.X86_GRP_JUMP in i.groups), 0)
+    warned = pushes[0].address if pushes else 0
+    starts = max((i.address for i in rest if i.mnemonic in ("jmp", "ret") and i.address < warned), default=branch)
+    way = [i for i in rest if i.address <= branch or starts < i.address < base + at]
+    writes = [text(i) for i in way if "esi" in map(i.reg_name, i.regs_access()[1])]
+    check(branch and warned and not writes, f"nothing writes esi on the way there {writes}")
+    interior = range(at + 1, at + len(store))
+    inbound = [(s, t) for t in interior for s, _ in targets.get(t, ())]
+    inbound += [(s, t) for t in interior for s in pointers.get(t, ())]
+    check(not inbound, "no branch or relocated dword points inside it"
+          + "".join(f"\n       +{s:#x} -> +{t:#x}" for s, t in inbound))
+    print("     every instruction that names the count, to read by eye:")
+    for section in pe.sections:
+        if not section.Characteristics & 0x20000000:  # IMAGE_SCN_MEM_EXECUTE
+            continue
+        start = section.VirtualAddress
+        for ins in md.disasm(image[start : start + section.Misc_VirtualSize], base + start):
+            if f"+ {count_offset:#x}]" in ins.op_str:
+                print(f"       +{ins.address - base:#x} `{text(ins)}`")
+
+    print("\nPATCHES VERIFIED" if ok else "\nMISMATCH -- do not ship")
     return 0 if ok else 1
 
 

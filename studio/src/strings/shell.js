@@ -26,6 +26,10 @@ export const SHELL_STRINGS = {
   CLOSE_SETTINGS_SAVE_THREW_LOG: (message, stack) => `[settings] The save on close threw: ${message}\n${stack}`,
   // Activity log: the save failed again on the close after that, so Studio closed anyway (close_guard.js, #2012).
   CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG: (err) => `[settings] Closed without saving the settings: the save failed again (${err}).`,
+  // The same for Download & Install and Restart to Apply, which end Studio too (close_guard.js, #2206).
+  UPDATE_SETTINGS_NOT_SAVED: (saveFailed) => `${saveFailed}. DoD Studio stayed open so your settings aren't lost. Fix that and press the update button again, or press it again to go on without saving them.`,
+  // Activity log: the save failed again on the press after that, so the update went on anyway (close_guard.js, #2206).
+  UPDATE_SETTINGS_NOT_SAVED_LOG: (err) => `[settings] Going on with the update without saving the settings: the save failed again (${err}).`,
   // Activity log: writing the review marks still queued failed on close; Studio goes on to save the settings and close (close_guard.js, #2012).
   CLOSE_REVIEW_FLUSH_FAILED_LOG: (message, stack) => `[review] Writing the review marks on close failed: ${message}\n${stack}`,
   // ── Top Navigation / Header ─────────────────────────────────────────────
@@ -166,6 +170,7 @@ export const SHELL_STRINGS = {
     settingsSaveFailed: (err) => `Failed to save settings: ${err}`,
     auditFailed: (err) => `Audit failed: ${err}`,
     combineFailed: (err) => `Combining the clips failed: ${err}`,
+    demoRenameListFailed: (err) => `Listing demos failed: ${err}`,
     demoRenameFailed: (err) => `Renaming demos failed: ${err}`,
     matchGroupsFailed: (err) => `Grouping the demos by match failed: ${err}`,
     deletionFailed: (err) => `Deletion failed: ${err}`,
@@ -198,6 +203,8 @@ export const SHELL_STRINGS = {
   UPDATE_CHIP: {
     available: (v) => `Update ${v} available`,
     AVAILABLE_TITLE: 'A new version of DoD Studio is out. Click to download and install it.',
+    DOWNLOADED: 'Install the update',
+    DOWNLOADED_TITLE: 'The update has downloaded. Click, then Download & Install: nothing downloads again.',
     READY: 'Restart to update',
     READY_TITLE: 'The update has downloaded. Click, then Restart to Apply.',
     RESTART_AFTER_BATCH: 'Restart after the batch',
@@ -260,6 +267,18 @@ export const SHELL_STRINGS = {
     STATUS_UP_TO_DATE: 'Up to date.',
     STATUS_AVAILABLE: (v) => `Update available: v${v}`,
     STATUS_DOWNLOADING: 'Downloading the update…',
+    // The download is there; the questions before Studio closes, if any, wait for their answers.
+    STATUS_DOWNLOADED_ASKING: 'Downloaded. Getting ready to install…',
+    // Cancel on the unsaved-project prompt after the download, or a settings
+    // save that failed then: nothing installs. Also a download that ended
+    // while the user was doing something else.
+    STATUS_DOWNLOADED_NOT_INSTALLED: 'Downloaded, not installed. Press Download & Install when you are ready to install it.',
+    // Windows notification for that last one.
+    DOWNLOADED_NOTIFICATION: 'The update has downloaded. Install it from Help → Check for Updates when you are ready.',
+    // Install and Restart close Studio; a Review in the game keeps writing into the open project.
+    REVIEW_RUNNING_TOAST: 'A Review is running: stop it before installing or restarting for the update, so its answers are saved.',
+    // A save on a slow drive can still be writing after another project is opened; ending Studio would cut it off.
+    PROJECT_SAVING_TOAST: 'A project is still being saved. Press the update button again once it is done.',
     statusDownloadingBytes: (bytes) => `Downloading the update: ${bytes}`,
     // On Windows the installer closes Studio and takes over from here.
     STATUS_INSTALLING: 'Installing the update… DoD Studio closes while it installs.',

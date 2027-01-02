@@ -19,7 +19,13 @@
 // which is itself the useful signal. Since
 // #545 it is also how Studio catches up on a batch that ran while it was
 // closed (`batch_catch_up`), which rewrites the file as `"unwatched"`, and
-// offers to capture the clips it never got to (`batch_resume.js`, #20).
+// offers to capture the clips it never got to (`batch_resume.js`, #20). A
+// batch with clips on a drive that isn't there stays `"planned"` with those
+// clips alone (`Waiting`, `catch_up_drives`), until a start finds the drive or
+// the user has Studio forget them (`"forgotten"`, `catch_up_forget`). Its
+// project's file is kept current while the batch runs (`batch_project`). The
+// Studio that has a batch in hand holds the `.lock` file beside its manifest
+// (`batch_owner`).
 //
 // Best-effort throughout: a failed write is logged and never fails a batch.
 
@@ -30,13 +36,33 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// Manifests kept; older ones are deleted when a new one is written.
+/// Manifests kept; older ones are deleted when a new one is written. One
+/// whose clips are still to be checked is kept beside them, however old
+/// ([`prune`]).
 const KEEP_MANIFESTS: usize = 50;
+
+/// Beside the clips of a batch that a start couldn't look at, because their
+/// drive wasn't there: what it knew, for the start that can. That one finds
+/// only those clips in the file, so the ones already marked are left as the
+/// user has them by then.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Waiting {
+    /// The batch's other clips have been checked.
+    pub(crate) others_checked: bool,
+    /// The clip the game was recording when it closed, by take key: the
+    /// console log that says so can be gone by then.
+    pub(crate) recording_at_close: Option<String>,
+}
+
+/// Held by each write, so a rewrite of a planned file (`rewrite_planned_in`)
+/// never lands on the outcome its batch just ended with.
+static WRITING: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize)]
 struct ManifestFile<'a> {
     session_id: &'a str,
-    /// "planned", "complete", "cancelled", "stopped", "error" or "unwatched".
+    /// "planned", "complete", "cancelled", "stopped", "error", "unwatched" or
+    /// "forgotten".
     outcome: &'a str,
     /// Seconds since the Unix epoch.
     written_at_unix: u64,
@@ -58,6 +84,10 @@ struct ManifestFile<'a> {
     /// Present once the batch has ended.
     #[serde(skip_serializing_if = "Option::is_none")]
     verified: Option<&'a [VerifiedBlock]>,
+    /// Present while clips wait for their drive; `verified` then holds the
+    /// others' verdicts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waiting: Option<&'a Waiting>,
 }
 
 fn unix_now() -> u64 {
@@ -89,6 +119,11 @@ fn file_name(session_id: &str) -> String {
     } else {
         format!("{safe}.json")
     }
+}
+
+/// Where the batch `session_id`'s manifest is in `dir`.
+pub(crate) fn path_in(dir: &Path, session_id: &str) -> PathBuf {
+    dir.join(file_name(session_id))
 }
 
 /// Writes (or rewrites) this batch's manifest file. Logs and returns on error.
@@ -125,6 +160,65 @@ pub(crate) fn write_in(
     outcome: &str,
     verified: Option<&[VerifiedBlock]>,
 ) -> Option<PathBuf> {
+    let _one_write = lock_or_recover(&WRITING);
+    write_locked(dir, manifest, outcome, verified, None)
+}
+
+/// Keeps `manifest`, which holds only the clips still to be looked at, for the
+/// start that finds their drive. `verified`: the clips checked now.
+pub(crate) fn write_waiting_in(
+    dir: &Path,
+    manifest: &CaptureManifest,
+    waiting: &Waiting,
+    verified: &[VerifiedBlock],
+) {
+    let _one_write = lock_or_recover(&WRITING);
+    write_locked(dir, manifest, "planned", Some(verified), Some(waiting));
+}
+
+/// Rewrites the file of a batch that hasn't ended with what `manifest` holds
+/// now. Returns whether it did: a batch with an outcome keeps its file.
+pub(crate) fn rewrite_planned_in(dir: &Path, manifest: &CaptureManifest) -> bool {
+    let _one_write = lock_or_recover(&WRITING);
+    let planned = std::fs::read(path_in(dir, &manifest.session_id))
+        .ok()
+        .and_then(|file| serde_json::from_slice::<ManifestRecord>(&file).ok())
+        .is_some_and(|record| record.outcome == "planned");
+    planned && write_locked(dir, manifest, "planned", None, None).is_some()
+}
+
+/// Gives the batch `session_id` an outcome if it has none yet, and leaves the
+/// rest of its file as it is. Returns how many clips were still to be looked
+/// at: 0 when the batch has an outcome by now, or no file.
+pub(crate) fn end_planned_in(
+    dir: &Path,
+    session_id: &str,
+    outcome: &str,
+) -> std::io::Result<usize> {
+    let _one_write = lock_or_recover(&WRITING);
+    let file = match std::fs::read(path_in(dir, session_id)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        read => read?,
+    };
+    let mut record: serde_json::Value = serde_json::from_slice(&file)?;
+    if record["outcome"] != "planned" {
+        return Ok(0);
+    }
+    let clips = record["blocks"].as_array().map_or(0, Vec::len);
+    record["outcome"] = outcome.into();
+    record["written_at_unix"] = unix_now().into();
+    replace(dir, session_id, &record)?;
+    Ok(clips)
+}
+
+/// [`write_in`], for a caller that holds [`WRITING`].
+fn write_locked(
+    dir: &Path,
+    manifest: &CaptureManifest,
+    outcome: &str,
+    verified: Option<&[VerifiedBlock]>,
+    waiting: Option<&Waiting>,
+) -> Option<PathBuf> {
     let body = ManifestFile {
         session_id: &manifest.session_id,
         outcome,
@@ -139,35 +233,37 @@ pub(crate) fn write_in(
         project_path: manifest.project_path.as_deref(),
         settings: manifest.settings.as_ref(),
         verified,
+        waiting,
     };
-    let result = (|| -> std::io::Result<PathBuf> {
-        std::fs::create_dir_all(dir)?;
-        let path = dir.join(file_name(&manifest.session_id));
-        let tmp = path.with_extension("json.tmp");
-        let json = serde_json::to_vec_pretty(&body).map_err(std::io::Error::other)?;
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, &path)?;
-        Ok(path)
-    })();
-    match result {
-        Ok(path) => {
-            prune(dir, KEEP_MANIFESTS);
-            Some(path)
-        }
-        Err(e) => {
+    replace(dir, &manifest.session_id, &body)
+        .inspect_err(|e| {
             native::log_markdown(&crate::messages::batch::manifest_not_written(
                 dir.display(),
                 e,
             ));
-            None
-        }
-    }
+        })
+        .ok()
+}
+
+/// Puts `body` in place of the batch `session_id`'s file, whole or not at all,
+/// and clears away what the folder no longer needs.
+fn replace(dir: &Path, session_id: &str, body: &impl Serialize) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let path = path_in(dir, session_id);
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(body)?)?;
+    std::fs::rename(&tmp, &path)?;
+    prune(dir, KEEP_MANIFESTS);
+    crate::batch_owner::sweep(dir);
+    Ok(path)
 }
 
 /// A manifest file read back: its outcome and the batch it planned.
 #[derive(Deserialize)]
 struct ManifestRecord {
     outcome: String,
+    #[serde(default)]
+    waiting: Option<Waiting>,
     #[serde(flatten)]
     manifest: CaptureManifest,
 }
@@ -176,22 +272,50 @@ struct ManifestRecord {
 /// "planned", so Studio stopped watching it before it ended (#545). A file
 /// that does not parse is skipped; these are best-effort records.
 pub fn read_planned_in(dir: &Path) -> Vec<CaptureManifest> {
+    let planned = read_planned_and_waiting_in(dir);
+    planned.into_iter().map(|(manifest, _)| manifest).collect()
+}
+
+/// [`read_planned_in`], with what is kept of a batch whose clips wait for
+/// their drive.
+pub(crate) fn read_planned_and_waiting_in(dir: &Path) -> Vec<(CaptureManifest, Option<Waiting>)> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut planned: Vec<CaptureManifest> = entries
+    let mut planned: Vec<(CaptureManifest, Option<Waiting>)> = entries
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
         .filter_map(|p| serde_json::from_slice::<ManifestRecord>(&std::fs::read(p).ok()?).ok())
         .filter(|r| r.outcome == "planned")
-        .map(|r| r.manifest)
+        .map(|r| (r.manifest, r.waiting))
         .collect();
-    planned.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+    planned.sort_by(|(a, _), (b, _)| a.session_id.cmp(&b.session_id));
     planned
 }
 
+/// Whether a start can check the clips of a batch that never reached an
+/// outcome. One written before the highlight ids existed can't be mapped back
+/// to highlights; a Test Capture's never marks a highlight or feeds its take
+/// back (#2113).
+pub(crate) fn can_be_caught_up(manifest: &CaptureManifest) -> bool {
+    !manifest.streak_uids.is_empty()
+        && !manifest.blocks.is_empty()
+        && !crate::test_capture::is_test_session(&manifest.session_id)
+}
+
+/// Whether the manifest file `read` may hold clips still to be checked, now or
+/// once their drive is back. A file that can't be read just now may; one that
+/// does not parse holds none a start could read either.
+fn may_wait(read: std::io::Result<Vec<u8>>) -> bool {
+    let Ok(file) = read else { return true };
+    serde_json::from_slice::<ManifestRecord>(&file)
+        .is_ok_and(|record| record.outcome == "planned" && can_be_caught_up(&record.manifest))
+}
+
 /// Deletes all but the `keep` most recently modified `.json` files in `dir`.
+/// A batch whose clips are still to be checked stays: it isn't rewritten while
+/// they wait for a drive, so it grows old, and nothing else knows of them.
 fn prune(dir: &Path, keep: usize) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -205,7 +329,8 @@ fn prune(dir: &Path, keep: usize) {
         return;
     }
     files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    for (_, path) in files.into_iter().skip(keep) {
+    let old = files.into_iter().skip(keep).map(|(_, path)| path);
+    for path in old.filter(|path| !may_wait(std::fs::read(path))) {
         let _ = std::fs::remove_file(path);
     }
 }
@@ -227,6 +352,25 @@ mod tests {
             one_alone: false,
             project_path: None,
             settings: None,
+        }
+    }
+
+    fn block() -> native::patch::types::CaptureBlock {
+        native::patch::types::CaptureBlock {
+            demo_name: "a".into(),
+            block_index: 0,
+            drive_index: 0,
+            take_folder: "a_b0".into(),
+            take_key: "s/a_b0".into(),
+            source_streak_indices: vec![0],
+            start_tick: 0,
+            end_tick: 0,
+            record_start_tick: 0,
+            record_stop_tick: 0,
+            ramped_gaps: 0,
+            plan: None,
+            planned_bytes: None,
+            route_link: None,
         }
     }
 
@@ -370,5 +514,54 @@ mod tests {
             .collect();
         left.sort();
         assert_eq!(left, vec!["notes.txt", "s2.json", "s3.json"]);
+    }
+
+    /// A batch whose clips wait for an unplugged drive isn't rewritten, so 50
+    /// newer batches make it the oldest: its clips were then never checked.
+    #[test]
+    fn a_batch_whose_clips_wait_is_kept_however_old() {
+        let dir = Scratch::new("manifest_file_prune_planned");
+        let with_a_clip = |session_id: &str| CaptureManifest {
+            blocks: vec![block()],
+            streak_uids: vec!["a.dem#1#10#20".into()],
+            ..manifest(session_id)
+        };
+        let waiting = with_a_clip("s0_waiting");
+        write_waiting_in(&dir, &waiting, &Waiting::default(), &[]);
+        std::fs::write(dir.join("s1_broken.json"), b"{").unwrap();
+        // What no start ever settles would stay for good.
+        let test = with_a_clip("test_capture_1");
+        assert!(crate::test_capture::is_test_session(&test.session_id));
+        write_in(&dir, &test, "planned", None);
+        let no_clips = CaptureManifest {
+            blocks: Vec::new(),
+            ..with_a_clip("s1_no_clips")
+        };
+        write_in(&dir, &no_clips, "planned", None);
+        let no_ids = CaptureManifest {
+            streak_uids: Vec::new(),
+            ..with_a_clip("s1_no_ids")
+        };
+        write_in(&dir, &no_ids, "planned", None);
+        for name in ["s2", "s3", "s4"] {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            write_in(&dir, &manifest(name), "complete", None);
+        }
+
+        prune(&dir, 2);
+
+        let mut left: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["s0_waiting.json", "s3.json", "s4.json"]);
+    }
+
+    #[test]
+    fn a_manifest_that_cannot_be_read_just_now_may_hold_waiting_clips() {
+        assert!(may_wait(Err(std::io::ErrorKind::PermissionDenied.into())));
+        assert!(!may_wait(Ok(b"{".to_vec())));
     }
 }

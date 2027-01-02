@@ -267,11 +267,16 @@ pub fn use_player_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
         // The slot's occupant may be about to change: what was walked so far
         // is theirs.
         crate::travel::settle(state, svc_update_user_info.index);
-        let fields = svc_update_user_info
-            .user_info
-            .to_str()
-            .map(|s| s.trim_matches(['\0', '\\']).split("\\").collect::<Vec<_>>())
-            .unwrap_or_default()
+        // A name from an old game's code page, or one the game cut at 31 bytes
+        // inside a letter, is not UTF-8: its odd bytes are replaced. Dropping
+        // the whole line would read as the player leaving.
+        let info = &svc_update_user_info.user_info.0;
+        let end = info.iter().position(|&b| b == 0).unwrap_or(info.len());
+        let text = String::from_utf8_lossy(&info[..end]);
+        let fields = text
+            .trim_matches('\\')
+            .split("\\")
+            .collect::<Vec<_>>()
             .as_chunks::<2>()
             .0
             .iter()
@@ -302,8 +307,9 @@ pub fn use_player_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
             return;
         }
 
-        let id = fields
-            .get("*sid")
+        // An old HLTV demo can say 0 for everyone, which names nobody (#2273).
+        let own_id = |key| fields.get(key).filter(|id| !matches!(**id, "" | "0"));
+        let id = own_id("*sid")
             .map(|s| s.to_string())
             .or_else(|| {
                 // When present, *fid still seems unique to players across demos. Can it be mapped
@@ -313,7 +319,7 @@ pub fn use_player_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
                 // ("117",     76561197960269100, "STEAM_0:0:1686"),  // Money-B
                 // ("100",     76561197960269104, "STEAM_0:0:1688"),  // scrd?
                 // ("2761379", 76561197960366973, "STEAM_0:1:50622"), // jdub
-                fields.get("*fid").map(|fid| format!("PLAYER_{fid}"))
+                own_id("*fid").map(|fid| format!("PLAYER_{fid}"))
             })
             .or_else(|| Some(format!("CONNECTION_{}", svc_update_user_info.id)))
             .map(PlayerGlobalId)
@@ -359,5 +365,85 @@ pub fn use_player_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
                 );
             player.needs_reconnect_sync = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids_of(user_infos: &[&str]) -> Vec<String> {
+        let mut state = AnalyzerState::default();
+        for (slot, user_info) in (0u8..).zip(user_infos) {
+            let message = EngineMessage::SvcUpdateUserInfo(dem::types::SvcUpdateUserInfo {
+                index: slot,
+                id: u32::from(slot) + 40,
+                user_info: dem::types::ByteString(format!("{user_info}\0").into_bytes()),
+                cd_key_hash: dem::types::ByteString(vec![0; 16]),
+            });
+            use_player_updates(&mut state, &AnalyzerEvent::EngineMessage(&message));
+        }
+        state.players.iter().map(|p| p.id.0.clone()).collect()
+    }
+
+    /// #2273: an old HLTV demo gives every player a `*fid` of 0, and two of
+    /// them were one player with both their kills. A `*sid` of 0 names nobody
+    /// either.
+    #[test]
+    fn players_whose_fid_or_sid_is_0_are_told_apart() {
+        assert_eq!(
+            ids_of(&[
+                "\\name\\a\\*fid\\0",
+                "\\name\\b\\*fid\\0",
+                "\\name\\c\\*fid\\93",
+                "\\name\\d\\*sid\\0",
+                "\\name\\e\\*sid\\0\\*fid\\100",
+                "\\name\\f\\*sid\\76561197960269086\\*fid\\0",
+            ]),
+            [
+                "CONNECTION_40",
+                "CONNECTION_41",
+                "PLAYER_93",
+                "CONNECTION_43",
+                "PLAYER_100",
+                "76561197960269086"
+            ]
+        );
+    }
+
+    fn user_info(state: &mut AnalyzerState, slot: u8, id: u32, user_info: &[u8]) {
+        let message = EngineMessage::SvcUpdateUserInfo(dem::types::SvcUpdateUserInfo {
+            index: slot,
+            id,
+            user_info: dem::types::ByteString([user_info, b"\0"].concat()),
+            cd_key_hash: dem::types::ByteString(vec![0; 16]),
+        });
+        use_player_updates(state, &AnalyzerEvent::EngineMessage(&message));
+    }
+
+    /// A name typed in an old game's code page, or one the game cut at its
+    /// 31 bytes inside a letter, is no UTF-8. The player is still in the game.
+    #[test]
+    fn a_player_whose_name_is_not_utf8_is_still_connected_under_their_own_id() {
+        let mut state = AnalyzerState::default();
+        let renamed = b"\\name\\Andr\xe9\\*sid\\76561197960269086\\team\\axis";
+        user_info(
+            &mut state,
+            3,
+            40,
+            b"\\name\\Andre\\*sid\\76561197960269086\\team\\axis",
+        );
+        user_info(&mut state, 3, 40, renamed);
+        user_info(&mut state, 3, 40, renamed);
+        let [player] = state.players.as_slice() else {
+            panic!("{:?}", state.players);
+        };
+        assert_eq!(player.id.0, "76561197960269086");
+        assert_eq!(player.name, "Andr\u{fffd}");
+        assert_eq!(player.team, Some(Team::Axis));
+        assert!(matches!(
+            player.connection,
+            Connection::Connected { client_id: 3 }
+        ));
     }
 }

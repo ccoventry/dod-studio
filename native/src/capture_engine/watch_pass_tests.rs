@@ -132,6 +132,7 @@ impl Rig {
                 hook_runs_batch: false,
                 clip_waits: ClipWaits::Planned(&self.no_lengths),
                 reuse_game: None,
+                keep_game_behind: true,
                 marker_rx: &self.marker_rx,
                 log_path: &self.log_path,
                 log_len_before_launch: 0,
@@ -901,6 +902,7 @@ fn news_before_the_first_marker_leaves_the_never_started_check_on() {
         "[dod-studio] KILLFEED_LAYOUT\teven",
         "[dod-studio] DEMO_DAMAGED\t\tmessage_too_big",
         "[dod-studio] DEMO_ENTITY_LIMIT\t12.00\tentity_limit\tC:\\x y\\a.dem",
+        "[dod-studio] DEMO_FORCED_HLTV\t336.53\tillegible_message\tC:\\x y\\a.dem",
         "[dod-studio] REVIEW_END\tstopped",
         "[dod-studio] REVIEW\tC:/d/a.dem\t4\tyes\t1\t2",
     ] {
@@ -1113,8 +1115,10 @@ fn a_patched_demo_reported_ended_inside_a_clip_is_not_waited_for() {
         }
     };
     let damaged = || piped("[dod-studio] DEMO_DAMAGED\t61.50\tmessage_too_big\ta.dem");
+    let forced = || piped("[dod-studio] DEMO_FORCED_HLTV\t336.53\tillegible_message\ta.dem");
     let hour = ClipWaits::Each(Duration::from_secs(3600));
     for (ends, says) in [
+        (vec![engine(), forced()], "couldn't read the recording"),
         (vec![damaged()], "a demo is damaged"),
         (vec![engine(), damaged()], "a demo is damaged"),
         (vec![damaged(), engine()], "a demo is damaged"),
@@ -1512,10 +1516,11 @@ fn obs_gone_leaves_a_borrowed_game_open_and_closes_a_launched_one() {
     let mut watch = rig.watch(true, &procs);
     watch.io.reuse_game = Some(OURS.pid);
     watch.game = BatchGame::new(Vec::new(), Some(OURS.pid));
-    watch.obs_session = Some(crate::obs::ObsSession::lost_for_tests());
+    watch.obs_session = Some(crate::obs::ObsSession::lost_for_tests(false));
     assert!(watch.pass().is_break());
     let reason = watch.failure_reason.clone().unwrap_or_default();
     assert!(reason.contains("lost contact with OBS"), "{reason}");
+    assert!(!reason.contains("still be recording"), "{reason}");
     assert!(procs.m().killed.is_empty(), "the borrowed game was closed");
     assert_eq!(procs.m().games, [OURS]);
     assert!(!watch.game_closed);
@@ -1524,8 +1529,10 @@ fn obs_gone_leaves_a_borrowed_game_open_and_closes_a_launched_one() {
     let procs = FakeProcesses::default();
     procs.set(&[THEIRS, OURS]);
     let mut watch = rig.watch(true, &procs);
-    watch.obs_session = Some(crate::obs::ObsSession::lost_for_tests());
+    watch.obs_session = Some(crate::obs::ObsSession::lost_for_tests(true));
     assert!(watch.pass().is_break());
+    let reason = watch.failure_reason.clone().unwrap_or_default();
+    assert!(reason.contains("OBS may still be recording"), "{reason}");
     assert_eq!(procs.m().killed, [OURS.pid]);
     assert_eq!(procs.m().games, [THEIRS]);
 }

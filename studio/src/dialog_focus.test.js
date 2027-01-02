@@ -94,7 +94,7 @@ const promptAt = (el) => (el.classList?.contains('over-question') ? '1110' : '10
 globalThis.getComputedStyle = (el) => ({ zIndex: el.zIndex ?? (el === confirmModal ? '1100' : promptAt(el)) });
 const { initThemedConfirm, isThemedConfirmOpen, themedConfirm } = await import('./themed_confirm.js');
 const { createProjectSession } = await import('./project_session.js');
-const { closeOnEscape, focusableFromCode, takeDialogFocus, returnDialogFocus } = await import('./dialog_focus.js');
+const { closeOnEscape, closeOnEscapeWhileOpen, focusableFromCode, takeDialogFocus, returnDialogFocus } = await import('./dialog_focus.js');
 initThemedConfirm();
 const session = createProjectSession({ getDemos: () => [] });
 
@@ -245,6 +245,16 @@ describe('the keyboard focus when a dialog closes', () => {
     }
   });
 
+  it('goes to the control drawn again in the prompt beneath, in place of the one that opened it (#2273)', () => {
+    session.requestUnsavedChangesConfirmation();
+    save.focus();
+    themedConfirm('Save a copy instead?', { returnTo: () => discard });
+    save.isConnected = false;
+    cancel.fire('click');
+    expect(document.activeElement).toBe(discard);
+    save.isConnected = true;
+  });
+
   it('is not sent to a control that has gone or is hidden', () => {
     for (const hide of [() => { pageButton.isConnected = false; }, () => { pageButton.style.display = 'none'; }]) {
       themedConfirm('Remove the demo?');
@@ -350,6 +360,21 @@ describe('Esc in a window with a Close button (#2273)', () => {
     esc({ repeat: true });
     esc({ defaultPrevented: true });
     expect(closed).toEqual([]);
+  });
+
+  it('is the key of a window made as it opens too, until it closes, and no window beneath hears it', () => {
+    const made = Object.assign(fakeElement({ box: fakeElement() }), { zIndex: '1001' });
+    document.querySelectorAll = () => [low, high, made];
+    const stop = closeOnEscapeWhileOpen(made, () => {
+      made.style.display = 'none';
+      closed.push('made');
+      stop();
+    });
+    const stopImmediatePropagation = vi.fn();
+    key('keydown', 'Escape', { stopImmediatePropagation });
+    expect(closed).toEqual(['made']);
+    expect(stopImmediatePropagation).toHaveBeenCalled();
+    expect(windowListeners).toEqual([]);
   });
 });
 
@@ -466,6 +491,17 @@ describe('the keyboard focus when what opened a dialog is disabled or gone', () 
     takeDialogFocus(list, use, { returnTo: () => [null, fallback] });
     close();
     expect(document.activeElement).toBe(fallback);
+  });
+
+  it("a question goes back to the button that asked, greyed out before it and enabled after the answer (#2608)", () => {
+    pageButton.disabled = true;
+    document.activeElement = document.body;
+    themedConfirm('Close it and start again?', { returnTo: () => pageButton });
+    cancel.fire('click');
+    document.activeElement = document.body;
+    pageButton.disabled = false;
+    vi.advanceTimersByTime(100);
+    expect(document.activeElement).toBe(pageButton);
   });
 
   it("goes to returnTo's first one on screen when the opener has gone", () => {

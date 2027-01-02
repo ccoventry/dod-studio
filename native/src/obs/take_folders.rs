@@ -23,6 +23,8 @@ pub struct TakeFolders {
     /// Where each demo's folders start in `folders`, in play order.
     demo_starts: Vec<usize>,
     next: usize,
+    /// The folder last handed out.
+    last: Option<usize>,
 }
 
 impl TakeFolders {
@@ -63,8 +65,8 @@ impl TakeFolders {
             MarkerKind::NextClip => marker
                 .next_clip_progress
                 .map(|(demo, of, clip, _)| (demo, of, clip)),
-            // The skip itself, not only the next demo's DEMO_START: a kill in
-            // a demo's first seconds puts its clip's trigger ahead of that.
+            // The skip itself, not only the next demo's DEMO_START: that one
+            // can be lost, and the next clip's trigger names no demo.
             MarkerKind::Other => skipped_demo(&marker.label).map(|(demo, of)| (demo + 1, of, 1)),
             _ => None,
         };
@@ -74,6 +76,41 @@ impl TakeFolders {
         if let Some(place) = place {
             self.next = self.next.max(place);
         }
+    }
+
+    /// Whether `marker` says that the demo of the clip last handed a folder
+    /// no longer plays: the hook skipped that very demo, or a later one is on.
+    /// A skip of a later one says nothing of it: the hook sends that at once,
+    /// ahead of a `STOP_RECORD` the engine has still to print. Nor does a skip
+    /// of an earlier one, which a pipe that connects late still delivers.
+    pub(super) fn says_demo_over(&self, marker: &Marker) -> bool {
+        let Some(playing) = self.last.map(|place| self.demo_of(place)) else {
+            return false;
+        };
+        let ours = |of: u32| of as usize == self.demo_starts.len();
+        match marker.kind {
+            MarkerKind::DemoStart => marker
+                .demo_progress
+                .is_some_and(|(demo, of, _)| ours(of) && demo as usize > playing),
+            MarkerKind::NextClip => marker
+                .next_clip_progress
+                .is_some_and(|(demo, of, ..)| ours(of) && demo as usize > playing),
+            MarkerKind::Other => skipped_demo(&marker.label)
+                .is_some_and(|(demo, of)| ours(of) && demo as usize == playing),
+            _ => false,
+        }
+    }
+
+    /// Whether the next clip is of another demo than the one last handed a
+    /// folder.
+    pub(super) fn next_is_in_another_demo(&self) -> bool {
+        self.last
+            .is_some_and(|last| self.demo_of(last) != self.demo_of(self.next))
+    }
+
+    /// The demo, 1-based as the markers count them, of the clip at `place`.
+    fn demo_of(&self, place: usize) -> usize {
+        self.demo_starts.partition_point(|&start| start <= place)
     }
 
     /// The place of a demo's clip, both 1-based as the markers count them.
@@ -89,6 +126,7 @@ impl TakeFolders {
     /// folders already handed out or passed over when none is left.
     pub(crate) fn take_next(&mut self) -> Result<PathBuf, usize> {
         let folder = self.folders.get(self.next).cloned().ok_or(self.next)?;
+        self.last = Some(self.next);
         self.next += 1;
         Ok(folder)
     }

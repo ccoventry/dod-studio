@@ -212,7 +212,7 @@
                 </label>
                 <button id="clear-untracked-btn" disabled data-str="WORKSPACE.CLEAR_UNTRACKED_BUTTON" data-str-title="WORKSPACE.CLEAR_UNTRACKED_TITLE">Clear Untracked</button>
                 <button id="clear-selected-btn" disabled data-str="WORKSPACE.CLEAR_SELECTED_BUTTON" data-str-title="WORKSPACE.CLEAR_SELECTED_TITLE_DEFAULT">Clear Selected</button>
-                <button id="clear-all-btn" disabled style="color: var(--danger-hot); border-color: var(--danger-hot);" data-str="WORKSPACE.CLEAR_ALL_BUTTON" data-str-title="WORKSPACE.CLEAR_ALL_TITLE_TOOLTIP">Clear All</button>
+                <button id="clear-all-btn" disabled class="danger-btn" data-str="WORKSPACE.CLEAR_ALL_BUTTON" data-str-title="WORKSPACE.CLEAR_ALL_TITLE_TOOLTIP">Clear All</button>
                 <!-- #845: the picked players get a line of their own under the
                      toolbar, so adding one never moves the lists. -->
                 <span id="review-hltv-chips" class="review-hltv-chips review-hltv-chips-row" hidden></span>
@@ -420,7 +420,7 @@
               </div>
             </div>
 
-            <!-- Tab Content: Output Format — what the recorded video IS.
+            <!-- Tab Content: Output Format — what the captured video IS.
                  Resolution and FPS live together because they are the two
                  halves of that, they are multiplied together in the disk
                  estimator, and both become `mirv_movie_*` init commands.
@@ -520,7 +520,7 @@
               <div id="obs-settings-group" style="display: none;">
                 <h4 data-str="CAPTURE_CONFIG.OBS_SECTION_TITLE">OBS Connection</h4>
                 <p class="setting-hint" data-str="CAPTURE_CONFIG.OBS_PROVISION_HINT">
-                  DoD Studio records with its own OBS profile and scene ([DoD-Studio]), with your desktop sound and mic muted, then puts your own setup back.
+                  DoD Studio captures with its own OBS profile and scene ([DoD-Studio]), with your desktop sound, mic and any sound you put into that scene muted, then puts your own setup back.
                 </p>
                 <!-- Spawn-and-forget, same as the standalone "Launch Game
                      (HLAE)" button — no lifecycle tracking, since OBS is
@@ -780,7 +780,7 @@
             <div id="tab-drive-overrides" class="config-tab-content" style="display: none;">
               <p style="font-size: 12px; color: var(--text-muted); margin: 0 0 8px;" data-str="CAPTURE_CONFIG.DESTINATIONS_HELP_TEXT">Captures are written here, and Render Studio scans these same locations for takes to render.</p>
               <div class="input-row">
-                <input type="text" id="drive-path-input" data-str-placeholder="CAPTURE_CONFIG.OUTPUT_DIR_PLACEHOLDER" placeholder="Capture output directory path..." style="flex: 1;" />
+                <input type="text" id="drive-path-input" data-str-placeholder="CAPTURE_CONFIG.OUTPUT_DIR_PLACEHOLDER" placeholder="Capture output folder path..." style="flex: 1;" />
                 <button id="add-drive-btn" data-str="CAPTURE_CONFIG.ADD_FOLDER_BUTTON">Add Folder</button>
                 <button id="browse-drive-btn" data-str="CAPTURE_CONFIG.BROWSE_BUTTON">Browse</button>
               </div>
@@ -884,7 +884,7 @@
 
               <!-- JIT multi-drive export pool — first drive with 20GB+ free wins per job. -->
               <div class="input-row" style="margin-top: 6px;">
-                <input type="text" id="render-export-dir-input" data-str-placeholder="RENDER.EXPORT_DIR_PLACEHOLDER" placeholder="Add export drive/folder..." style="flex: 1;" />
+                <input type="text" id="render-export-dir-input" data-str-placeholder="RENDER.EXPORT_DIR_PLACEHOLDER" placeholder="Add export folder..." style="flex: 1;" />
                 <button id="add-render-export-dir-btn" data-str="RENDER.ADD_FOLDER_BUTTON">Add Folder</button>
                 <button id="browse-render-export-btn" data-str="RENDER.BROWSE_BUTTON">Browse</button>
               </div>
@@ -1299,10 +1299,10 @@
               <div class="row-inputs">
                 <button id="audit-prefer-folder-btn" disabled data-str="AUDITOR.PREFER_FOLDER_BUTTON" data-str-title="AUDITOR.PREFER_FOLDER_TITLE">Keep copies already in a folder…</button>
                 <button id="open-recycle-bin-btn" data-str="AUDITOR.OPEN_RECYCLE_BIN_BUTTON" data-str-title="AUDITOR.OPEN_RECYCLE_BIN_TITLE">Open Recycle Bin</button>
-                <button id="delete-selected-audits-btn" style="color: var(--danger-hot); border-color: var(--danger-hot);" disabled data-str="AUDITOR.DELETE_SELECTED_BUTTON">Move to Recycle Bin</button>
+                <button id="delete-selected-audits-btn" class="danger-btn" disabled data-str="AUDITOR.DELETE_SELECTED_BUTTON">Move to Recycle Bin</button>
                 <!-- Hidden for 0.2.0, so every delete can be put back from the
                      Recycle Bin; remove `hidden` to offer it again. -->
-                <button id="delete-permanent-audits-btn" hidden style="color: var(--danger-hot); border-color: var(--danger-hot);" disabled data-str="AUDITOR.DELETE_PERMANENT_BUTTON">Delete Permanently…</button>
+                <button id="delete-permanent-audits-btn" hidden class="danger-btn" disabled data-str="AUDITOR.DELETE_PERMANENT_BUTTON">Delete Permanently…</button>
               </div>
             </div>
             <!-- The app's table style; the list grows with the window, like the
@@ -2213,7 +2213,7 @@
         <p id="clear-all-target"></p>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; flex-wrap: wrap;">
           <button id="clear-all-save-first-btn" class="primary-btn" data-str="CLEAR_ALL_MODAL.SAVE_SESSION_FIRST_BUTTON">Save Session First</button>
-          <button id="clear-all-confirm-btn" style="color: var(--danger-hot); border-color: var(--danger-hot);" data-str="CLEAR_ALL_MODAL.CLEAR_ANYWAY_DEFAULT">Clear Anyway</button>
+          <button id="clear-all-confirm-btn" class="danger-btn" data-str="CLEAR_ALL_MODAL.CLEAR_ANYWAY_DEFAULT">Clear Anyway</button>
           <button id="clear-all-cancel-btn" data-str="CLEAR_ALL_MODAL.CANCEL_BUTTON">Cancel</button>
         </div>
       </div>
@@ -2229,7 +2229,7 @@
         <p id="unsaved-changes-target"></p>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; flex-wrap: wrap;">
           <button id="unsaved-changes-save-btn" class="primary-btn" data-str="UNSAVED_CHANGES_MODAL.SAVE_BUTTON">Save & Close</button>
-          <button id="unsaved-changes-discard-btn" style="color: var(--danger-hot); border-color: var(--danger-hot);" data-str="UNSAVED_CHANGES_MODAL.DISCARD_BUTTON">Close Without Saving</button>
+          <button id="unsaved-changes-discard-btn" class="danger-btn" data-str="UNSAVED_CHANGES_MODAL.DISCARD_BUTTON">Close Without Saving</button>
           <button id="unsaved-changes-cancel-btn" data-str="UNSAVED_CHANGES_MODAL.CANCEL_BUTTON">Cancel</button>
         </div>
       </div>
@@ -2239,8 +2239,8 @@
          session; rescan_recent.js. Before #themed-confirm-modal, so a prompt
          the queue's scan shows mid-run (identical copies) opens over it. -->
     <div id="rescan-recent-modal" class="modal" style="display: none;">
-      <div class="modal-content rescan-recent-content">
-        <h2 data-str="RESCAN_RECENT.TITLE">Rescan recent sessions</h2>
+      <div class="modal-content rescan-recent-content" role="dialog" aria-modal="true" aria-labelledby="rescan-recent-title">
+        <h2 id="rescan-recent-title" data-str="RESCAN_RECENT.TITLE">Rescan recent sessions</h2>
         <p id="rescan-recent-message"></p>
         <ul id="rescan-recent-list" class="rescan-recent-list"></ul>
         <p id="rescan-recent-total" class="rescan-recent-total"></p>
@@ -2451,8 +2451,8 @@
          with the name clip names use for it. Filled by teams_pane.js; the
          names and merges are saved in the project file. -->
     <div id="teams-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 640px; padding: 20px;">
-        <h2 data-str="TEAMS.TITLE">Teams</h2>
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="teams-title" style="max-width: 640px; padding: 20px;">
+        <h2 id="teams-title" data-str="TEAMS.TITLE">Teams</h2>
         <p class="status-text" data-str="TEAMS.INTRO"></p>
         <div id="teams-unread-row" class="teams-unread-row" hidden>
           <span id="teams-unread-note"></span>
@@ -2677,7 +2677,7 @@
          launch or when a required path is missing, and from Help > Setup….
          The step's content is drawn by the module; only the frame is here. -->
     <div id="setup-modal" class="modal" style="display: none;">
-      <div class="modal-content setup-modal-content" role="dialog" aria-labelledby="setup-step-title">
+      <div class="modal-content setup-modal-content" role="dialog" aria-modal="true" aria-labelledby="setup-step-title">
         <div class="setup-header">
           <ol id="setup-steps" class="setup-steps"></ol>
           <h2 id="setup-step-title"></h2>

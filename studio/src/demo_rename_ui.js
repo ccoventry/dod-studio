@@ -20,7 +20,7 @@ import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import { onUseAsChange } from './player_alias.js';
 import { setAuditorFooter } from './auditor_footer.js';
-import { fileNameOf } from './path_display.js';
+import { fileNameOf, pathKey } from './path_display.js';
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -55,6 +55,14 @@ let listing = false;
 // Whether List Demos has run, so an empty table says "no demos" rather than
 // how to start.
 let listedOnce = false;
+// The Target Folder the listed demos are in.
+let listedFolder = '';
+// Whether that list was cancelled, so it holds part of the folder.
+let partial = false;
+// Why the last Rename or Undo left a demo as it is, by its path: `{ error, to,
+// asked }`: `to` the name refused, `asked` what a new name was made from
+// (`templateKeys`), none for an Undo.
+let failures = new Map();
 let cancelRequested = false;
 let busy = false;
 let getProjectTeams = () => null;
@@ -101,11 +109,14 @@ async function runRenames(kind, count, run, toast) {
   const started = Date.now();
   showRenameProgress(null);
   let doneLine = '';
+  const asked = kind === 'undo' ? null : templateKeys();
   try {
     const outcome = await run();
     doneLine = renameDoneLine(kind, outcome, durationTextMs(Date.now() - started));
+    failures = new Map(outcome.failed.map((f) => [pathKey(f.from), { error: f.error, to: fileNameOf(f.to), asked }]));
     followRenames(outcome.renamed);
     if (outcome.renamed.length) showToast(toast(outcome.renamed.length), 'success');
+    if (outcome.without_undo) showToast(STRINGS.DEMO_RENAME.noUndo(outcome.without_undo, outcome.renamed.length), 'warning', 10000);
     reportFailures(outcome.failed);
     reportGivenUp(outcome.given_up ?? []);
   } catch {
@@ -115,6 +126,7 @@ async function runRenames(kind, count, run, toast) {
     hideBar($('#rename-progress'));
     busy = false;
     refresh();
+    forgetOtherFolder();
     if (doneLine) setStatus(doneLine);
     refreshUndo();
   }
@@ -191,8 +203,28 @@ function statusNote(row) {
     case 'skipped': return D.STATUS_SKIPPED;
     case 'unreadable': return D.statusUnreadable(row.error);
     case 'template': return D.STATUS_TEMPLATE;
+    case 'partial': return D.STATUS_PARTIAL;
+    case 'toolong': return D.STATUS_TOO_LONG;
     default: return '';
   }
+}
+
+/** What each demo type's new names are made from. */
+function templateKeys() {
+  const { pov, hltv, lowercase } = getDemoRenameTemplates();
+  return { pov: `${lowercase} ${pov}`, hltv: `${lowercase} ${hltv}` };
+}
+
+/** Why the last Rename or Undo left `row`'s demo, until another name is asked
+ *  for; '' for none. Not told by the name itself: the rest of the batch can
+ *  free a better one for the demo. */
+function failureNote(row) {
+  const failed = failures.get(pathKey(row.path));
+  if (!failed) return '';
+  if (failed.asked === null) return STRINGS.DEMO_RENAME.notPutBack(failed.error);
+  if (failed.asked[row.demoType] !== templateKeys()[row.demoType]) return '';
+  return row.to === failed.to || row.to === row.from
+    ? STRINGS.DEMO_RENAME.keptItsName(failed.error) : STRINGS.DEMO_RENAME.notRenamedTo(failed.to, failed.error);
 }
 
 function renderTable() {
@@ -236,6 +268,17 @@ function renderTable() {
       next.classList.add('rename-numbered');
       next.title = STRINGS.DEMO_RENAME.NUMBERED_TITLE;
     }
+    if (row.scoreBefore && renamed) {
+      next.textContent += ' *';
+      next.title = [row.numbered ? STRINGS.DEMO_RENAME.NUMBERED_TITLE : '', STRINGS.DEMO_RENAME.SCORE_BEFORE_TITLE].join(' ').trim();
+    }
+    const failed = failureNote(row);
+    if (failed) {
+      const why = document.createElement('div');
+      why.className = 'rename-note';
+      why.textContent = failed;
+      next.append(why);
+    }
     const type = cell('', 'rename-center');
     const chip = document.createElement('span');
     chip.className = `rename-type rename-type-${row.demoType.toLowerCase()}`;
@@ -275,6 +318,7 @@ function refresh() {
     lowercase: templates.lowercase,
     projectTeams: getProjectTeams(),
     selected,
+    partial,
   });
   renderChips();
   renderTable();
@@ -289,7 +333,7 @@ async function refreshUndo() {
   const batch = await demoRenameUndoable();
   btn.disabled = busy || !batch;
   btn.title = batch
-    ? STRINGS.DEMO_RENAME.undoTitle(batch.count, new Date(batch.created_unix_secs * 1000).toLocaleString())
+    ? STRINGS.DEMO_RENAME.undoTitle(batch.count, batch.folders ?? [], new Date(batch.created_unix_secs * 1000).toLocaleString())
     : STRINGS.DEMO_RENAME.NOTHING_TO_UNDO;
 }
 
@@ -301,24 +345,49 @@ async function listDemos() {
   }
   listing = true;
   facts = [];
+  failures = new Map();
+  partial = false;
+  listedFolder = folder;
   refresh();
   showListProgress(null);
   let cancelled = false;
+  let failed = false;
   try {
     facts = await demoRenameList(folder);
     cancelled = cancelRequested;
   } catch {
     // ipc_bridge already said why.
     facts = [];
+    failed = true;
   } finally {
     listing = false;
     cancelRequested = false;
     hideListProgress();
   }
+  partial = cancelled;
   selected = new Set(facts.map((f) => f.path));
-  listedOnce = true;
+  listedOnce = !failed;
   refresh();
+  if (failed) showNoList();
   if (cancelled) setStatus(STRINGS.DEMO_RENAME.CANCELLED);
+  forgetOtherFolder();
+}
+
+/** Empties the list once the Target Folder is another one: the page showed
+ *  the new folder over the old one's demos, and Rename renamed those. */
+function forgetOtherFolder() {
+  if (listing || busy || !listedOnce || $('#audit-target-folder-input')?.value?.trim() === listedFolder) return;
+  facts = [];
+  selected = new Set();
+  failures = new Map();
+  listedOnce = false;
+  refresh();
+  showNoList();
+}
+
+function showNoList() {
+  setStatus('');
+  setAuditorFooter('rename', STRINGS.DEMO_RENAME.footer(0, 0));
 }
 
 function showListed() {
@@ -328,15 +397,18 @@ function showListed() {
 }
 
 /** Points each listed demo at its new path, so the preview stays right
- *  without reading the folder again. */
+ *  without reading the folder again. Its folder stays as it was listed: an
+ *  older batch can spell it another way, and the plan would take it for a
+ *  second folder with its own free names. */
 function followRenames(renamed) {
-  const byOld = new Map(renamed.map((r) => [r.from, r.to]));
+  const byOld = new Map(renamed.map((r) => [pathKey(r.from), r.to]));
   facts = facts.map((f) => {
-    const to = byOld.get(f.path);
+    const to = byOld.get(pathKey(f.path));
     if (!to) return f;
     const fileName = fileNameOf(to);
-    if (selected.delete(f.path)) selected.add(to);
-    return { ...f, path: to, file_name: fileName };
+    const path = f.path.slice(0, f.path.length - f.file_name.length) + fileName;
+    if (selected.delete(f.path)) selected.add(path);
+    return { ...f, path, file_name: fileName };
   });
 }
 
@@ -357,7 +429,7 @@ function reportGivenUp(givenUp) {
 async function applyRenames() {
   const pairs = renamePairs(rows);
   if (!pairs.length) return;
-  const ok = await themedConfirm(STRINGS.DEMO_RENAME.CONFIRM_MESSAGE, {
+  const ok = await themedConfirm(STRINGS.DEMO_RENAME.confirmMessage(listedFolder), {
     title: STRINGS.DEMO_RENAME.confirmTitle(pairs.length),
     confirmLabel: STRINGS.DEMO_RENAME.CONFIRM_OK,
   });
@@ -410,6 +482,7 @@ export function initDemoRenamePane({ projectTeams, onChange } = {}) {
     refresh();
   });
   $('#rename-list-btn')?.addEventListener('click', listDemos);
+  $('#audit-target-folder-input')?.addEventListener('input', forgetOtherFolder);
   $('#rename-cancel-btn')?.addEventListener('click', () => {
     cancelRequested = true;
     demoRenameCancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add

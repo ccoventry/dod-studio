@@ -9,7 +9,7 @@ import { test, expect } from './fixtures.js';
 // native::demo_rename::DemoFacts, as serde sends it.
 const MODIFIED = new Date(2026, 8, 28, 12).getTime() / 1000;
 const facts = (fileName, extra = {}) => ({
-  path: `C:\\demos\\${fileName}`, file_name: fileName, map: 'dod_anzio', modified_unix_secs: MODIFIED,
+  path: `C:\\demos\\${fileName}`, file_name: fileName, map: 'dod_anzio', modified_unix_secs: MODIFIED, size_bytes: 9,
   demo_type: 'pov', name: 'krod', kills: 31, deaths: 12, side: 'Axis',
   teams: [{ side: 'Allies', tag: 'dicE' }, { side: 'Axis', tag: 'gskiLL' }], error: null, ...extra,
 });
@@ -54,6 +54,18 @@ test('List Demos previews each type from its own template', async ({ page }) => 
   await expect(page.locator('#rename-status')).toHaveText('3 demos, 2 to rename.');
   await expect(page.locator('#rename-apply-btn')).toHaveText('Rename 2 Demos');
   await expect(page.locator('#rename-apply-btn')).toBeEnabled();
+});
+
+test('a folder that cannot be listed is not called a failed rename', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.demo_rename_list = () => Promise.reject('C:\\demos is not a folder');
+  });
+  await page.click('#rename-list-btn');
+  await expect(page.locator('#toast-container')).toContainText('Listing demos failed: C:\\demos is not a folder');
+  // Nor an empty folder (#2273).
+  await expect(page.locator('#rename-status')).toHaveText('');
+  await expect(page.locator('#rename-body td')).toHaveText('Choose a Target Folder above and click List Demos.');
 });
 
 test('unticking a demo, or a template with errors, keeps it out', async ({ page }) => {
@@ -137,12 +149,13 @@ test('Rename confirms, sends only the renames, follows them, and Undo puts them 
   await page.click('#rename-list-btn');
   await page.click('#rename-apply-btn');
   await expect(page.locator('#themed-confirm-title')).toHaveText('Rename 2 demos?');
+  await expect(page.locator('#themed-confirm-message')).toContainText('They are in C:\\demos.');
   await page.click('#themed-confirm-ok-btn');
 
   const sent = await page.evaluate(() => window.__mockInvocations.find((c) => c.cmd === 'demo_rename_apply').args.renames);
   expect(sent).toEqual([
-    { from: 'C:\\demos\\pov1.dem', to: 'C:\\demos\\krod_31k_v_dicE_anzio.dem' },
-    { from: 'C:\\demos\\hltv1.dem', to: 'C:\\demos\\dicE_v_gskiLL_anzio_2026-09-28.dem' },
+    { from: 'C:\\demos\\pov1.dem', to: 'C:\\demos\\krod_31k_v_dicE_anzio.dem', size_bytes: 9, modified_unix_secs: MODIFIED },
+    { from: 'C:\\demos\\hltv1.dem', to: 'C:\\demos\\dicE_v_gskiLL_anzio_2026-09-28.dem', size_bytes: 9, modified_unix_secs: MODIFIED },
   ]);
   // The list now holds the new names, which the templates already give.
   await expect(page.locator('#rename-body tr td:nth-child(2)')).toHaveText(
@@ -158,9 +171,9 @@ test('Rename confirms, sends only the renames, follows them, and Undo puts them 
 });
 
 test('Undo is ready at start when an earlier batch can be put back', async ({ page }) => {
-  await loadHarness(page, { undoable: { log: 'x', count: 4, created_unix_secs: MODIFIED } });
+  await loadHarness(page, { undoable: { log: 'x', count: 4, created_unix_secs: MODIFIED, folders: ['C:\\demos'] } });
   await expect(page.locator('#rename-undo-btn')).toBeEnabled();
-  await expect(page.locator('#rename-undo-btn')).toHaveAttribute('title', /Put back the 4 demos renamed/);
+  await expect(page.locator('#rename-undo-btn')).toHaveAttribute('title', /Put back the 4 demos in C:\\demos renamed/);
 });
 
 test('List Demos shows a bar from the first moment, counting cached demos first', async ({ page }) => {
@@ -224,4 +237,115 @@ test('Rename and Undo count the files on a bar, and end with how many and how lo
   await page.evaluate(() => window.__finishUndo());
   await expect(page.locator('#rename-status')).toHaveText(/^Put back 1 demo in \d+\.\d s\.$/);
   await expect(bar).toHaveJSProperty('hidden', true);
+});
+
+test('another Target Folder empties the list, which was of the folder before it', async ({ page }) => {
+  await loadHarness(page);
+  await page.click('#rename-list-btn');
+  await expect(page.locator('#rename-apply-btn')).toBeEnabled();
+  await page.fill('#audit-target-folder-input', 'E:\\new');
+  await expect(page.locator('#rename-body td')).toHaveText('Choose a Target Folder above and click List Demos.');
+  await expect(page.locator('#rename-apply-btn')).toBeDisabled();
+});
+
+test('a demo that kept its name says why on its row, and a Rename without an Undo says so', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.demo_rename_apply = ({ renames }) => ({
+      renamed: [renames[1]], failed: [{ from: renames[0].from, to: renames[0].to, error: 'the file changed since it was listed' }], log: null, without_undo: 1,
+    });
+  });
+  await page.click('#rename-list-btn');
+  await page.click('#rename-apply-btn');
+  await page.click('#themed-confirm-ok-btn');
+  await expect(newNames(page).nth(0)).toContainText('kept its name: the file changed since it was listed');
+  await expect(page.locator('#rename-status')).toContainText("These can't be undone: the list of their old names couldn't be saved.");
+  // Another new name: the reason was about the one before.
+  await page.fill('#rename-pov-template', '{map}');
+  await expect(newNames(page).nth(0)).toHaveText('anzio.dem');
+});
+
+test('the reason stays when the rest of the batch frees a better name for the demo', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate((list) => {
+    window.__mockInvokeHandlers.demo_rename_list = () => list;
+    window.__mockInvokeHandlers.demo_rename_apply = ({ renames }) => ({
+      renamed: [renames[1]], failed: [{ ...renames[0], error: 'a file with the new name is already there' }], log: 'l', without_undo: 0,
+    });
+  }, [facts('a.dem'), facts('krod.dem', { name: 'other' })]);
+  await page.fill('#rename-pov-template', '{name}');
+  await page.click('#rename-list-btn');
+  await expect(newNames(page).nth(0)).toContainText('krod_2.dem');
+  await page.click('#rename-apply-btn');
+  await page.click('#themed-confirm-ok-btn');
+  await expect(newNames(page).nth(0)).toContainText('krod.dem');
+  // The file in the way is not at the name the row plans now.
+  await expect(newNames(page).nth(0)).toContainText('not renamed to krod_2.dem: a file with the new name is already there');
+  // Another type's template changes nothing of it.
+  await page.fill('#rename-hltv-template', '{map}');
+  await expect(newNames(page).nth(0)).toContainText('not renamed to krod_2.dem');
+});
+
+test('a cancelled list gives no match numbers, also once {match} is typed after it', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate((list) => {
+    window.__mockInvokeHandlers.demo_rename_cancel = () => null;
+    window.__mockInvokeHandlers.demo_rename_list = () => new Promise((resolve) => { window.__finishList = () => resolve(list); });
+  }, FACTS);
+  await page.click('#rename-list-btn');
+  await page.click('#rename-cancel-btn');
+  await page.evaluate(() => window.__finishList());
+  await expect(page.locator('#rename-status')).toHaveText('Stopped. The demos read so far are listed.');
+  await expect(page.locator('#rename-apply-btn')).toBeEnabled();
+  await page.fill('#rename-pov-template', '{match}_{name}');
+  await page.fill('#rename-hltv-template', '{match}_{map}');
+  await expect(newNames(page).nth(0)).toHaveText('{match} and {half} need the whole folder: click List Demos and let it finish');
+  await expect(page.locator('#rename-apply-btn')).toBeDisabled();
+});
+
+test('the last line of a Rename stays when the folder changed meanwhile', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.demo_rename_apply = ({ renames }) => new Promise((resolve) => {
+      window.__finishRename = () => resolve({ renamed: renames, failed: [], log: null, without_undo: renames.length });
+    });
+  });
+  await page.click('#rename-list-btn');
+  await page.click('#rename-apply-btn');
+  await page.click('#themed-confirm-ok-btn');
+  await page.fill('#audit-target-folder-input', 'E:\\new');
+  await page.evaluate(() => window.__finishRename());
+  await expect(page.locator('#rename-status')).toContainText("These can't be undone");
+  await expect(page.locator('#rename-body td')).toHaveText('Choose a Target Folder above and click List Demos.');
+});
+
+test('a demo an Undo could not put back says why, and names the file in the way', async ({ page }) => {
+  await loadHarness(page, { undoable: { log: 'l', count: 1, created_unix_secs: 1 } });
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.demo_rename_undo = () => ({
+      renamed: [], failed: [{ from: 'C:\\demos\\pov1.dem', to: 'C:\\demos\\old.dem', error: 'a file named old.dem is there now' }], log: 'l', without_undo: 0,
+    });
+  });
+  await page.click('#rename-list-btn');
+  await page.click('#rename-undo-btn');
+  await expect(newNames(page).nth(0)).toContainText('not put back: a file named old.dem is there now');
+});
+
+test('an Undo of an older batch, logged with the other slashes, still reaches its row', async ({ page }) => {
+  await loadHarness(page, { undoable: { log: 'l', count: 2, created_unix_secs: 1 } });
+  await page.evaluate((list) => {
+    window.__mockInvokeHandlers.demo_rename_list = () => list;
+    window.__mockInvokeHandlers.demo_rename_undo = () => ({
+      renamed: [{ from: 'C:/demos\\a_new.dem', to: 'C:/demos\\a_old.dem' }],
+      failed: [{ from: 'C:/demos\\b_new.dem', to: 'C:/demos\\b_old.dem', error: 'in use' }],
+      log: 'l', without_undo: 0, given_up: [],
+    });
+  }, [facts('a_new.dem'), facts('b_new.dem')]);
+  await page.click('#rename-list-btn');
+  await page.click('#rename-undo-btn');
+  await expect(page.locator('#rename-body tr td:nth-child(2)')).toHaveText(['a_old.dem', 'b_new.dem']);
+  await expect(newNames(page).nth(1)).toContainText('not put back: in use');
+  // Both are still in one folder, so they can't be offered one name.
+  await expect(newNames(page).nth(0)).toContainText('krod_31k_v_dicE_anzio.dem');
+  await expect(newNames(page).nth(1)).toContainText('krod_31k_v_dicE_anzio_2.dem');
 });

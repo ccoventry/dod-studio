@@ -60,6 +60,7 @@ use lock_recover::{read_or_recover, write_or_recover};
 
 use crate::engine::{ClEntityS, ModelSPartial};
 use crate::names::console_name;
+use crate::plural::{counted, plural};
 use crate::setting::Setting;
 use world::{Fingerprint, NotRead};
 
@@ -380,41 +381,69 @@ fn summary(
     let total = counts.named + counts.other + counts.several + counts.nothing + counts.no_bounds;
     // The world is piece 0, not one of the map's brush pieces.
     let pieces = pieces.saturating_sub(1);
+    let drawn = counts.other.saturating_sub(not_in_list);
+    let hidden = counts.nothing + not_in_list;
     let mut line = if counts.is_other_build() {
         format!(
-            "{NAME}: {map} is another build than the demo's: of {total} brush entities, {} fit their own piece, {} are drawn with the piece they fit, {} hidden (no piece of today's map fits them)",
+            "{NAME}: {map} is another build than the demo's: of {total} brush {}, {} {} own piece, {drawn} {}, {hidden} hidden (no piece of today's map fits {})",
+            plural(total, "entity", "entities"),
             counts.named,
-            counts.other.saturating_sub(not_in_list),
-            counts.nothing + not_in_list,
+            plural(counts.named, "fits its", "fit their"),
+            plural(
+                drawn,
+                "is drawn with the piece it fits",
+                "are drawn with the piece they fit"
+            ),
+            plural(hidden, "it", "them"),
         )
     } else {
         format!(
-            "{NAME}: {map} is the demo's build: {} of {total} brush entities fit their own piece, nothing changed",
-            counts.named
+            "{NAME}: {map} is the demo's build: {} of {total} brush {} {} own piece, nothing changed",
+            counts.named,
+            plural(total, "entity", "entities"),
+            plural(counts.named, "fits its", "fit their")
         )
     };
-    line.push_str(&format!(" ({pieces} pieces in the map"));
+    line.push_str(&format!(
+        " ({} in the map",
+        counted(pieces, "piece", "pieces")
+    ));
     if counts.is_other_build() && counts.several > 0 {
         line.push_str(&format!(
-            "; {} fit several and are left as they are",
-            counts.several
+            "; {} {}",
+            counts.several,
+            plural(
+                counts.several,
+                "fits several and is left as it is",
+                "fit several and are left as they are"
+            )
         ));
     }
     if !counts.is_other_build() && counts.other > 0 {
         line.push_str(&format!(
-            "; {} fit another piece, too few to be another build",
-            counts.other
+            "; {} {} another piece, too few to be another build",
+            counts.other,
+            plural(counts.other, "fits", "fit")
         ));
     }
     if !counts.is_other_build() && counts.nothing > 0 {
-        line.push_str(&format!("; {} fit no piece", counts.nothing));
+        line.push_str(&format!(
+            "; {} {} no piece",
+            counts.nothing,
+            plural(counts.nothing, "fits", "fit")
+        ));
     }
     if counts.no_bounds > 0 {
-        line.push_str(&format!("; {} carry no bounds", counts.no_bounds));
+        line.push_str(&format!(
+            "; {} {} no bounds",
+            counts.no_bounds,
+            plural(counts.no_bounds, "carries", "carry")
+        ));
     }
     if not_in_list > 0 {
         line.push_str(&format!(
-            "; {not_in_list} of the hidden fit a piece the demo's model list doesn't name"
+            "; {not_in_list} of the hidden {} a piece the demo's model list doesn't name",
+            plural(not_in_list, "fits", "fit")
         ));
     }
     if let Some(why) = no_origins {
@@ -520,16 +549,13 @@ mod tests {
     fn the_log_line_names_a_lone_coincidence() {
         let line = summary("dod_x", 10, &counts(8, 1, 0), 0, None);
         assert!(line.contains("nothing changed"), "{line}");
-        assert!(line.contains("1 fit another piece, too few"), "{line}");
+        assert!(line.contains("1 fits another piece, too few"), "{line}");
     }
 
     #[test]
     fn a_piece_missing_from_the_demos_list_counts_as_hidden() {
         let line = summary("dod_x", 20, &counts(5, 3, 1), 2, None);
-        assert!(
-            line.contains("1 are drawn with the piece they fit"),
-            "{line}"
-        );
+        assert!(line.contains("1 is drawn with the piece it fits"), "{line}");
         assert!(line.contains("3 hidden"), "{line}");
         assert!(line.contains("2 of the hidden"), "{line}");
     }

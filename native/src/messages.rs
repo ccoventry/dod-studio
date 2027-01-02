@@ -29,6 +29,7 @@ pub mod demo_groups;
 pub mod demo_split;
 pub mod downloads;
 pub mod engine_build;
+pub mod error_boxes;
 pub mod ffmpeg_stall;
 pub mod game_cfgs_line;
 pub mod game_folder;
@@ -36,6 +37,7 @@ pub mod game_freeze;
 pub mod game_remote;
 pub mod game_requests;
 pub mod game_reuse;
+pub mod game_start;
 pub mod hd;
 pub mod headshot_louder;
 pub mod hlae_release;
@@ -60,12 +62,14 @@ pub mod player_search;
 pub mod problem_report;
 pub mod protocol47;
 pub mod release_history;
+pub mod rename_undo;
 pub mod render;
 pub mod repair;
 pub mod runtime_batch;
 pub mod schedule;
 pub mod seek_route;
 pub mod several_maps;
+pub mod sound_export;
 pub mod source_copies;
 pub mod take_delete;
 pub mod take_tidy;
@@ -734,16 +738,6 @@ pub fn rename_undo_waiting(count: usize, log: impl Display) -> String {
     )
 }
 
-/// A second Undo put none of the waiting renames back, so they were given
-/// up and the next Undo reaches the batch before.
-pub fn rename_undo_given_up(count: usize, log: impl Display) -> String {
-    format!(
-        "[Rename Demos] {} still could not be undone and {} given up; the next Undo reaches the batch before (log {log})",
-        counted(count, "rename", "renames"),
-        plural(count, "was", "were")
-    )
-}
-
 /// Undo could not take a running batch's journal aside, so it put nothing
 /// back (#1945).
 pub fn rename_undo_journal_busy(log: impl Display, err: impl Display) -> String {
@@ -957,6 +951,10 @@ pub fn obs_refused_abort(why: impl Display) -> String {
 pub const OBS_UNREACHABLE_LOG: &str = "[HLAE] OBS is unreachable and could not be reconnected — aborting rather than finishing the batch with nothing recorded.";
 
 pub const OBS_LOST_REASON: &str = "lost contact with OBS mid-batch and could not reconnect";
+
+/// [`OBS_LOST_REASON`] when OBS never answered a clip's start or stop.
+pub const OBS_LOST_WHILE_RECORDING_REASON: &str = "lost contact with OBS mid-batch and could not reconnect. \
+     OBS may still be recording: look there, and stop the recording if it is";
 
 pub fn batch_complete_log(
     after: impl Display,
@@ -1649,7 +1647,7 @@ pub const OBS_START_CANCELLED_LOG: &str =
     "**OBS** — batch cancelled while waiting for OBS to finish the last recording; no next start";
 
 pub const OBS_BLOCK_STARTED_WHILE_RECORDING: &str = "⚠️ **OBS** — a new block started while still recording; closing the previous \
-     take first. A `STOP_RECORD` marker was missed.";
+     take first. No `STOP_RECORD` came for it.";
 
 /// OBS's `StopRecord` failed at a clip's end and its file was salvaged
 /// (#2066): the recording had already ended, or the connection dropped.
@@ -1677,7 +1675,22 @@ pub fn obs_frames_dropped(
     )
 }
 
-pub const OBS_RECONNECTED: &str = "🔌 **OBS** — the connection dropped and was re-established.";
+/// A clip whose stop only counted once the connection was back
+/// (`obs::stop_retry`).
+pub fn obs_clip_runs_on(take: impl Display, secs: f64) -> String {
+    format!(
+        "**OBS** — `{take}` is whole, but its video runs on about {secs:.1} s past the clip's \
+         end: the connection to OBS dropped as the clip ended, so OBS was stopped late."
+    )
+}
+
+/// A clip whose demo stopped while OBS recorded it.
+pub fn obs_clip_cut_by_demo_end(take: impl Display) -> String {
+    format!(
+        "**OBS** — `{take}` is not the whole clip: its demo stopped while OBS recorded it, so \
+         the recording was ended there."
+    )
+}
 
 pub fn obs_take_state_not_recorded(path: impl Display, err: impl Display) -> String {
     format!(
@@ -1693,7 +1706,7 @@ pub fn obs_take_state_not_recorded(path: impl Display, err: impl Display) -> Str
 pub const DECAL_FLUSH_SKIPPED_NO_RING: &str = "⚠️ **Decal flush skipped** — Flush Decals Between Clips is on, but r_decals \
      resolves to 0 (stated in Initial Commands or a config they exec, in one of the game's configs, \
      or the app's own configured default). \
-     There is no ring to sweep. Capture continues; walls will not be cleaned between clips.";
+     The game draws no decals at that value, so there is nothing to clean between clips. Capture continues.";
 
 pub fn decal_flush_skipped_no_record_bounds(demo: impl Display) -> String {
     format!(
@@ -1981,7 +1994,10 @@ pub fn game_damage_not_handed_on(why: &str) -> String {
 
 pub const GAME_DAMAGE_STUDIO_STARTING: &str = "DoD Studio is still starting";
 
-// ── patch/engine.rs: activity log (#237) ──────────────────────────────────
+// ── patch/engine.rs (#237) ────────────────────────────────────────────────
+
+/// Why a demo's working copy wasn't written: the batch was cancelled.
+pub const PATCH_CANCELLED: &str = "Cancelled by user";
 
 pub fn demo_buffer_eof(
     label: impl std::fmt::Display,
@@ -2046,7 +2062,8 @@ pub fn agr_sound_empty(take: impl std::fmt::Display, agr: impl std::fmt::Display
 pub fn agr_sound_missing(take: impl std::fmt::Display, folder: impl std::fmt::Display) -> String {
     format!(
         "⚠️ **AGR sound** — {take}: no `sound.wav` under {folder}, so its `.agr` has no sound \
-         beside it. HLAE's movie recorder needs its FFmpeg for AGR mode's sound."
+         beside it. HLAE writes one only with `mirv_movie_export_sound` on (the batch's Sound \
+         line says whether it was) and, in AGR mode, with its FFmpeg found."
     )
 }
 

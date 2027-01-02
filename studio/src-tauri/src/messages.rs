@@ -46,6 +46,7 @@ pub mod game_setup;
 pub mod hd;
 pub mod hook_batch;
 pub mod movie_copy;
+pub mod obs_connection;
 pub mod obs_test;
 pub mod open_with;
 pub mod overview;
@@ -150,6 +151,11 @@ pub fn not_a_folder(folder: impl Display) -> String {
     format!("{folder} is not a folder")
 }
 
+/// The folder a command was asked to work in is there and can't be listed.
+pub fn folder_not_listed(folder: impl Display, err: impl Display) -> String {
+    format!("{folder} could not be opened: {err}")
+}
+
 pub const HLAE_EXECUTABLE_NOT_FOUND: &str = "HLAE executable not found at the specified path.";
 pub const HL_EXECUTABLE_NOT_FOUND: &str = "Half-Life executable not found at the specified path.";
 pub const STEAM_NOT_FOUND: &str =
@@ -162,11 +168,6 @@ pub fn steam_would_not_start(err: impl Display) -> String {
 
 pub fn demo_file_not_found(demo_path: &str) -> String {
     format!("Demo file not found: {}", demo_path)
-}
-
-/// The Demo Auditor's renamer was given a folder that isn't there (#469).
-pub fn rename_folder_not_found(folder: &str) -> String {
-    format!("Folder not found: {folder}")
 }
 
 // Why a scan skipped a demo, in the user's words (#23). The scanner's own
@@ -424,6 +425,13 @@ pub const REVIEW_GAME_CLOSED_AT_START: &str = "The review didn't start: Day of D
 pub fn review_library_unreadable(path: &std::path::Path, e: impl Display) -> String {
     format!(
         "Could not read your saved Review marks ({}): {e}",
+        path.display()
+    )
+}
+/// The lock that keeps two open Studios' changes to the marks apart.
+pub fn review_library_not_locked(path: &std::path::Path, e: impl Display) -> String {
+    format!(
+        "[review] could not lock the saved Review marks ({}): {e}. A second open Studio could save over this change",
         path.display()
     )
 }

@@ -87,6 +87,9 @@ async function untilStopped(isRunning, ms) {
  * question (#1835). When that batch stops by itself the offer and the toast
  * go.
  *
+ * `isCancelled()` says that Cancel Batch was pressed on it: its game is still
+ * closing, so the close waits for that and asks nothing.
+ *
  * `batchId()` names the running batch (batch_serial's batchSerial); a
  * failed cancel only lets that batch's next close through.
  *
@@ -162,7 +165,7 @@ function forgetFailedCancel() {
 }
 
 async function askBeforeClose({
-  isRunning, waitForStart = waitForBatchStart, cancelBatch = cancelCaptureBatch,
+  isRunning, isCancelled = () => false, waitForStart = waitForBatchStart, cancelBatch = cancelCaptureBatch,
   whenSettled = whenBatchSettled, batch, onCancelFailed,
 }) {
   const s = STRINGS.BATCH_CLOSE_MODAL;
@@ -171,6 +174,14 @@ async function askBeforeClose({
   // If Studio can't tell, it asks as it always did rather than cancel a
   // batch that may well be running.
   let state = await waitForStart(0).catch(() => 'sent');
+  // Cancel Batch was pressed already: its end is waited for, as below, with
+  // nothing left to ask or cancel.
+  if (isCancelled()) {
+    logFrontendEvent(s.WAITING_FOR_CANCEL_LOG);
+    return cancelThenClose({
+      isRunning, cancelBatch: async () => {}, whenSettled, batch, obs: state === 'needs_studio', onCancelFailed,
+    });
+  }
   if (state === 'pending') {
     const waited = await whileWaiting(
       () => waitForStart(START_WAIT_MS).catch(() => 'pending'),

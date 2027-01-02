@@ -218,10 +218,18 @@ pub fn spawn_capture_engine(
         map_demos,
     };
     let tx = batch.tx.clone();
+    // Before the thread, so one that can't start leaves no demos either.
+    let leftovers = batch
+        .hl_path
+        .parent()
+        .map(|root| {
+            leftovers::Leftovers::with_demos_in(&crate::shared::paths::mod_dir(root), &batch.jobs)
+        })
+        .unwrap_or_default();
     start_engine_thread(
         std::thread::Builder::new().name("capture_engine".into()),
         &tx,
-        move || run_batch(batch),
+        move || run_batch(batch, leftovers),
     );
 }
 
@@ -240,7 +248,10 @@ fn start_engine_thread(
 
 /// The batch's stages in order; each returns at the first failure, which it
 /// has already reported.
-fn run_batch(batch: Batch) {
+///
+/// `leftovers` outlives every local here, so each return before the launch
+/// takes the copies, links and readers made so far with it (#1212).
+fn run_batch(batch: Batch, mut leftovers: leftovers::Leftovers) {
     let tx = &batch.tx;
     if tx.send(EngineEvent::Starting(batch.jobs.len())).is_err() {
         return;
@@ -251,9 +262,6 @@ fn run_batch(batch: Batch) {
     };
     let dod_dir = crate::shared::paths::mod_dir(hl_exe_parent);
 
-    // Declared first so it drops last: every return before the launch
-    // takes the copies, links and readers made so far with it (#1212).
-    let mut leftovers = leftovers::Leftovers::default();
     let Some(mut workspace) = workspace::Workspace::prepare(
         &batch.config,
         batch.runtime_batch.as_ref(),
@@ -310,7 +318,7 @@ fn run_batch(batch: Batch) {
         let _ = tx.send(EngineEvent::MapBuildWarnings(map_builds.warnings));
     }
     let map_builds = map_builds.placement;
-    let Some(game) = launch::start_game(&batch, &workspace.export_dir, &dod_dir) else {
+    let Some(game) = launch::start_game(&batch, &workspace.export_dir) else {
         map_builds.release_after_game(std::time::Duration::ZERO);
         return;
     };
@@ -341,7 +349,6 @@ fn run_batch(batch: Batch) {
     stop_markers(tx, &mut watch, &feed, drop_poller);
     let files = workspace::BatchFiles {
         demo_copies: leftovers.demo_copies(),
-        cfg_path: &game.cfg_path,
         dummy_path: &game.dummy_path,
         exit_trigger: &workspace.exit_trigger,
         session_junction: &workspace.session_junction,
@@ -379,6 +386,7 @@ fn watch_inputs<'a>(
             |b| stall::ClipWaits::Planned(&b.clip_lengths),
         ),
         reuse_game,
+        keep_game_behind: batch.config.keep_game_behind,
         marker_rx: &feed.marker_rx,
         log_path: &feed.log_path,
         log_len_before_launch: feed.log_len_before_launch,

@@ -32,7 +32,7 @@
 import { demosNotAsScanned, filesExist, logFrontendEvent } from './ipc_bridge.js';
 import { copyHolders, cutOffCopies, cutOffMoves, demosWithCopies, findCoveredDemos, piecesOf } from './covered_demos.js';
 import { createCopySwitch } from './copy_switch.js';
-import { WORK, differingMarks, movedUids, moveWork, moveWorkOverSaved } from './covered_demo_work.js';
+import { SAVED_WORK, WORK, differingMarks, movedUids, moveWork, moveWorkOverSaved } from './covered_demo_work.js';
 import { hasWork, workLossLines, workText } from './split_carry.js';
 import { first } from './copy_order.js';
 import { gaveWayCount, highlightsSetAside, keepSetAside } from './set_aside.js';
@@ -136,6 +136,14 @@ export function createQueueCoveredDemos({
   // Staying highlights whose only marks came with a demo just added that left
   // for theirs, which had them from the saved ones.
   const savedOnly = new WeakSet();
+  // The settling of demos just added, one's late part included (settled).
+  let settling = Promise.resolve();
+  const noteSettling = (work) => { settling = Promise.allSettled([settling, work]); };
+  const noted = (settle) => (...args) => {
+    const work = settle(...args);
+    noteSettling(work);
+    return work;
+  };
 
   /** Which of `demos` are gone from disk, and which can be trusted to be the
    *  files that were scanned. Null when the disk couldn't be asked. */
@@ -216,14 +224,13 @@ export function createQueueCoveredDemos({
       });
   }
 
-  /** Moves one highlight's work. `ontoSaved`: the staying highlight's own
-   *  marks may be ones just brought in, which the project's work replaces.
-   *  `unanswered`: moveWork's. Returns moveWork's answer with the log lines
-   *  for what was dropped or replaced. */
-  function moveOne({ from, to, keeper, at }, demo, { ontoSaved, unanswered }) {
-    const overSaved = ontoSaved && isBroughtIn(to);
+  /** Moves one highlight's work. `savedParts`: the parts of the staying
+   *  highlight's work that were only just brought in, which the project's work
+   *  replaces (moveWorkOverSaved's), or null. `unanswered`: moveWork's. Returns
+   *  moveWork's answer with the log lines for what was dropped or replaced. */
+  function moveOne({ from, to, keeper, at }, demo, { savedParts, unanswered }) {
     const work = workText(from);
-    const result = (overSaved ? moveWorkOverSaved : moveWork)(from, to, at, { unanswered });
+    const result = savedParts ? moveWorkOverSaved(from, to, at, { unanswered, savedParts }) : moveWork(from, to, at, { unanswered });
     const { behind, gaveWay, overruled, moved, clip, clipDiffers } = result;
     const who = [clockRound(highlightStartSeconds(from, demo.tickrate)), from.target_player || '', fileNameOf(keeper.path)];
     const lines = [];
@@ -236,19 +243,23 @@ export function createQueueCoveredDemos({
 
   /** Moves one leaving demo's work. `added`: the scan's demos, if one asked;
    *  `claimed`: the staying highlights that a project demo's work already
-   *  reached in this pass; `differing`: differingMarks' answer, each logged
+   *  reached in this pass; `stillSaved`: for each highlight of a demo just added
+   *  that it met, the parts still there of marks just brought in, which the
+   *  next copy's work replaces too; `differing`: differingMarks' answer, each logged
    *  with the first demo it is of (`differ`, how many). Returns on how many
    *  highlights some moved (`moved`), some stayed behind (`keptOut`) and a
    *  status replaced the staying one's (`overruled`), moveOne's log lines
    *  (`workLines`), whether a captured take now points at the staying copy
    *  (`takesMoved`), and whether that copy took its place in a demo group (`inGroup`). */
-  function movePlan({ demo, keepers, moves }, added, claimed, differing) {
+  function movePlan({ demo, keepers, moves }, added, { claimed, stillSaved, differing }) {
     const worked = moves.filter((m) => hasWork(m.from));
     const results = worked.map((m) => {
-      const ontoSaved = !!added && !added.has(demo) && added.has(m.keeper) && !claimed.has(m.to);
+      const ontoNew = !!added && !added.has(demo) && added.has(m.keeper);
+      const savedParts = ontoNew ? stillSaved.get(m.to) ?? (isBroughtIn(m.to) ? SAVED_WORK : null) : null;
       const [hadWork, broughtIn] = [hasWork(m.to), isBroughtIn(m.from)];
-      const result = moveOne(m, demo, { ontoSaved, unanswered: differing.has(m.to) });
-      if (ontoSaved && result.moved.some((part) => SAVED_PARTS.has(part))) claimed.add(m.to);
+      const result = moveOne(m, demo, { savedParts, unanswered: differing.has(m.to) });
+      if (ontoNew) stillSaved.set(m.to, result.stillSaved ?? new Set());
+      if (ontoNew && result.moved.some((part) => SAVED_PARTS.has(part))) claimed.add(m.to);
       if (added?.has(demo) && broughtIn && !hadWork && result.moved.length > 0) savedOnly.add(m.to);
       return result;
     });
@@ -277,14 +288,15 @@ export function createQueueCoveredDemos({
    *  `claimed` (movePlan's). */
   function takeOut(plans, added = null, claimed = new Set()) {
     const differing = differingMarks(plans, {
-      // Marks brought in with a demo just added give way to the project's (movePlan's `ontoSaved`).
+      // Marks brought in with a demo just added give way to the project's (movePlan's `savedParts`).
       hasOwnMark: ({ to, keeper }, demo) => !!to.curation && !(!!added && added.has(keeper) && !added.has(demo) && isBroughtIn(to)),
       counts: ({ from }, demo) => !(added?.has(demo) && isBroughtIn(from)),
     });
     // The work of demos already in the project first: marks a demo just added
     // brought in from the saved ones must not reach the staying copy ahead of it.
     const inOrder = [...plans].sort((a, b) => Number(!!added?.has(a.demo)) - Number(!!added?.has(b.demo)));
-    const moved = new Map(inOrder.map((plan) => [plan, movePlan(plan, added, claimed, differing)]));
+    const pass = { claimed, stillSaved: new Map(), differing };
+    const moved = new Map(inOrder.map((plan) => [plan, movePlan(plan, added, pass)]));
     const done = plans.map((plan) => ({ ...plan, ...moved.get(plan) }));
     const keepersOf = new Map(plans.map((p) => [p.demo.path, p.keepers.map((k) => k.path)]));
     const ticked = new Set(checkedRows.get().flatMap((path) => keepersOf.get(path) ?? [path]));
@@ -451,10 +463,10 @@ export function createQueueCoveredDemos({
   async function settleAdded(added, { takeBackMarks } = {}) {
     const asking = await lookedUp();
     if (!asking) return settleNow(added, { takeBackMarks });
-    asking.answered
+    noteSettling(asking.answered
       .then(() => settleNow(added, { late: true, takeBackMarks }))
       .then(({ leftOut, replaced }) => { if (leftOut.length + replaced.length > 0) regroupMatches(); })
-      .catch((err) => log(S.failedLog(err)));
+      .catch((err) => log(S.failedLog(err))));
     return { leftOut: [], replaced: [] };
   }
 
@@ -533,10 +545,13 @@ export function createQueueCoveredDemos({
   });
 
   return {
-    settleAdded,
+    settleAdded: noted(settleAdded),
+    /** Resolves once the demos just added are settled: which stay is known then. */
+    settled: () => settling,
     offerOnOpen,
     betterOf,
-    switchCopy,
+    // A better copy from outside the project is added, and may not stay.
+    switchCopy: noted(switchCopy),
     isSwitching,
     opened: outside.opened,
     onOutsideChange: outside.onChange,

@@ -183,7 +183,7 @@ export function createTakePreview({ thumb, sheet, cancel, listen, getFps, onChan
     const key = previewKey(job);
     const state = key ? states.get(key) : null;
     const status = state?.status || '';
-    const shown = `${key}|${status}|${state?.rev ?? 0}`;
+    const shown = `${key}|${status}|${state?.rev ?? 0}|${job.name}`;
     if (cell.dataset.shown === shown) return;
     cell.dataset.shown = shown;
     cell.replaceChildren();
@@ -196,6 +196,10 @@ export function createTakePreview({ thumb, sheet, cancel, listen, getFps, onChan
       img.alt = '';
       img.dataset.previewKey = key;
       img.title = STRINGS.RENDER.TAKE_THUMB_TITLE;
+      // A button to the keyboard and a screen reader (openOnKey).
+      img.tabIndex = 0;
+      img.setAttribute('role', 'button');
+      img.setAttribute('aria-label', STRINGS.RENDER.takeSheetTitle(job.name));
       cell.appendChild(img);
       return;
     }
@@ -235,6 +239,16 @@ export function createTakePreview({ thumb, sheet, cancel, listen, getFps, onChan
   };
 }
 
+/** Enter or Space on a take's picture opens its contact sheet, as a click does.
+ *  Not while the key is held: Enter's repeats would open it again as it closes. */
+export function openOnKey(e) {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const img = e.target.closest?.('img.rj-thumb');
+  if (!img) return;
+  e.preventDefault(); // Space scrolls the table.
+  if (!e.repeat) img.click();
+}
+
 /** The hover preview and the contact sheet window, on the Render table.
  *  `getJob(key)` is the row a thumbnail belongs to. */
 function wireTakePreviewViews({ table, preview, getJob, hover, modal }) {
@@ -266,6 +280,7 @@ function wireTakePreviewViews({ table, preview, getJob, hover, modal }) {
     hover.style.top = `${Math.max(8, y)}px`;
   }
 
+  table.addEventListener('keydown', openOnKey);
   table.addEventListener('click', async (e) => {
     const img = e.target.closest?.('img.rj-thumb');
     if (!img || !modal) return;

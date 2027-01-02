@@ -284,6 +284,19 @@ describe('a batch that ran while Studio was closed', () => {
     expect(last.rows[1].text).toContain('the game closed');
   });
 
+  it("shows an OBS take whose note can't be read as maybe cut off, with its folder", () => {
+    vi.stubGlobal('document', { querySelector: () => null });
+    batchCaughtUp({
+      streak_uids: ['a'],
+      blocks: [block({ captured: false, renderable: false, obs_state_unreadable: true, bytes: 900000, take_folder: 'D:/cap/s1/b0' })],
+    }, []);
+    expect(lastBatch().rows[0]).toMatchObject({
+      status: 'obs_state_unreadable',
+      text: "Its OBS note can't be read, so it may be cut off (partial take, not captured)",
+      folder: 'D:/cap/s1/b0',
+    });
+  });
+
   it('keeps why a batch played patched copies until the next batch starts', () => {
     vi.stubGlobal('document', { querySelector: () => null });
     batchStarted();
@@ -318,11 +331,11 @@ describe('recordedAcrossFreeze (#2388)', () => {
   const text = STRINGS.BATCH_RESULTS.recordedAcrossFreeze;
 
   it("says one freeze's rough length in whole seconds, after the word (#2406's review, findings 2 and 4)", () => {
-    expect(text([40.4])).toBe('Captured, but recorded across a freeze of about 40 s: the video holds a still picture for that time');
-    expect(text([80.2])).toBe('Captured, but recorded across a freeze of about 80 s: the video holds a still picture for that time');
+    expect(text([40.4])).toBe('Captured, but across a freeze of about 40 s: the video holds a still picture for that time');
+    expect(text([80.2])).toBe('Captured, but across a freeze of about 80 s: the video holds a still picture for that time');
   });
 
   it('counts several freezes and adds up their lengths', () => {
-    expect(text([25.4, 30.4])).toBe('Captured, but recorded across 2 freezes, about 56 s in all: the video holds a still picture for that time');
+    expect(text([25.4, 30.4])).toBe('Captured, but across 2 freezes, about 56 s in all: the video holds a still picture for that time');
   });
 });

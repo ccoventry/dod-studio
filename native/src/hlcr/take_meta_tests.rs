@@ -44,8 +44,8 @@ fn two_batches_at_different_rates_do_not_contaminate_each_other() {
 
     assert_eq!(read_for_take(&slow).map(|m| m.capture_fps), Some(120));
     assert_eq!(read_for_take(&fast).map(|m| m.capture_fps), Some(300));
-    assert_eq!(fps_mismatch_warning(&slow, 120), None);
-    assert!(fps_mismatch_warning(&fast, 120).is_some());
+    assert_eq!(render_fps(&slow, 60), (120, true));
+    assert_eq!(render_fps(&fast, 60), (300, true));
 }
 
 #[test]
@@ -78,10 +78,10 @@ fn a_take_moved_into_another_session_keeps_its_own_settings() {
 #[test]
 fn a_take_with_no_metadata_is_not_a_problem() {
     // Every take captured before this existed, and any folder assembled by
-    // hand. Silence is the correct answer, not a warning.
+    // hand. The render goes by its setting.
     let (_root, _block, take) = block_with_take("absent", "session_x", "dodstudio_chain_01_b0");
     assert_eq!(read_for_take(&take), None);
-    assert_eq!(fps_mismatch_warning(&take, 300), None);
+    assert_eq!(render_fps(&take, 300), (300, false));
 }
 
 #[test]
@@ -784,11 +784,7 @@ fn history_creates_the_file_and_reads_format_one() {
     assert!(block.join(TAKE_FILE).is_file());
     assert!(!take.join(TAKE_FILE).exists());
     assert_eq!(read_history(&take).len(), 1);
-    assert_eq!(
-        fps_mismatch_warning(&take, 300),
-        None,
-        "an unknown rate scolded"
-    );
+    assert_eq!(recorded_fps(&take), None, "its rate is not known");
 
     let (_root2, block2, take2) =
         block_with_take("format_one", "session_y", "dodstudio_chain_01_b0");
@@ -798,7 +794,7 @@ fn history_creates_the_file_and_reads_format_one() {
     )
     .expect("write");
     assert!(read_history(&take2).is_empty());
-    assert!(fps_mismatch_warning(&take2, 300).is_some());
+    assert_eq!(recorded_fps(&take2), Some(120));
 }
 
 #[test]
@@ -835,37 +831,6 @@ fn a_render_uses_the_takes_own_rate_and_the_setting_only_without_one() {
 }
 
 #[test]
-fn a_matching_rate_says_nothing() {
-    let (_root, block, take) = block_with_take("match", "session_x", "dodstudio_chain_01_b0");
-    write(&block, &SessionMeta::new("s", 120)).expect("write");
-    assert_eq!(fps_mismatch_warning(&take, 120), None);
-}
-
-#[test]
-fn the_warning_states_the_direction_and_the_factor() {
-    let (_root, block, take) = block_with_take("mismatch", "session_x", "dodstudio_chain_01_b0");
-    write(&block, &SessionMeta::new("s", 120)).expect("write");
-
-    // The bug as it actually happened: captured at 120, rendered at 300.
-    let fast = fps_mismatch_warning(&take, 300).expect("a mismatch must be reported");
-    assert!(fast.contains("2.50x fast"), "{}", fast);
-    assert!(fast.contains("Set the render FPS to 120"), "{}", fast);
-
-    // And the other direction, which is just as wrong and reads differently.
-    let slow = fps_mismatch_warning(&take, 60).expect("a mismatch must be reported");
-    assert!(slow.contains("2.00x slow"), "{}", slow);
-}
-
-#[test]
-fn a_nonsense_recorded_rate_is_not_used_to_scold_the_user() {
-    // A zero would divide by zero and a negative is meaningless; either way
-    // there is nothing trustworthy to compare against.
-    let (_root, block, take) = block_with_take("zero", "session_x", "dodstudio_chain_01_b0");
-    write(&block, &SessionMeta::new("s", 0)).expect("write");
-    assert_eq!(fps_mismatch_warning(&take, 300), None);
-}
-
-#[test]
 fn the_walk_stops_before_it_reaches_a_capture_drive() {
     // A file this far up describes a batch, or a drive, not this take.
     let root = Scratch::new("take_meta_too_far");
@@ -884,6 +849,9 @@ fn our_own_file_is_recognisable_so_it_cannot_pass_as_captured_output() {
     assert!(is_metadata(std::ffi::OsStr::new("DODSTUDIO_TAKE.JSON")));
     assert!(is_metadata(std::ffi::OsStr::new(
         crate::obs::take_state::FILE
+    )));
+    assert!(is_metadata(std::ffi::OsStr::new(
+        crate::obs::take_state::FILE_PARTIAL
     )));
     assert!(!is_metadata(std::ffi::OsStr::new("00000.bmp")));
     assert!(!is_metadata(std::ffi::OsStr::new("sound.wav")));

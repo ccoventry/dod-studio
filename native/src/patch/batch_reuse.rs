@@ -121,13 +121,15 @@ pub const REUSE_LINES: &[&str] = &[
     "exec dodstudio_helper.cfg",
 ];
 
-/// Sent to a reused game when its batch ends or is cancelled: the batch's
+/// Sent to a reused game when its batch ends or is cancelled ([`leave_lines`]
+/// adds one when the user watched it): the batch's
 /// recording is stopped and the demo closed, so the game is left at its menu
 /// rather than closed. A Cancel can land mid-clip or mid-fast-forward, so the
 /// helper cfg's own aliases put back what those set: `sys_record_stop` ends
-/// an AGR recording and its `host_framerate` (`ds_capture_batch stop` only
-/// stops `mirv_recordmovie`), and `sys_normal_speed` undoes
-/// `sys_fast_forward` (`r_norefresh 1`, `host_framerate 0.1`, `fps_max`).
+/// an AGR recording and its `host_framerate` (`ds_capture_batch stop` runs it
+/// too, but only for a batch the hook runs, not one of patched demos), and
+/// `sys_normal_speed` undoes `sys_fast_forward` (`r_norefresh 1`,
+/// `host_framerate 0.1`, `fps_max`).
 pub const LEAVE_LINES: &[&str] = &[
     "ds_capture_batch stop",
     "sys_record_stop",
@@ -135,6 +137,18 @@ pub const LEAVE_LINES: &[&str] = &[
     "sys_normal_speed",
     "disconnect",
 ];
+
+/// The lines that leave a reused game: [`LEAVE_LINES`], and the window back to
+/// the game's own way after a batch in front, so that minimising it does what
+/// it always does.
+pub fn leave_lines(keep_game_behind: bool) -> Vec<String> {
+    let window = (!keep_game_behind).then(|| format!("{} 0", crate::patch::builder::STAY_BEHIND));
+    LEAVE_LINES
+        .iter()
+        .map(|l| l.to_string())
+        .chain(window)
+        .collect()
+}
 
 #[cfg(test)]
 mod tests {
@@ -307,6 +321,14 @@ mod tests {
                 "{line}"
             );
         }
+    }
+
+    #[test]
+    fn a_game_watched_in_front_is_left_to_minimise_as_usual() {
+        assert_eq!(leave_lines(true), LEAVE_LINES);
+        let lines = leave_lines(false);
+        assert_eq!(lines[..LEAVE_LINES.len()], *LEAVE_LINES);
+        assert_eq!(lines[LEAVE_LINES.len()..], ["ds_capture_stay_behind 0"]);
     }
 
     /// The hook refuses `disconnect` while a review runs, and lets it through
