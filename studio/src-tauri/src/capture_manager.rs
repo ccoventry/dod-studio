@@ -553,7 +553,9 @@ pub struct CaptureManifest {
 }
 
 /// One block's post-batch verdict, checked against what's actually on disk.
-#[derive(Debug, Clone, Serialize)]
+/// Read back from the manifest when its marks were never saved (`batch_marks`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct VerifiedBlock {
     pub take_key: String,
     pub take_folder: String,
@@ -625,7 +627,7 @@ pub struct VerifiedBlock {
 
 /// What ended a batch while a clip was recording: the Last Batch panel and
 /// the activity log name it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CutBy {
     /// The user pressed Cancel (#1081).
@@ -1123,7 +1125,7 @@ fn check_takes(
         native::hlcr::agr_take::place_batch_sounds(&manifest.blocks);
     }
     record_capture_settings(&manifest, &blocks);
-    crate::manifest_file::write(&manifest, outcome, Some(&blocks));
+    crate::manifest_file::write_ended(&manifest, outcome, &blocks);
 
     Some(TakeReport {
         payload: serde_json::json!({
@@ -1448,8 +1450,8 @@ pub async fn start_capture_batch_impl(
         // listener holds this from there.
         let take_links = native::patch::TakeLinksGuard::new(&patcher_config);
         // Likewise, so another Studio window leaves the batch to this one.
-        let batch_owner = crate::batch_owner::claim(
-            &crate::manifest_file::manifests_dir(),
+        let batch_in_hand = crate::batch_marks::BatchInHand::claim(
+            crate::manifest_file::manifests_dir(),
             &patcher_config.session_id,
         );
 
@@ -1881,7 +1883,7 @@ pub async fn start_capture_batch_impl(
             // it ends (#207, #1549).
             let _copy_pins = copies.pins;
             let _take_links = take_links;
-            let _batch_owner = batch_owner;
+            let _batch_in_hand = batch_in_hand;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 // `through_current_demo` counts clips through and including the
                 // current demo -- updated once per DemoLoading (never per

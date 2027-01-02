@@ -16,12 +16,14 @@
 //! - [`credit`] finds who made the map, for the title card;
 //! - [`flag_icons`] reads the icons the game draws on its map for each flag,
 //!   for the page to preview;
+//! - [`edits`] keeps the page's edits for each map;
 //! - [`files`] finds installs and maps and writes the result, keeping a
 //!   backup of anyone's own overview.
 //!
 //! The page does the drawing and the editing; this module never rasterises.
 
 pub mod credit;
+pub mod edits;
 pub mod files;
 pub mod flag_icons;
 pub mod image;

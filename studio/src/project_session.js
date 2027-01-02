@@ -33,6 +33,7 @@ import { createProjectOpenProgress } from './project_open_progress.js';
 import { fileNameOf } from './path_display.js';
 import { allHighlights } from './set_aside.js';
 import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
+import { projectLeft, projectOpened, projectSavedWith, watchProjectState } from './batch_marks.js';
 import { unsavedTargetLine } from './unsaved_target.js';
 import { fillUnsavedPrompt } from './unsaved_prompt_dom.js';
 import { drawOverQuestion } from './themed_confirm.js';
@@ -113,6 +114,8 @@ export function createProjectSession({
   // changes" prompt on window close. Cleared by saveProjectSession() and
   // Load Session; set by markProjectDirty() at every mutation site.
   let hasUnsavedChanges = false;
+  // What a batch marked is settled once the file has it (batch_marks.js).
+  watchProjectState(() => ({ changes: changeCount, saved: !hasUnsavedChanges }));
   // Counts noteOwnChange() calls, and how many of them the file has: Save
   // writes what Studio filled in by itself, and nothing asks about it.
   let ownChangeCount = 0;
@@ -378,6 +381,7 @@ export function createProjectSession({
     knownMark = textMark(save.file.json);
     // A mark that landed during the write isn't in the file.
     hasUnsavedChanges = changeCount !== save.changes;
+    projectSavedWith(save.changes);
     ownChangesInFile = save.ownChanges;
     fileCount += 1;
     updateSessionFileIndicator();
@@ -628,6 +632,7 @@ export function createProjectSession({
       openedFile = opened;
       knownMark = read.mark;
       projectCount += 1;
+      projectLeft();
       newerNoticePending = isNewerProject(opened);
       if (newerNoticePending) logFrontendEvent(projectNewerLine(selected, opened.schema, Object.keys(opened.unknownKeys).length));
       currentSessionPath = selected;
@@ -658,6 +663,7 @@ export function createProjectSession({
       loadDemos(data.demos);
       loaded();
       if (!quiet) {
+        projectOpened(selected);
         showToast(STRINGS.MAIN.loadedDemosToast(data.demos.length), 'success');
         const onSearch = openProgress.searching();
         await checkMissingDemos(selected, data.scanPaths || [], { onSearch, onSearched: () => openProgress.searched() });
@@ -725,6 +731,7 @@ export function createProjectSession({
     closeMovedDemosDialog();
     replaceDemos([]);
     projectCount += 1;
+    projectLeft();
     currentSessionPath = null;
     openedFile = null;
     knownMark = null;

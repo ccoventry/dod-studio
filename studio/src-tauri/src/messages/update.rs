@@ -76,6 +76,32 @@ pub fn update_install_failed(err: impl Display) -> String {
     format!("[update] install failed: {err}")
 }
 
+/// Why an update isn't installed while `others` more windows of this Studio
+/// are open.
+pub fn other_windows_open(others: usize) -> String {
+    use native::utils::plural::{counted, plural};
+    format!(
+        "{} of DoD Studio {} open too, and the installer would close {} without asking. Save your work there, close {}, then press Download & Install again",
+        counted(others, "more window", "more windows"),
+        plural(others, "is", "are"),
+        plural(others, "it", "them"),
+        plural(others, "it", "them"),
+    )
+}
+
+/// The same, for the activity log.
+pub fn other_windows_open_log(others: usize) -> String {
+    format!(
+        "[update] not installed: {} of this DoD Studio open",
+        native::utils::plural::counted(others, "more window", "more windows")
+    )
+}
+
+/// Studio's own path can't be read, so its other windows can't be told.
+pub fn other_windows_unknown(err: impl Display) -> String {
+    format!("[update] could not look for other windows of this DoD Studio: {err}")
+}
+
 /// The install failed after Studio's window was hidden for it, and the window
 /// could not be shown again (#2080).
 pub fn window_not_shown_again(err: impl Display) -> String {
