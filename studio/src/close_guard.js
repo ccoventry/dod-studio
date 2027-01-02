@@ -8,6 +8,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { confirmCloseDuringBatch } from './batch_close_prompt.js';
 import { batchSerial } from './batch_serial.js';
+import { projectLeft } from './batch_marks.js';
 import { isCaptureCancelled, isCaptureRunning } from './capture_pane.js';
 import { confirmCloseDuringRenders } from './render_close_prompt.js';
 import { isCombineRunning } from './combine_clips.js';
@@ -191,6 +192,9 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
     // this one while it saves and goes (#2080).
     await stopTakingOpenFiles();
     if (!(await finalSaves())) return;
+    // Nothing keeps Studio open any more: marks the user chose not to save
+    // are given up now, and not at the answer, which a failed save can follow.
+    await projectLeft();
     // The activity log's lines go one at a time, so the close's last ones
     // (a held-back toast, "Closed without saving the settings") are still
     // queued here: destroying the window now would drop them (#2012).

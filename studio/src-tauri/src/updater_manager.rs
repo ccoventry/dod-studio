@@ -2,8 +2,9 @@ use crate::download_progress::DownloadMeter;
 use lock_recover::lock_or_recover;
 use semver::Version;
 use serde::Serialize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
@@ -17,6 +18,12 @@ const STABLE_ENDPOINT: &str =
     "https://github.com/ccoventry/dod-studio/releases/latest/download/latest.json";
 const EXPERIMENTAL_ENDPOINT: &str =
     "https://github.com/ccoventry/dod-studio/releases/download/experimental-latest/latest.json";
+
+/// How long an update check or download waits on a silent connection before it
+/// fails: the plugin sets no limit, so a connection that died without a word
+/// left the window at "Downloading the update…", its button off, until Studio
+/// was closed. Counted from the last data, so a slow download goes on.
+const SILENCE_LIMIT: Duration = Duration::from_secs(30);
 
 /// An update channel, parsed once from the IPC string the check is given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +120,9 @@ pub struct UpdaterState {
     /// about unsaved work between them: on Windows the install closes Studio
     /// (#2206).
     downloaded: Mutex<Option<Downloaded<Update>>>,
+    /// The checks begun so far. Only the newest may say what is pending: one
+    /// of the channel picked before can end after it.
+    checks: AtomicU64,
 }
 
 /// A downloaded installer with the update it is of. The install goes by this
@@ -133,6 +143,7 @@ pub async fn check_for_update(
 ) -> Result<Option<UpdateInfo>, String> {
     let channel = Channel::parse(&channel)?;
     let endpoint = endpoint_for_channel(channel)?;
+    let check = begin_check(&state.checks);
     let quitting = app.clone();
     let updater = app
         .updater_builder()
@@ -149,6 +160,11 @@ pub async fn check_for_update(
         })
         .endpoints(vec![endpoint])
         .map_err(crate::messages::failed_to_set_updater_endpoint)?
+        .configure_client(|client| {
+            client
+                .connect_timeout(SILENCE_LIMIT)
+                .read_timeout(SILENCE_LIMIT)
+        })
         // A debug build only reports what is published (`refuse_debug_build`),
         // whatever its own placeholder version is.
         .version_comparator(move |current, remote| {
@@ -179,15 +195,11 @@ pub async fn check_for_update(
                 notes: update.body.clone(),
                 pub_date: update.date.map(|d| d.to_string()),
             };
-            let pending = Arc::clone(&state.pending);
-            let mut guard = lock_or_recover(&pending);
-            *guard = Some(update);
+            keep_if_newest(&state.pending, &state.checks, check, Some(update));
             Ok(Some(info))
         }
         None => {
-            let pending = Arc::clone(&state.pending);
-            let mut guard = lock_or_recover(&pending);
-            *guard = None;
+            keep_if_newest(&state.pending, &state.checks, check, None);
             Ok(None)
         }
     }
@@ -198,6 +210,44 @@ pub async fn check_for_update(
 /// Taking it out made every retry fail with "no update available".
 fn pending_update<T: Clone>(slot: &Mutex<Option<T>>) -> Option<T> {
     lock_or_recover(slot).clone()
+}
+
+/// Counts a check as it begins. Returns its number.
+fn begin_check(checks: &AtomicU64) -> u64 {
+    checks.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// Keeps what the check number `check` found as the pending update, unless a
+/// later check has begun since.
+fn keep_if_newest<T>(slot: &Mutex<Option<T>>, checks: &AtomicU64, check: u64, found: Option<T>) {
+    let mut pending = lock_or_recover(slot);
+    if checks.load(Ordering::SeqCst) == check {
+        *pending = found;
+    }
+}
+
+/// Refuses an install while another window of this Studio is open. The
+/// installer closes every process of the file it replaces and asks nobody
+/// (Tauri's `CheckIfAppIsRunning`, with the `/P` the updater passes), so that
+/// window's unsaved project, its renders and its watch over a batch would go
+/// without a word.
+fn refuse_other_windows() -> Result<(), String> {
+    match std::env::current_exe() {
+        Ok(exe) => refuse_others(native::sys::process::others_running(&exe).len()),
+        // Without the path no update could ever be installed if this refused.
+        Err(e) => {
+            native::log_markdown(&crate::messages::update::other_windows_unknown(e));
+            Ok(())
+        }
+    }
+}
+
+fn refuse_others(others: usize) -> Result<(), String> {
+    if others == 0 {
+        return Ok(());
+    }
+    native::log_markdown(&crate::messages::update::other_windows_open_log(others));
+    Err(crate::messages::update::other_windows_open(others))
 }
 
 /// Undoes what the install's `on_before_exit` hook did, for an install that
@@ -245,6 +295,7 @@ pub async fn download_update(
     refuse_debug_build()?;
     let update =
         pending_update(&state.pending).ok_or(crate::messages::NO_UPDATE_AVAILABLE_TO_INSTALL)?;
+    refuse_other_windows()?;
     if is_downloaded(&state.downloaded, &update.version) {
         return Ok(());
     }
@@ -284,6 +335,8 @@ pub async fn install_update(
     state: tauri::State<'_, UpdaterState>,
 ) -> Result<(), String> {
     refuse_debug_build()?;
+    // Again: one can be opened during the download, which is kept.
+    refuse_other_windows()?;
     // Left in place, for another press after an install that failed.
     let held = lock_or_recover(&state.downloaded)
         .clone()
@@ -483,8 +536,9 @@ pub fn restart_app(app: AppHandle) {
 
 #[cfg(test)]
 mod pending_update_tests {
-    use super::pending_update;
+    use super::{begin_check, keep_if_newest, pending_update, refuse_others};
     use std::sync::Mutex;
+    use std::sync::atomic::AtomicU64;
 
     /// A download that fails leaves the update for Download & Install's retry.
     #[test]
@@ -493,6 +547,27 @@ mod pending_update_tests {
         assert_eq!(pending_update(&slot), Some("v0.3.0"));
         assert_eq!(pending_update(&slot), Some("v0.3.0"));
         assert_eq!(pending_update(&Mutex::new(None::<&str>)), None);
+    }
+
+    /// The channel picked before answers late: what it found isn't installed.
+    #[test]
+    fn a_check_that_ends_after_a_later_one_keeps_nothing() {
+        let (slot, checks) = (Mutex::new(None), AtomicU64::new(0));
+        let first = begin_check(&checks);
+        let second = begin_check(&checks);
+        keep_if_newest(&slot, &checks, second, Some("0.3.0"));
+        keep_if_newest(&slot, &checks, first, Some("0.3.1-30"));
+        assert_eq!(pending_update(&slot), Some("0.3.0"));
+        keep_if_newest(&slot, &checks, first, None);
+        assert_eq!(pending_update(&slot), Some("0.3.0"));
+        keep_if_newest(&slot, &checks, second, None);
+        assert_eq!(pending_update(&slot), None);
+    }
+
+    #[test]
+    fn another_window_refuses_the_install_and_is_counted() {
+        assert!(refuse_others(0).is_ok());
+        assert!(refuse_others(2).unwrap_err().contains("2 more windows"));
     }
 }
 

@@ -256,6 +256,33 @@ fn taskkill_refusal(
     })
 }
 
+/// The pids of the other processes running the very file `exe`: this
+/// Studio's other windows, when `exe` is its own. Copies of Studio elsewhere
+/// (another install, a build of the source) don't count, and nor does one
+/// whose path Windows won't say, such as another account's.
+pub fn others_running(exe: &std::path::Path) -> Vec<u32> {
+    let Some(name) = exe.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        return Vec::new();
+    };
+    // The file itself: one started through a link or a `subst` drive has
+    // another path, and is the same one to an installer.
+    let file = |path: &std::path::Path| {
+        let found = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        found.to_string_lossy().to_lowercase()
+    };
+    let own = file(exe);
+    launches_of(&[&name])
+        .into_iter()
+        .filter(|p| p.pid != std::process::id())
+        .filter(|p| {
+            p.exe
+                .as_ref()
+                .is_some_and(|e| file(std::path::Path::new(e)) == own)
+        })
+        .map(|p| p.pid)
+        .collect()
+}
+
 /// Every running game with its image path, command line and environment,
 /// which say what it was launched with (#666; the environment carries the
 /// hook's data folder, #1923). Those are read for the games alone: reading
@@ -396,6 +423,39 @@ mod tests {
             exe.file_name().map(|n| n.to_ascii_lowercase())
         );
         assert!(!me.cmd.is_empty());
+    }
+
+    /// A second window of this very program is found, and this one isn't
+    /// counted: a copy of the test binary stands in for both.
+    #[test]
+    fn finds_another_process_of_the_same_file() {
+        const AS_SECOND: &str = "DODSTUDIO_TEST_SECOND_WINDOW";
+        if std::env::var_os(AS_SECOND).is_some() {
+            std::thread::sleep(Duration::from_secs(20));
+            return;
+        }
+        let exe = std::env::current_exe().unwrap();
+        let mut second = std::process::Command::new(&exe)
+            .args([
+                "--exact",
+                "sys::process::tests::finds_another_process_of_the_same_file",
+            ])
+            .env(AS_SECOND, "1")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let found = others_running(&exe);
+        // The same file by another path.
+        let folder = exe.parent().unwrap();
+        let round = folder.join("..").join(folder.file_name().unwrap());
+        let found_round = others_running(&round.join(exe.file_name().unwrap()));
+        let elsewhere = others_running(&exe.with_file_name("no-such-folder").join("x.exe"));
+        second.kill().unwrap();
+        second.wait().unwrap();
+        assert!(found.contains(&second.id()), "{found:?}");
+        assert_eq!(found_round, found);
+        assert!(!found.contains(&std::process::id()));
+        assert!(elsewhere.is_empty());
     }
 
     /// A pid that isn't a game is never ended: this test binary survives

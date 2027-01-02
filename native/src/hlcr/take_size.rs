@@ -9,7 +9,7 @@ use super::take_settings::CaptureSettings;
 use crate::patch::CaptureMode;
 
 /// A take captured at another size than the batch asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WrongSize {
     pub asked: (u32, u32),
     pub got: (u32, u32),

@@ -17,6 +17,7 @@ import { keepHeld, readHeld } from './review_held_store.js';
 import { likelyTicks } from './review_settings.js';
 import { tickedKinds } from './likely_keeps.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
+import { refuseWhileBatchInGame } from './batch_in_game.js';
 import { showToast } from './toast.js';
 import { watchReviewCopies } from './copy_progress.js';
 import { STRINGS } from './strings.js';
@@ -258,6 +259,10 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
   }
 
   async function sendReview(paths, { covers, tickedAny = false, startFrom = null, fromGame = false } = {}) {
+    // A review the game itself asked for goes to that game, which captures nothing.
+    const inBatch = () => (fromGame ? null : refuseWhileBatchInGame('review'));
+    const busy = inBatch();
+    if (busy) return busy;
     fillHltvSelect();
     const { picked, hltvPlayers, markOf, likely } = takesNow();
     // From here goes on in time from where the demo is (#1142): one player at a
@@ -340,6 +345,9 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       if (!fromGame && !(await gameRunning()) && !(await ensureSteamReady())) {
         return STRINGS.REVIEW.NOT_STARTED;
       }
+      // Again: the questions above can stay open for long.
+      const busyNow = inBatch();
+      if (busyNow) return busyNow;
       const gap = fastForwardGap(
         document.querySelector('#review-fast-forward-cb')?.checked === true,
         document.querySelector('#review-fast-forward-gap')?.value,

@@ -18,7 +18,7 @@ use native::log_markdown;
 use std::path::Path;
 
 /// The outcome of a batch whose waiting clips the user gave up.
-const OUTCOME_FORGOTTEN: &str = "forgotten";
+pub(crate) const OUTCOME_FORGOTTEN: &str = "forgotten";
 
 /// Gives up the clips of the batch `session_id` that wait for a drive.
 /// Returns how many did: 0 when another window, or a start that found the
@@ -35,10 +35,12 @@ pub fn forget_waiting_clips(session_id: String) -> Result<usize, String> {
 
 fn forget_in(dir: &Path, session_id: &str) -> Result<usize, String> {
     // A window that is checking them writes what it finds once it is done.
-    let Some(_owner) = crate::batch_owner::claim(dir, session_id) else {
+    let Some(owner) = crate::batch_marks::claim(dir, session_id) else {
         return Err(msg::ANOTHER_STUDIO_CHECKS_THEM.to_string());
     };
-    crate::manifest_file::end_planned_in(dir, session_id, OUTCOME_FORGOTTEN).map_err(|e| {
+    let forgotten = crate::manifest_file::end_planned_in(dir, session_id, OUTCOME_FORGOTTEN);
+    crate::batch_marks::hold_while_unsaved(dir, session_id.to_string(), owner);
+    forgotten.map_err(|e| {
         let path = crate::manifest_file::path_in(dir, session_id);
         msg::batch_file_not_updated(path.display(), e)
     })
@@ -151,9 +153,14 @@ mod tests {
     fn clips_still_wait_when_the_file_cannot_be_written() {
         let dir = Scratch::new("catch_up_forget_not_written");
         waiting(&dir, "session_a", 2);
-        // In the way of the copy a write makes first.
-        std::fs::create_dir(path_in(&dir, "session_a").with_extension("json.tmp")).unwrap();
+        let file = path_in(&dir, "session_a");
+        let writable = std::fs::metadata(&file).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&file, read_only).unwrap();
         assert!(forget_in(&dir, "session_a").is_err());
         assert_eq!(read_planned_in(&dir).len(), 1);
+        // So the test's folder can be removed.
+        std::fs::set_permissions(&file, writable).unwrap();
     }
 }

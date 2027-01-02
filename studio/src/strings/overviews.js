@@ -100,6 +100,8 @@ export const OVERVIEWS_STRINGS = {
     RESET_BUTTON: 'Start over',
     resetConfirm: (map) => `Throw away every change made to ${map}'s overview here? The saved overview files are not touched.`,
     BUILDING: 'Working out where players can go...',
+    editsNotOpened: (map, err) => `${map} wasn't opened, so its earlier edits stay as they are: ${err}`,
+    editsSetAside: (map, path, fromSave) => `Your latest edits for ${map} can't be read, perhaps after a crash or a power cut, and are kept as ${path}. ${fromSave ? 'The ones from its last saved overview are shown instead.' : 'The map starts without edits.'}`,
     // overview_fit.js: edits that fit nothing on the map as it is now.
     keptAside: ({ areas, faces, flagNames }) => {
       const parts = [];

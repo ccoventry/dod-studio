@@ -130,7 +130,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // look for a newer HLAE (#1492), one more.
     // Raised to 927 by #2128: the render colours setting, its fresh default and
     // the one an existing install keeps.
-    ("studio/src-tauri/src/settings_manager.rs", 927),
+    // 938: the update channel starts as the one the build came from.
+    ("studio/src-tauri/src/settings_manager.rs", 938),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still

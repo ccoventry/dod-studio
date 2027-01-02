@@ -205,6 +205,9 @@ export const SHELL_STRINGS = {
     AVAILABLE_TITLE: 'A new version of DoD Studio is out. Click to download and install it.',
     DOWNLOADED: 'Install the update',
     DOWNLOADED_TITLE: 'The update has downloaded. Click, then Download & Install: nothing downloads again.',
+    // The channel's newest is below the running version.
+    goBack: (v) => `Go back to ${v}`,
+    GO_BACK_TITLE: 'The newest version on your update channel is older than the one you are running. Click to see it, or to pick the other channel.',
     READY: 'Restart to update',
     READY_TITLE: 'The update has downloaded. Click, then Restart to Apply.',
     RESTART_AFTER_BATCH: 'Restart after the batch',
@@ -266,6 +269,8 @@ export const SHELL_STRINGS = {
     STATUS_CHECKING: 'Checking for updates…',
     STATUS_UP_TO_DATE: 'Up to date.',
     STATUS_AVAILABLE: (v) => `Update available: v${v}`,
+    // The other channel's newest can be below the running version.
+    statusOlder: (v, running) => `The newest on this channel is v${v}, older than your v${running}. Installing it goes back to that version.`,
     STATUS_DOWNLOADING: 'Downloading the update…',
     // The download is there; the questions before Studio closes, if any, wait for their answers.
     STATUS_DOWNLOADED_ASKING: 'Downloaded. Getting ready to install…',
